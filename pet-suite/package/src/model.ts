@@ -359,3 +359,134 @@ export function factoryData(now: number): PetData {
     audit: [],
   }
 }
+
+// ── 附件协议（M3.1，设计稿 §5 附件行 2026-11-23 修订；平台事实 38） ────────────
+// 写 = ctx.attachments.saveImage/saveFile（M3.1 探针实证，sha256 内容寻址）；
+// 引用 = user content 块 {type:'image'|'file', attachment: ref} 直通 prompt。
+// 本节全部为纯函数：test/attachments.test.mjs 直测。
+
+export const MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024
+export const MAX_ATTACHMENTS_PER_MESSAGE = 5
+export const MAX_ATTACHMENT_NAME = 200
+
+/** 宿主 ImageAttachmentRef（随包 d.ts 实签；上传响应原样透传，调用方回传引用）。 */
+export interface ImageAttachmentRefLike {
+  attachmentId: string
+  mediaType: string
+  bytes: number
+  width: number
+  height: number
+  name?: string
+}
+
+/** 宿主 FileAttachmentRef。 */
+export interface FileAttachmentRefLike {
+  attachmentId: string
+  name: string
+  bytes: number
+}
+
+export type ImageMediaType = 'image/png' | 'image/jpeg' | 'image/webp' | 'image/gif'
+
+/** 图片魔数嗅探（不信任客户端自报 mediaType；四种宿主准入类型之外 → null）。 */
+export function sniffImageMediaType(data: Uint8Array): ImageMediaType | null {
+  if (data.length >= 8 && data[0] === 0x89 && data[1] === 0x50 && data[2] === 0x4e && data[3] === 0x47) {
+    return 'image/png'
+  }
+  if (data.length >= 3 && data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff) {
+    return 'image/jpeg'
+  }
+  if (data.length >= 6) {
+    const head = String.fromCharCode(...data.subarray(0, 6))
+    if (head === 'GIF87a' || head === 'GIF89a') return 'image/gif'
+  }
+  if (data.length >= 12) {
+    const riff = String.fromCharCode(...data.subarray(0, 4))
+    const webp = String.fromCharCode(...data.subarray(8, 12))
+    if (riff === 'RIFF' && webp === 'WEBP') return 'image/webp'
+  }
+  return null
+}
+
+/** POST /attachments 上传体：{kind:'image'|'file', data:<base64>, name?}。 */
+export type AttachmentUpload =
+  | { ok: true; kind: 'image' | 'file'; data: Uint8Array; name?: string }
+  | { ok: false; code: string; message: string }
+
+export function validateAttachmentUpload(body: unknown): AttachmentUpload {
+  const raw = (body ?? {}) as { kind?: unknown; data?: unknown; name?: unknown }
+  const kind = raw.kind
+  if (kind !== 'image' && kind !== 'file') {
+    return { ok: false, code: 'invalid-kind', message: "kind 必须是 'image' 或 'file'" }
+  }
+  if (typeof raw.data !== 'string' || raw.data === '') {
+    return { ok: false, code: 'invalid-data', message: 'data 必须是非空 base64 字符串' }
+  }
+  let data: Uint8Array
+  try {
+    // Node 的 base64 解码是宽松的（非法字符被静默跳过）——用规范化往返校验拒绝垃圾输入
+    const compact = raw.data.replace(/\s/g, '')
+    const decoded = Buffer.from(compact, 'base64')
+    if (decoded.length === 0 || decoded.toString('base64').replace(/=+$/, '') !== compact.replace(/=+$/, '')) {
+      return { ok: false, code: 'invalid-data', message: 'data 不是合法 base64' }
+    }
+    data = new Uint8Array(decoded)
+  } catch {
+    return { ok: false, code: 'invalid-data', message: 'data 不是合法 base64' }
+  }
+  if (data.length === 0) {
+    return { ok: false, code: 'invalid-data', message: 'data 解码后为空' }
+  }
+  if (data.length > MAX_ATTACHMENT_BYTES) {
+    return { ok: false, code: 'attachment-too-large', message: `附件超过上限 ${MAX_ATTACHMENT_BYTES} 字节` }
+  }
+  let name: string | undefined
+  if (raw.name != null) {
+    if (typeof raw.name !== 'string' || raw.name.length > MAX_ATTACHMENT_NAME) {
+      return { ok: false, code: 'invalid-name', message: `name 必须是 ≤${MAX_ATTACHMENT_NAME} 字符的字符串` }
+    }
+    // 显示名不解释为路径：剥掉路径分隔与控制字符（宿主同样不信任 name）
+    name = raw.name.replace(/[\\/\u0000-\u001f]/g, '_') || undefined
+  }
+  return { ok: true, kind, data, name }
+}
+
+/** prompt 引用块（llm ContentBlockMap 的 user 可用子集；只有 user 消息可带图——事实 38）。 */
+export type AttachmentRefBlock =
+  | { type: 'image'; attachment: ImageAttachmentRefLike }
+  | { type: 'file'; attachment: FileAttachmentRefLike }
+
+/** POST messages 的 attachments 字段：[{kind:'image'|'file', attachment:<上传返回的 ref 原样>}]。 */
+export type RefsValidation =
+  | { ok: true; refs: AttachmentRefBlock[] }
+  | { ok: false; code: string; message: string }
+
+export function validateAttachmentRefs(value: unknown): RefsValidation {
+  if (value == null) return { ok: true, refs: [] }
+  if (!Array.isArray(value)) {
+    return { ok: false, code: 'invalid-attachments', message: 'attachments 必须是数组' }
+  }
+  if (value.length > MAX_ATTACHMENTS_PER_MESSAGE) {
+    return { ok: false, code: 'too-many-attachments', message: `单条消息最多 ${MAX_ATTACHMENTS_PER_MESSAGE} 个附件` }
+  }
+  const refs: AttachmentRefBlock[] = []
+  for (const item of value) {
+    const raw = (item ?? {}) as { kind?: unknown; attachment?: { attachmentId?: unknown } }
+    const attachmentId = raw.attachment?.attachmentId
+    if (typeof attachmentId !== 'string' || !attachmentId) {
+      return { ok: false, code: 'invalid-attachment-ref', message: '每个附件引用需要 attachment.attachmentId（上传响应原样回传）' }
+    }
+    if (raw.kind === 'image') refs.push({ type: 'image', attachment: raw.attachment as ImageAttachmentRefLike })
+    else if (raw.kind === 'file') refs.push({ type: 'file', attachment: raw.attachment as FileAttachmentRefLike })
+    else return { ok: false, code: 'invalid-attachment-ref', message: "附件 kind 必须是 'image' 或 'file'" }
+  }
+  return { ok: true, refs }
+}
+
+/** prompt content 组装：文本在前，附件块按序追加。 */
+export function buildPromptContent(
+  text: string,
+  refs: AttachmentRefBlock[],
+): Array<{ type: string; text?: string; attachment?: unknown }> {
+  return [{ type: 'text', text }, ...refs.map((ref) => ({ type: ref.type, attachment: ref.attachment }))]
+}

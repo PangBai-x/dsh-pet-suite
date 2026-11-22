@@ -17,6 +17,20 @@ export function parsePath(rawUrl: string | undefined): string | null {
   }
 }
 
+/** /pet/v1/sessions/{id}/attachments 匹配 → sessionId（M3.1；/messages 同款形状）。 */
+export function matchAttachmentsPath(pathname: string | null, route = '/pet/v1'): string | null {
+  const prefix = `${route}/sessions/`
+  if (!pathname?.startsWith(prefix)) return null
+  const rest = pathname.slice(prefix.length)
+  const m = /^([^/]+)\/attachments$/.exec(rest)
+  if (!m?.[1]) return null
+  try {
+    return decodeURIComponent(m[1])
+  } catch {
+    return null
+  }
+}
+
 /** /pet/v1/sessions/{id}/messages 匹配 → sessionId；段级 decodeURIComponent。 */
 export function matchMessagesPath(pathname: string | null, route = '/pet/v1'): string | null {
   const prefix = `${route}/sessions/`

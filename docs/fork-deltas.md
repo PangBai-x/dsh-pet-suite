@@ -166,4 +166,35 @@ name})` → `ImageAttachmentRef{attachmentId:'sha256:…', width/height/bytes �
 「probe-1x1.png（1×1 PNG，sha256 以 c414… 开头）」。协议定稿写入设计稿 §5
 附件行 + DEVELOPMENT.md 事实 38/39；§18 两条待验证项消解。
 
+### D31 · M3.1 附件通道·插件侧（2026-11-23，pet-suite）
+
+> **vendor commit**：无（纯 workspace：pet-suite）；前置 = D30 探针 + 设计稿 §5 修订
+
+**内容**（pet-suite/package 4 文件 + 测试 1）：
+- `model.ts`：附件协议纯函数层——`sniffImageMediaType`（PNG/JPEG/GIF87a/89a/WEBP
+  魔数嗅探，不信任客户端自报类型）+ `validateAttachmentUpload`（JSON+base64 体；
+  base64 规范化往返校验拒垃圾输入——Node 解码宽松会静默跳非法字符；10MB 上限；
+  name 剥路径分隔/控制字符，不解释为路径）+ `validateAttachmentRefs`（≤5/条、
+  ref 形状校验）+ `buildPromptContent`（text 前置 + 附件块按序）。
+- `wire.ts`：`matchAttachmentsPath`（/pet/v1/sessions/{id}/attachments 匹配）。
+- `hostservices.ts`：`AttachmentsServiceLike`（saveImage/saveFile 结构类型，
+  M3.1 探针实签）+ `HostContext.attachments`；`prompt` content 类型放宽为
+  text/image/file 块。
+- `api.ts`：`POST /pet/v1/sessions/{id}/attachments`（校验 → 映射外 404 / 解绑
+  409 / 存储缺失 503 → saveImage/saveFile → **201 返回宿主 ref 原样**；readBody
+  上限放宽到字节上限 ×2 容 base64 膨胀）+ `POST messages` 增 `attachments?` 引用
+  字段（直通 prompt content，幂等/token 门零改动）。
+- `test/attachments.test.mjs` 18 条（嗅探 5 + 上传校验 7 + 引用块 3 + content
+  组装 2 + 路径匹配 2）；全套 **76/76 绿**（58 旧 + 18 新），tsc 干净。
+
+**验证（活宿主，pet-probe profile）**：`POST attachments` 201 + ref
+（`sha256:c414…`，同内容同 ID = 内容寻址复现）→ `POST messages` 带
+attachments → SSE token 流 → 模型回复「附件文件名是 **pet-1x1.png**」→
+GET messages 投影 `attachments` 计数正确。**已知形状**：带图 user 行在消息
+投影里 `text` 空（`attachments` 计数在 assistant 行）——M3.2 fetch_history
+投影要适配（图片占位渲染）。
+
+**刻意不做**：multipart 面（桌宠自有客户端，JSON+base64 足够；§5 修订记录
+理由）；fileUploads 暂存流（web 客户端通路，插件直通 saveImage/saveFile 更短）。
+
 ### （待续）

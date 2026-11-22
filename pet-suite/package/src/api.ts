@@ -6,8 +6,11 @@
  *   POST /pet/v1/sessions {channel, slot?}  按 (入口,档) 取/建持久会话 —— 未绑定档
  *                                           的入口显式 409 SLOT_NOT_CONFIGURED（D22）
  *   GET  /pet/v1/sessions/{id}/messages     历史分页（倒序游标，probe 同款实现）
- *   POST /pet/v1/sessions/{id}/messages    发消息 {text, client_msg_id} → SSE 流式返回
- *                                           （M2.2：token/tool/done/error，chat.ts 管道）
+ *   POST /pet/v1/sessions/{id}/messages    发消息 {text, client_msg_id, attachments?} → SSE 流式返回
+ *                                           （M2.2：token/tool/done/error，chat.ts 管道；
+ *                                            M3.1：attachments 引用块直通 prompt content）
+ *   POST /pet/v1/sessions/{id}/attachments 附件上传（M3.1：JSON+base64 → 宿主
+ *                                           saveImage/saveFile → 返回宿主 ref 原样）
  *
  * 鉴权（§5 + D14）：所有请求带 client_id；同机开发允许固定本地 token（config.localToken），
  * 非空时校验 `authorization: Bearer <token>`（管理级 token 客户端 = Web/桌宠，§9.3）。
@@ -15,11 +18,18 @@
  * 浏览器 cookie；D14：每客户端独立 token，首次配对分发）。
  */
 
-import { paginateMessages, matchMessagesPath, parsePath } from './wire.js'
+import { paginateMessages, matchMessagesPath, matchAttachmentsPath, parsePath } from './wire.js'
 import { normalizeConfig } from './config.js'
 import type { CoreConfig } from './config.js'
 import type { EntryId } from './model.js'
-import { resolveEntry } from './model.js'
+import {
+  MAX_ATTACHMENT_BYTES,
+  buildPromptContent,
+  resolveEntry,
+  sniffImageMediaType,
+  validateAttachmentRefs,
+  validateAttachmentUpload,
+} from './model.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -29,7 +39,8 @@ import { appliedSessionIds, appliedToolAllow } from './agentbind.js'
 import { entryOfSessionFromStore } from './commands.js'
 import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
 import type { ChatHub } from './chat.js'
-import type { HostContext, WebServerLike } from './hostservices.js'
+import { getService } from './hostservices.js'
+import type { AttachmentsServiceLike, HostContext, WebServerLike } from './hostservices.js'
 
 export const API_VERSION = '0.1.0'
 const QUERY_TIMEOUT_MS = 15_000
@@ -213,10 +224,57 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
     }
 
+    // POST /pet/v1/sessions/{id}/attachments —— 附件上传（M3.1，设计稿 §5 修订行）。
+    // JSON+base64（桌宠自有客户端，无需 multipart）：{kind:'image'|'file', data, name?}
+    // → ctx.attachments.saveImage/saveFile（sha256 内容寻址，事实 38）→ 返回宿主 ref
+    // 原样（调用方回传到下一条 POST messages 的 attachments 字段直通 prompt）。
+    const attachmentsId = matchAttachmentsPath(normalized)
+    if (req.method === 'POST' && attachmentsId) {
+      let body: unknown
+      try {
+        // base64 膨胀 4/3 + JSON 壳：readBody 上限放宽到字节上限的 2 倍
+        body = JSON.parse((await readBody(req, MAX_ATTACHMENT_BYTES * 2)) || '{}')
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/exceed|too large|limit/i.test(message)) {
+          return sendError(res, 413, 'attachment-too-large', message)
+        }
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const checked = validateAttachmentUpload(body)
+      if (!checked.ok) return sendError(res, 400, checked.code, checked.message)
+
+      // 与 POST messages 同口径：映射外会话 404；档被解绑 409（D22）
+      const entry = entryOfSessionFromStore(attachmentsId, deps.store)
+      if (!entry) return sendError(res, 404, 'session-not-found', `会话不在 pet 映射中：${attachmentsId}`)
+      const resolved = resolveEntry(entry, deps.store.get())
+      if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
+
+      const store = getService(ctx, 'attachments') as AttachmentsServiceLike | undefined
+      if (!store?.saveImage || !store?.saveFile) {
+        return sendError(res, 503, 'attachment-store-unavailable', 'ctx.attachments 服务不可用（宿主版本或注入缺失）')
+      }
+      try {
+        if (checked.kind === 'image') {
+          // 客户端自报 mediaType 不采信：按魔数嗅探（事实 38：宿主会按字节复检）
+          const mediaType = sniffImageMediaType(checked.data)
+          if (!mediaType) {
+            return sendError(res, 400, 'unsupported-image-type', '图片类型不支持（仅 png/jpeg/webp/gif）')
+          }
+          const ref = await withTimeout(store.saveImage({ data: checked.data, mediaType, name: checked.name }), 'saveImage')
+          return sendJson(res, 201, { ok: true, kind: 'image', attachment: ref }, echo)
+        }
+        const ref = await withTimeout(store.saveFile({ data: checked.data, name: checked.name }), 'saveFile')
+        return sendJson(res, 201, { ok: true, kind: 'file', attachment: ref }, echo)
+      } catch (error) {
+        return sendError(res, 500, 'attachment-save-failed', error instanceof Error ? error.message : String(error))
+      }
+    }
+
     // POST /pet/v1/sessions/{id}/messages —— 发消息 → SSE 流式返回（M2.2，设计稿 §5）。
     // 事件：token（text-delta）/ tool（call|result）/ done（turn/end）/ error（基础设施失败）。
     // 幂等：client_msg_id 内存表 + 会话日志兜底扫描（requestId = pet-<client_msg_id>），
-    // 重复 → 200 JSON {duplicate:true}（不重复 prompt）。
+    // 重复 → 200 JSON {duplicate:true}（不重复 prompt）。M3.1 增 attachments 引用块。
     if (req.method === 'POST' && messagesId) {
       const sessionId = messagesId
       let body: unknown
@@ -227,6 +285,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
       const checked = validateMessageBody(body)
       if (!checked.ok) return sendError(res, 400, checked.code, checked.message)
+      const refs = validateAttachmentRefs((body as { attachments?: unknown }).attachments)
+      if (!refs.ok) return sendError(res, 400, refs.code, refs.message)
 
       // pet 托管的会话才可发（映射外会话 → 404）；档被解绑 → 409（D22 语义延续）
       const entry = entryOfSessionFromStore(sessionId, deps.store)
@@ -267,7 +327,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
           requestId,
           sessionId,
           mode: 'queue',
-          content: [{ type: 'text', text: checked.text }],
+          content: buildPromptContent(checked.text, refs.refs),
         }, AbortSignal.timeout(QUERY_TIMEOUT_MS)), 'prompt')
       } catch (error) {
         sub.dispose()

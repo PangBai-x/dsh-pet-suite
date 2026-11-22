@@ -6,6 +6,14 @@
  */
 
 import type { Context } from './cordis.js'
+import type { FileAttachmentRefLike, ImageAttachmentRefLike } from './model.js'
+
+// ── 附件存储（M3.1 探针实证：saveImage/saveFile 精确签名，事实 38） ────────────
+
+export interface AttachmentsServiceLike {
+  saveImage?(input: { data: Uint8Array; mediaType: string; name?: string }): Promise<ImageAttachmentRefLike>
+  saveFile?(input: { data: Uint8Array; name?: string }): Promise<FileAttachmentRefLike>
+}
 
 // ── 会话/工作区（duet 实测：create({workspaceId}) / rename / prompt / cancel） ──
 
@@ -20,13 +28,15 @@ export interface SessionControllerLike {
   rename(request: { sessionId: string; title: string }): Promise<{ title?: string }>
   resolveAgent?(request: { sessionId: string }): Promise<unknown>
   /** 入队一条用户消息（duet 实测形状）：requestId 持久化在 inbox 输入上，
-   *  以 source.rpcId 出现在 user/message 事件；返回入队回执（非回合结果）。 */
+   *  以 source.rpcId 出现在 user/message 事件；返回入队回执（非回合结果）。
+   *  M3.1：content 放宽为 llm ContentBlockMap 的 user 可用子集（text/image/file
+   *  块——image/file 带 attachment ref，事实 38；只有 user 消息可带图）。 */
   prompt?(
     request: {
       requestId: string
       sessionId: string
       mode: 'queue' | 'steer'
-      content: readonly { type: string; text: string }[]
+      content: readonly { type: string; text?: string; attachment?: unknown }[]
     },
     signal?: AbortSignal,
   ): Promise<unknown>
@@ -127,6 +137,7 @@ export interface HostContext extends Context {
   webServer?: WebServerLike
   connection?: unknown
   sessionQuery?: unknown
+  attachments?: AttachmentsServiceLike
 }
 
 /** 宽容服务读取：缺失返回 undefined（prime-memory 同款；强依赖才进 inject）。 */

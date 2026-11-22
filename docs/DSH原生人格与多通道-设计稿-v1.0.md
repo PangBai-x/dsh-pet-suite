@@ -121,7 +121,7 @@
 | GET | `/pet/v1/card` | 当前角色卡版本与摘要 |
 | POST | `/pet/v1/sessions` | 按通道取/建当前会话 `{channel: pet-ai\|pet-files\|pet-shot\|pet-screen\|qq-private\|qq-group:<id>\|live:<room>:pN, slot?}`（core 按 **(入口, 当前绑定档)** 映射 DSH 会话——D24 对语义；**入口未绑定档 = 409 SLOT_NOT_CONFIGURED**（D22 修订，废除"缺省档 = default"兜底）；`slot?` 参数 M1 未实现（临时换档走命令），语义随 M2 裁定 |
 | GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
-| POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id}` → **SSE** 流式返回 |
+| POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id, attachments?}` → **SSE** 流式返回；`attachments?` = M3.1 增：`[{kind:'image'\|'file', attachment:<上传返回的 ref 原样>}]`（≤5/条），prompt content 直通为 image/file 块（M3.1 探针实证走法） |
 | POST | `/pet/v1/sessions/{id}/attachments` | 附件上传（M3.1 修订 2026-11-23：原 multipart 改 **JSON+base64**——桌宠是自家客户端，无需浏览器 multipart 面；与宿主 wire 的 `EncodedFileAttachment` 同形）：`{kind: 'image'\|'file', data: <base64>, name?}` → 插件侧 `ctx.attachments.saveImage({data, mediaType, name}) / saveFile({data, name})` → **返回完整 ref**（image: `{attachment_id:'sha256:…', kind, name, bytes, width, height, media_type}`；file: `{attachment_id, kind, name, bytes}`）；**引用走法（M3.1 探针实证）**：随后的消息把 ref 作为 user content 块 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}` 直通 `prompt`，不经 web 客户端的 fileUploads 暂存流；当前适配器 text-only 输出 → **只有 user 消息可带图** |
 | POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：`multipart`（`audio` WAV 16kHz 单声道，可选 `screenshot`）→ core STT → 转写文本作为普通用户消息注入（截图走视觉路由）→ SSE 同 `messages`；STT 失败 = `error` 事件，不入会话 |
 | POST | `/pet/v1/stt` | **纯转写（不入会话，D25）**：`{audio}`（wav/webm）→ SttProvider 链 → `{text}`；供 Web 语音输入按钮与调试；频次/开关按目标会话所属档计 |
