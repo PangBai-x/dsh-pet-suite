@@ -29,7 +29,7 @@ QQ 官方 Bot + OneBot(NapCat) + B 站直播 = DSH 通道插件（组合包 dsh-
 - 上游源码已 clone（remote 名 `upstream`：只 fetch，永不 merge/push）；素材已定位（`%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`）
 - DSH 0.2.2-rc.5 桌面版在用（profile=`desktop`；`dsh` CLI 不在 PATH，用 `npx -y @deepseek-ai/dsh`）
 - 部署拓扑已定（设计稿 D14）：桌宠=个人电脑瘦客户端，DSH=常开机/WinServer；组网优先（Tailscale/WireGuard），禁止裸 HTTP 公网
-- **M0 探针 `dsh-pet-probe` 完成（2026-11-22）；M1 core row `dsh-pet-suite` 完成全部验收（2026-11-23）**——`/pet/v1` API、`/pet` 中文命令、人格每轮注入、粘性换档、记忆分区、D20 模型绑定（含链首回退）、D22 未配置档 409 全部实测。**M2 进行中：D27 音乐摘除已落地（`v4.4.0-whale.1`，80 文件 +371/−15914，台账见 [docs/fork-deltas.md](docs/fork-deltas.md)）；当前任务 = M2.2 插件侧 SSE → M2.3 桌宠 `DshBackend`**；插件纪律 = TypeScript + cordis + 测试先行；平台事实 10 条见 DEVELOPMENT.md §8
+- **M0 探针 `dsh-pet-probe` 完成（2026-11-22）；M1 core row `dsh-pet-suite` 完成全部验收（2026-11-23）**——`/pet/v1` API、`/pet` 中文命令、人格每轮注入、粘性换档、记忆分区、D20 模型绑定（含链首回退）、D22 未配置档 409 全部实测。**M2：D27 音乐摘除已落地（`v4.4.0-whale.1`，80 文件 +371/−15914，台账见 [docs/fork-deltas.md](docs/fork-deltas.md)）；M2.2 插件侧 SSE 已完成全部验收（2026-11-23：`POST /pet/v1/sessions/{id}/messages` → token/tool/done/error 流、token gate、跨重启幂等；附带修复 M1 红线 5 白名单假阳性——restrict 未知名 throw → 全工具裸奔，改交集 + fail-closed 零工具）；当前任务 = M2.3 桌宠 `DshBackend`**；插件纪律 = TypeScript + cordis + 测试先行；平台事实见 DEVELOPMENT.md §8（M2.2 增 33-36 条）
 - **工作区 git 仓库已建（2026-11-23，`main`，仅本地不推远端）**：台账/文档/自研包（pet-suite/pet-probe/mimo-pkg/tools）入库；`vendor/` 与 `duet-pkg/`（各自独立仓库）、`prime-memory-pkg/`（npm 可取回）、`.venv`、构建产物在 `.gitignore`。每笔 fork delta / 里程碑随做随 commit
 - Python 3.11 venv 已就绪：`F:\code\鲸鱼娘\.venv`（依赖已装入）；本机另装有 3.15 且为 `py`/裸 `python` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**
 

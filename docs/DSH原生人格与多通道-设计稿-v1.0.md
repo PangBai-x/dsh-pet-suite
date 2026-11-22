@@ -130,10 +130,10 @@
 
 约定：
 - 所有请求带 `client_id` + token（**2026-11-21 修订，D14**：每客户端独立 token，首次配对分发；同机开发可用固定本地 token；组网/公网场景强制 TLS）。
-- `client_msg_id` 用于幂等与去重（桌宠重试不产生重复消息）。
-- SSE 事件：`event: token` / `event: tool` / `event: done` / `event: error`。
+- `client_msg_id` 用于幂等与去重（桌宠重试不产生重复消息）。**M2.2 落地语义（2026-11-23 实测）**：重复请求返回 `200 JSON {ok:true, duplicate:true, sessionId, clientMsgId}`（非 SSE，不重复 prompt）；去重 = 内存表 + 会话日志兜底扫描（requestId = `pet-<client_msg_id>` 持久化在 DSH 会话，跨重启仍可识别重试）。
+- SSE 事件：`event: token` / `event: tool` / `event: done` / `event: error`。**M2.2 落地负载（2026-11-23）**：`token` `{text}`；`tool` `{phase:'call', name, callId, arguments}` / `{phase:'result', callId, isError}`；`done` `{reason: completed|aborted|error|unknown, turn}`；`error` `{code, message}`。连接保活 `: ping` 注释帧（15s）；180s 无会话活动或 15min 绝对时限 → `error` 事件显式断开（回合仍在 DSH 侧继续，回复落历史，桌宠从 `GET messages` 恢复）。
 - **不提供 nudge 接口**（D7：主动搭话不做）。
-- **M1 增设（非契约调试面，2026-11-23）**：`GET /pet/v1/debug/bindings`（per-agent 绑定状态 + sessionMap 键）、`POST /pet/v1/debug/model`（写档级聊天模型绑定，D20 机制验收用）——仅本机验收与排障用，正式配置面是设置页（M1.5），不属于桌宠/客户端依赖的稳定契约。
+- **M1 增设（非契约调试面，2026-11-23）**：`GET /pet/v1/debug/bindings`（per-agent 绑定状态 + sessionMap 键；M2.2 增 `appliedToolAllow` 白名单生效面）、`POST /pet/v1/debug/model`（写档级聊天模型绑定，D20 机制验收用）——仅本机验收与排障用，正式配置面是设置页（M1.5），不属于桌宠/客户端依赖的稳定契约。
 
 ---
 
@@ -210,7 +210,7 @@ agent preset     pet-chat（陪伴）      ← 决定人设与工具表
 
 **设计取舍**：
 
-- 白名单默认只给 `memory / attachment / todo`；装了生图/生视频插件后，由你在插件设置里**显式勾选**才生效 —— 不做"自动继承全部工具"，否则她随时可能在你聊天时执行你没想到的操作。
+- 白名单默认只给 `memory / attachment / todo`；装了生图/生视频插件后，由你在插件设置里**显式勾选**才生效 —— 不做"自动继承全部工具"，否则她随时可能在你聊天时执行你没想到的操作。**执行注记（2026-11-23，M2.2 实测）**：宿主 `tools.restrict` 对白名单里的未知工具名会 **throw（整条 restriction 失效 → 全工具面裸奔）**——实现必须先与宿主已知全局工具名取交集（`intersectKnownTools`），丢弃名显式日志（红线 7），交集为空 = **显式零工具（fail-closed）**，绝不跳过 restrict 回落全量。探针 profile（dsh-base 捆绑）下实际工具名是 `pwsh/write/web_fetch/todo_write/…`，`memory/attachment` 非工具（记忆=注入面、附件=M3 接口），交集为空属预期；真实工具名对准随 M1.5/M3。实测证据：修复后 request/header 的 `config.tools` 字段整体缺席（0.2.2-rc.5 会话日志 SEQ394）。
 - 工具类插件（agent 调用）和 skill 类插件（提示词/流程指引）要分开看：前者靠白名单，后者要放进技能目录并在 preset 里引用。
 - **长任务体验**：生图/生视频是几十秒到几分钟的任务，必须走 DSH 的 job 机制并把进度回传到会话；桌宠聊天窗要给"正在生成…"的状态，否则用户会以为卡死。
 - **成本闸门**：这类工具通常按次计费，需要在 core 里配"每会话/每日次数上限"，超限直接拒绝并提示，而不是静默扣额度。

@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { composeToolAllowlist, resolveEntry, type EntryId } from './model.js'
+import { composeToolAllowlist, intersectKnownTools, resolveEntry, type EntryId } from './model.js'
 import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -37,6 +37,8 @@ interface AppliedState {
   revision: number
   restrictDisposer?: () => void
   personaDisposer?: () => void
+  /** 最近一次成功应用的白名单（debug/bindings 观测面；红线 5 验收用）。 */
+  toolAllow?: string[]
 }
 
 /** agent.id → 已应用状态。agent 销毁由 disposeRegistry 清理（WeakRef 不必要：量小）。 */
@@ -172,14 +174,27 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
     deps.log?.('warn', `[pet-suite] 模型 select 失败（不阻塞对话）: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  // 3. 工具裁剪（红线 5 + D22）：换 restriction = dispose 旧 → 注册新
+  // 3. 工具裁剪（红线 5 + D22）：换 restriction = dispose 旧 → 注册新。
+  //    M2.2 实测：宿主 restrict 对 allow 未知名 throw（整条失效 → 全工具裸奔），
+  //    故先与宿主已知全局工具名取交集，dropped 名显式日志；交集为空仍 restrict
+  //    到零工具（fail-closed，绝不跳过）。
   try {
     state.restrictDisposer?.()
+    state.restrictDisposer = undefined
+    state.toolAllow = undefined
     const anyCtx = agent.ctx as unknown as Record<string, unknown>
     const tools = (anyCtx?.tools ?? agent.ctx.get?.('tools')) as ToolsServiceLike | undefined
     if (tools?.restrict) {
-      const allow = composeToolAllowlist(deps.toolWhitelist(), slot)
+      const composed = composeToolAllowlist(deps.toolWhitelist(), slot)
+      const known = ((tools.definitions?.() ?? []) as unknown[])
+        .map((d) => (d as { name?: unknown } | null | undefined)?.name)
+        .filter((n): n is string => typeof n === 'string')
+      const { allow, dropped } = intersectKnownTools(composed, known)
+      if (dropped.length > 0) {
+        deps.log?.('warn', `[pet-suite] 白名单含宿主未知工具名，已丢弃 [${dropped.join(', ')}]（宿主现有 [${known.join(', ')}]）`)
+      }
       state.restrictDisposer = tools.restrict({ allow })
+      state.toolAllow = allow
       deps.log?.('info', `[pet-suite] 工具白名单已应用 [${allow.join(', ')}]（session=${sessionId}）`)
     } else {
       deps.log?.('warn', `[pet-suite] tools 服务不可用，白名单未应用（session=${sessionId}）`)
@@ -205,4 +220,13 @@ export function disposeAllBindings(): void {
 
 export function appliedSessionIds(): string[] {
   return [...applied.keys()]
+}
+
+/** 会话 → 最近应用的工具白名单（红线 5 观测面；未应用的会话不出现在表里）。 */
+export function appliedToolAllow(): Record<string, string[]> {
+  const out: Record<string, string[]> = {}
+  for (const [sessionId, state] of applied) {
+    if (state.toolAllow) out[sessionId] = state.toolAllow
+  }
+  return out
 }

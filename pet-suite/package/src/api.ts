@@ -6,6 +6,8 @@
  *   POST /pet/v1/sessions {channel, slot?}  按 (入口,档) 取/建持久会话 —— 未绑定档
  *                                           的入口显式 409 SLOT_NOT_CONFIGURED（D22）
  *   GET  /pet/v1/sessions/{id}/messages     历史分页（倒序游标，probe 同款实现）
+ *   POST /pet/v1/sessions/{id}/messages    发消息 {text, client_msg_id} → SSE 流式返回
+ *                                           （M2.2：token/tool/done/error，chat.ts 管道）
  *
  * 鉴权（§5 + D14）：所有请求带 client_id；同机开发允许固定本地 token（config.localToken），
  * 非空时校验 `authorization: Bearer <token>`（管理级 token 客户端 = Web/桌宠，§9.3）。
@@ -23,7 +25,10 @@ import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
 import type { MemoryStore } from './memory.js'
 import type { SlotManager } from './slots.js'
-import { appliedSessionIds } from './agentbind.js'
+import { appliedSessionIds, appliedToolAllow } from './agentbind.js'
+import { entryOfSessionFromStore } from './commands.js'
+import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
+import type { ChatHub } from './chat.js'
 import type { HostContext, WebServerLike } from './hostservices.js'
 
 export const API_VERSION = '0.1.0'
@@ -34,6 +39,7 @@ export interface ApiDeps {
   memory: MemoryStore
   sessions: SessionMap
   slots: SlotManager
+  chat: ChatHub
   config(): CoreConfig
   revision(): number
   clientEntry(clientId: string): EntryId | undefined
@@ -207,6 +213,70 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
     }
 
+    // POST /pet/v1/sessions/{id}/messages —— 发消息 → SSE 流式返回（M2.2，设计稿 §5）。
+    // 事件：token（text-delta）/ tool（call|result）/ done（turn/end）/ error（基础设施失败）。
+    // 幂等：client_msg_id 内存表 + 会话日志兜底扫描（requestId = pet-<client_msg_id>），
+    // 重复 → 200 JSON {duplicate:true}（不重复 prompt）。
+    if (req.method === 'POST' && messagesId) {
+      const sessionId = messagesId
+      let body: unknown
+      try {
+        body = JSON.parse((await readBody(req)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const checked = validateMessageBody(body)
+      if (!checked.ok) return sendError(res, 400, checked.code, checked.message)
+
+      // pet 托管的会话才可发（映射外会话 → 404）；档被解绑 → 409（D22 语义延续）
+      const entry = entryOfSessionFromStore(sessionId, deps.store)
+      if (!entry) return sendError(res, 404, 'session-not-found', `会话不在 pet 映射中：${sessionId}`)
+      const resolved = resolveEntry(entry, deps.store.get())
+      if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
+
+      const requestId = requestIdOf(checked.clientMsgId)
+      const duplicateBody = { ok: true, duplicate: true, sessionId, clientMsgId: checked.clientMsgId }
+      if (deps.chat.hasSeen(sessionId, checked.clientMsgId)) {
+        return sendJson(res, 200, duplicateBody, echo)
+      }
+      try {
+        const sq = await sessionQueryOf(ctx)
+        if (sq) {
+          const snapshot = await withTimeout(sq.readSurface(sessionId), 'readSurface') as { events?: unknown[] }
+          if (hasRequestMarker(snapshot.events ?? [], requestId)) {
+            deps.chat.markSeen(sessionId, checked.clientMsgId)
+            return sendJson(res, 200, duplicateBody, echo)
+          }
+        }
+      } catch (error) {
+        // 红线 7：兜底扫描失败不静默 —— 记日志后继续（内存表仍兜住同进程重试）
+        ctx.logger?.warn?.(`[pet-suite] 幂等兜底扫描失败（不阻塞发送）: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      deps.chat.markSeen(sessionId, checked.clientMsgId)
+
+      const sc = ctx.sessionController
+      if (!sc?.prompt) {
+        return sendError(res, 503, 'session-controller-unavailable', 'sessionController.prompt 服务不可用（宿主版本或注入缺失）')
+      }
+      const sub = deps.chat.subscribe(sessionId, requestId, (m) => ctx.logger?.info?.(m))
+      try {
+        // prompt = 入队回执（inbox accept 即返回）；token/tool/done 经全局监听 → hub → SSE。
+        // 宿主 @Remote prompt(request, signal) 首行 signal.throwIfAborted() —— signal 必传
+        //（duet 同款传 hostAbort.signal；这里用超时 signal，配合 withTimeout 双保险）。
+        await withTimeout(sc.prompt({
+          requestId,
+          sessionId,
+          mode: 'queue',
+          content: [{ type: 'text', text: checked.text }],
+        }, AbortSignal.timeout(QUERY_TIMEOUT_MS)), 'prompt')
+      } catch (error) {
+        sub.dispose()
+        return sendError(res, 500, 'prompt-failed', error instanceof Error ? error.message : String(error))
+      }
+      sub.attach(res) // SSE 头 + attach 前缓冲冲刷；done/error/客户端断开均显式收尾
+      return
+    }
+
     // GET /pet/v1/sessions —— pet 会话总览（按映射；非全库列表）
     if (req.method === 'GET' && normalized === '/pet/v1/sessions') {
       const map = deps.store.get().sessionMap
@@ -217,11 +287,13 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       return sendJson(res, 200, { ok: true, count: rows.length, sessions: rows }, echo)
     }
 
-    // GET /pet/v1/debug/bindings —— 诊断：per-agent 绑定状态（M1 验收观测面）
+    // GET /pet/v1/debug/bindings —— 诊断：per-agent 绑定状态（M1 验收观测面；
+    // M2.2 增 appliedToolAllow：红线 5 白名单实际生效面）
     if (req.method === 'GET' && normalized === '/pet/v1/debug/bindings') {
       return sendJson(res, 200, {
         ok: true,
         appliedSessionIds: appliedSessionIds(),
+        appliedToolAllow: appliedToolAllow(),
         sessionMapKeys: Object.keys(deps.store.get().sessionMap),
       }, echo)
     }

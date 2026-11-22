@@ -12,7 +12,7 @@ export interface Context {
   get(name: string): unknown
   /** 注册 effect：返回的 disposer 在 fiber 卸载时自动执行（宿主强保证）。 */
   effect(fn: () => unknown, label?: string): Disposable
-  on<T>(event: string, handler: (payload: T, next?: () => Promise<unknown>) => unknown, options?: { prepend?: boolean }): Disposable
+  on<T>(event: string, handler: (payload: T, next?: () => Promise<unknown>) => unknown, options?: { prepend?: boolean; global?: boolean }): Disposable
   logger?: {
     info(message: string, ...args: unknown[]): void
     warn(message: string, ...args: unknown[]): void

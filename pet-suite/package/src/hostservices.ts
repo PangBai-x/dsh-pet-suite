@@ -17,7 +17,17 @@ export interface SessionControllerLike {
   create(request: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string }>
   rename(request: { sessionId: string; title: string }): Promise<{ title?: string }>
   resolveAgent?(request: { sessionId: string }): Promise<unknown>
-  prompt?(request: { sessionId: string; prompt: unknown[] }, signal?: AbortSignal): Promise<unknown>
+  /** 入队一条用户消息（duet 实测形状）：requestId 持久化在 inbox 输入上，
+   *  以 source.rpcId 出现在 user/message 事件；返回入队回执（非回合结果）。 */
+  prompt?(
+    request: {
+      requestId: string
+      sessionId: string
+      mode: 'queue' | 'steer'
+      content: readonly { type: string; text: string }[]
+    },
+    signal?: AbortSignal,
+  ): Promise<unknown>
   cancel?(request: { sessionId: string }): unknown
   list?(request: Record<string, never>, signal?: AbortSignal): Promise<{ items?: unknown[] }>
 }
@@ -91,6 +101,8 @@ export interface SystemPromptServiceLike {
 
 export interface ToolsServiceLike {
   restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
+  /** 当前可见工具定义（无参 = 全局视图；agentbind 与白名单取交集用）。 */
+  definitions?(scope?: unknown): readonly unknown[]
 }
 
 // ── 会话/事件与 webServer（M0 已实证 webServer.register） ───────────────────

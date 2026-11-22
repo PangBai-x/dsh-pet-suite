@@ -14,6 +14,7 @@ import {
   dayKeyOf,
   factoryCapabilities,
   factoryData,
+  intersectKnownTools,
   resolveEntry,
   sessionMapKey,
 } from '../package/dist/model.js'
@@ -124,4 +125,21 @@ test('composeToolAllowlist: 红线5白名单 ∩ D22 档级开关裁剪', () => 
 test('sessionMapKey: (入口,档) 二元组键', () => {
   assert.equal(sessionMapKey('pet-ai', 'default'), 'pet-ai|default')
   assert.equal(sessionMapKey('qq-group:123', 'work'), 'qq-group:123|work')
+})
+
+test('intersectKnownTools: 白名单 ∩ 宿主已知工具（restrict 未知名会 throw，先取交集）', () => {
+  // 部分命中：命中的保留（排序），未命中显式上报 dropped
+  assert.deepEqual(intersectKnownTools(['todo', 'pwsh', 'memory'], ['pwsh', 'read', 'todo_write']), {
+    allow: ['pwsh'],
+    dropped: ['memory', 'todo'],
+  })
+  // 全命中：dropped 空
+  assert.deepEqual(intersectKnownTools(['read', 'glob'], ['glob', 'read']), { allow: ['glob', 'read'], dropped: [] })
+  // 全未命中（探针 profile：memory/attachment/todo 都不存在）→ 零工具（红线 5 fail-closed）
+  assert.deepEqual(intersectKnownTools(['memory', 'attachment', 'todo'], ['pwsh', 'read', 'todo_write']), {
+    allow: [],
+    dropped: ['attachment', 'memory', 'todo'],
+  })
+  // 宿主零工具 → 零交集
+  assert.deepEqual(intersectKnownTools(['memory'], []), { allow: [], dropped: ['memory'] })
 })

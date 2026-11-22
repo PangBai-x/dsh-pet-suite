@@ -16,6 +16,7 @@ import { PetStore } from './store.js'
 import { MemoryStore } from './memory.js'
 import { registerApi } from './api.js'
 import { registerCommands, entryOfSessionFromStore } from './commands.js'
+import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { setPetCore } from './coreregistry.js'
 import type { PetAgentLike, HostContext } from './hostservices.js'
@@ -123,6 +124,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   const service = new PetCoreServiceImpl(store, memory, slots, sessions, cfgRef, revision)
   setPetCore(service)
 
+  // 聊天流式管道（M2.2）：全局 session/event 监听 → hub 分发 → SSE 订阅；
+  // agent/assistant-stream 走 agent 作用域（agentbind 内注册，全局层收不到）
+  const chat = new ChatHub()
+
   // agent 生命周期：pet 会话的 agent 创建即绑定（persona/模型/工具）
   const agents = ctx.agents
   const bindDeps = (): AgentBindDeps => ({
@@ -180,6 +185,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     }) as unknown as () => void,
   )
 
+  // 聊天流式管道（M2.2）：全局事件监听 → hub 分发 → SSE 订阅
+  disposers.push(bindChatListeners(ctx, chat, (m) => logger?.info?.(m)) as unknown as () => void)
+
   // /pet/v1 API
   disposers.push(
     registerApi(ctx, {
@@ -187,6 +195,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       memory,
       sessions,
       slots,
+      chat,
       config: cfgRef,
       revision,
       clientEntry: clientEntryOf,

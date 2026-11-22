@@ -245,6 +245,23 @@ export function composeToolAllowlist(
   return [...allow].sort()
 }
 
+/**
+ * 白名单 ∩ 宿主已知全局工具名（M2.2 实测：dsh-tools restrict 对未知名 throw
+ * "names unknown global tool"，整条 restrict 失效 → 全工具面裸奔）。未命中名
+ * 显式上报 dropped（红线 7 由调用方落日志）；交集为空 = 显式零工具（fail-closed，
+ * 绝不跳过 restrict 回落全量）。
+ */
+export function intersectKnownTools(
+  allow: readonly string[],
+  known: readonly string[],
+): { allow: string[]; dropped: string[] } {
+  const knownSet = new Set(known)
+  const keep: string[] = []
+  const dropped: string[] = []
+  for (const name of allow) (knownSet.has(name) ? keep : dropped).push(name)
+  return { allow: keep.sort(), dropped: dropped.sort() }
+}
+
 // ── 纯函数：绑定解析 ──────────────────────────────────────────────────────
 
 export interface ResolvedEntry {

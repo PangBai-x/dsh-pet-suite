@@ -39,6 +39,16 @@ M1 已交付：`GET health`（免鉴权）、`GET card`、`POST sessions`（(入
 `GET sessions`（映射总览）。调试面（非契约）：`GET debug/bindings`、`POST debug/model`。
 鉴权：`config.localToken` 非空时校验 `authorization: Bearer`。
 
+M2.2 增：`POST /pet/v1/sessions/{id}/messages`（`{text, client_msg_id}` → SSE 流式返回）。
+SSE 事件：`token` `{text}` / `tool` `{phase:call|result, name?, callId, arguments?, isError?}` /
+`done` `{reason, turn}` / `error` `{code, message}`；`: ping` 心跳注释帧 15s；
+180s 无活动 / 15min 绝对时限 → error 事件显式断开（回合继续，回复落历史）。
+幂等：`client_msg_id` 内存表 + 会话日志兜底扫描（requestId=`pet-<client_msg_id>`，跨重启有效），
+重复 → `200 {ok, duplicate:true}`（不重复 prompt）。
+管道（src/chat.ts）：`TurnGate` 纯状态机（landed → claimed(turn) → settled）+ `ChatHub`
+仲裁（turn/start 判给最老 landed 订阅）+ 全局 `agent/assistant-stream` 监听（**必须
+`{global:true}`**，agent scope 发射；start 帧登记 attemptId，chunk 按 attemptId 放行）。
+
 ## M1 实测记录（2026-11-23，standalone 宿主 + Web GUI）
 
 - 建会话 201 + 幂等复用；未绑定入口 409；health `coreReady:true`
@@ -48,11 +58,29 @@ M1 已交付：`GET health`（免鉴权）、`GET card`、`POST sessions`（(入
   档无绑定 → 链首回退（SEQ159 selection，SEQ172 header 回 glm）
 - 单测 33/33：`node --test pet-suite/test/`（model/store/slots/memory/wire/commands）
 
+## M2.2 实测记录（2026-11-23，pet-probe profile 宿主 + curl）
+
+- SSE 全链路：POST messages → `: pet-suite sse open` → token×18（UTF-8 正确，
+  拼接 = 完整回复）→ `done{reason:completed, turn:12}`，~6s
+- `tool` 事件：call/result 配对（callId 一致、arguments 原文截断 2000、isError）
+- token gate：无/错 token 401；health `auth.mode:token`（profile patch 配 localToken）
+- 幂等：同进程重发 duplicate；**跨重启**重发（上一进程发的 client_msg_id）→
+  会话日志兜底扫描识别 duplicate
+- 404 映射外会话 / 409 SLOT_NOT_CONFIGURED（D22，live 入口）/ 400 校验缺字段
+- **红线 5 机制修复**（M1 假阳性）：`tools.restrict` 对未知名 throw → 整条失效
+  （M1 只包了不可见的日志，pwsh 全套裸奔实测）；改 `intersectKnownTools` 交集 +
+  fail-closed 零工具；生效证据 = request/header `config.tools` 缺席（SEQ394）+
+  模型不再调用 pwsh + `debug/bindings` 新增 `appliedToolAllow` 观测面
+- 单测 57/57（新增 chat 23 条 + intersectKnownTools 4 用例）
+
 ## 已知限制（M1）
 
 - L2/L3 记忆只读（蒸馏写入 = M1.5）；设置页 UI 未做（M1.5，当前命令 + debug API 可配）
 - TTS 绑定（D20 数据面已就位）live 验测随 M4（tts row 落地才有真实链路）
 - 删档清映射/频次/绑定/档记忆；**DSH 会话日志暂保留在工作区**（会话清理随 M2 接入）
-- `tools.restrict` 的 allowlist 需工具真实存在于 agent（未知名会 throw，已显式日志）
+- 工具白名单与宿主工具名取交集（M2.2 修复）：探针 profile 下交集为空 = **显式零工具**；
+  `memory/attachment` 在宿主非工具（记忆=注入面、附件=M3 接口），真实工具名对准随 M1.5/M3
+- 同会话并发多条在途 SSE（桌宠单窗口常态不会发生）：turn/start 仲裁判给最老 landed 订阅，
+  第二条会等不到自己的轮 → 看门狗显式 error（D24 四窗 = 四会话互不相干，不受影响）
 - 模型绑定切换下一轮生效（宿主语义：本轮 header 在 pre-step 前已定）
 - provider 侧模型不存在时上游 404（如 apiling key 组无 deepseek-v4.1-flash-1017），显式报错卡

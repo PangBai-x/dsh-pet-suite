@@ -14,6 +14,9 @@ prime-memory-pkg/
 **/__pycache__/
 *.pyc
 
+# 临时工作目录（诊断脚本/试验件，不做长期记录）
+.tmp-*/
+
 # 运行期产物
 *.log
 

@@ -13,7 +13,7 @@
 3. 查 §8 里程碑表 —— **当前任务 = M0**（探针插件，桌宠侧零改动）；
 4. 动手前过一遍 §7 红线与 §9 待验证清单。
 
-**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0 探针 `dsh-pet-probe` 完成全部验收（2026-11-22，见 pet-probe/package/README.md）；M1 core row `dsh-pet-suite` 已完成全部验收（2026-11-23，证据见 §8 M1 行）；M2.1 D27 音乐摘除已完成（2026-11-23，`v4.4.0-whale.1`，80 文件 +371/−15914，台账与验收见 [fork-deltas.md](fork-deltas.md) D27 条目），M2 剩余 = 插件侧 SSE（M2.2）→ 桌宠 DshBackend + 当前会话视图 + 四对话并行窗口（M2.3）**。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
+**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2.1+M2.2）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0 探针 `dsh-pet-probe` 完成全部验收（2026-11-22，见 pet-probe/package/README.md）；M1 core row `dsh-pet-suite` 已完成全部验收（2026-11-23，证据见 §8 M1 行）；M2.1 D27 音乐摘除已完成（2026-11-23，`v4.4.0-whale.1`，80 文件 +371/−15914，台账与验收见 [fork-deltas.md](fork-deltas.md) D27 条目）；M2.2 插件侧 SSE 已完成全部验收（2026-11-23，`POST /pet/v1/sessions/{id}/messages` → token/tool/done/error 流 + token gate + 跨重启幂等 + 红线 5 白名单机制修复，见 §8 M2.2 行与事实 33-36），M2 剩余 = 桌宠 DshBackend + 当前会话视图 + 四对话并行窗口（M2.3）**。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
 
 ---
 
@@ -179,7 +179,8 @@ SSE 事件：`token` / `tool` / `done` / `error`。**不提供 nudge 接口**（
 | ~~M1~~ ✅ **完成（2026-11-23）** | core：会话映射/**人格档（档管理 + D20 模型绑定 + D22 能力开关/频次）**/记忆分区/管理员命令 + `/pet/v1` API（pet-suite/） | ✅ 实测全过：`POST /pet/v1/sessions` 201 建真会话+幂等复用、未绑定档入口 **409 SLOT_NOT_CONFIGURED**（D22）；`/pet` 中文子命令 + `/pet-*` 别名在 GUI 补全面板可见、可执行（用法卡/状态卡/建档/删档确认码全流程）；**人格每轮注入**（提示词内 `【当前人格】` 原文实证 + 回复入戏）；**粘性换档**（切换卡留痕、状态卡跟随、同会话记忆整体切换）；记忆按档分区（`/pet 记忆 状态` 分档统计 + MemoryStore 单测）；**D20 模型绑定**：档绑模型 → `model/selection` 事件 + 下一轮 request header 换模型（SEQ146 deepseek）；档无绑定 → 链首回退（chatChain[0]，SEQ172 回 glm）；TTS 绑定 live 验测随 M4 | 5 天（实际含平台调查 ≈ 1.5 天有效工作量） |
 | **M1.5（插队可选）** | LLM 蒸馏 job（L2 日摘要 / L3 事实抽取，写回 MemoryStore）+ 档/卡设置卡 UI（自定义 client 半，tsdown 链） | 蒸馏 job 落盘 + `/pet 记忆 状态` 条数增长；设置页可编辑档/卡/模型/TTS | 2 天 |
 | **M2.1** ✅ **完成（2026-11-23）** | music 模块摘除（D27）：`pet/music/` 9 文件 + 接线 25 文件 + music 9 配置键 + winrt/pycaw 依赖面整体摘除 + bench 脚本清理；设置页标签 `display_music`→`display`；`v4.4.0-whale.1` | ✅ ruff 全绿；全量 pytest 相对基线零新增失败（基线 4 failed = balance 节日数据 2027 ×2 + memory 归档 round-trip 上游既有 ×2，环境性）；`import pet.app` 761→453ms；台账 [fork-deltas.md](fork-deltas.md) D27 + vendor docs/PR-REPORT-MUSIC-REMOVAL-2026-11-23.md（三份证据 + INDEX 登记） | 0.5 天 |
-| **M2.2+M2.3 ← 当前** | 插件侧 `POST /pet/v1/sessions/{id}/messages` → SSE（M2.2）→ 桌宠 `DshBackend` + 当前会话视图 + 四对话并行窗口（D24，M2.3） | 桌宠看历史/发消息/流式显示/断线提示；四对话并行生成不互阻 | ~2.5 天 |
+| **M2.2** ✅ **完成（2026-11-23）** | 插件侧 `POST /pet/v1/sessions/{id}/messages` → SSE（token/tool/done/error；chat.ts 管道：TurnGate 状态机 + ChatHub 仲裁 + 幂等去重）| ✅ 实测全过：SSE 事件序列完整（token×N UTF-8 正确 → `done{reason,turn}`）；`tool` 事件 call/result 配对（callId/isError/arguments 截断）；token gate（无/错 token 401、health `auth.mode:token`）；幂等（同进程内存表 + **跨重启会话日志兜底扫描**均实测）；404 映射外会话 / 409 SLOT_NOT_CONFIGURED（D22）/ 400 校验；**附带修复 M1 红线 5 机制缺口**（restrict 未知名 throw → 整条失效全工具裸奔；改交集 + fail-closed 零工具，request/header 实证无 tools 字段） | 0.5 天 |
+| **M2.3 ← 当前** | 桌宠 `DshBackend`（HTTP+SSE 换后端）+ 当前会话视图（本地历史只读缓存，红线 6）+ 四对话并行窗口（D24）+ 删档时 DSH 会话清理 | 桌宠看历史/发消息/流式显示/断线提示；四对话并行生成不互阻 | ~2 天 |
 | M3 | 附件通道 + 视觉路由 + 语音输入（D17：三热键 F9 录音 / F10 发送 / F11 截图并发送）+ Web 语音按钮（D25） | 拖入 txt/pdf/图片均正常；语音/截图+语音都能进会话；Web 按钮转写填入输入框 | 3.5 天 |
 | M4 | tts row + 桌宠播放 + Web 朗读 | 喇叭 2–4s 出声，二次点击 <200ms | 2 天 |
 | M5 | qq row（NapCat + 三模式 + silk + 语音输入 D21 + 群节流 D23） | 手机 QQ 收到文字与语音，失败降级可见；主人语音转写进会话、群语音 untrusted（D21）；群节流/忙线窗口生效（D23） | 3–4 天 |
@@ -217,7 +218,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 1 | 插件在 `ctx.webServer` 注册路由 | ✅ **M0 实证（2026-11-22）**：`webServer.register({kind:'prefix', path:'/pet/v1', handler(req,res)})`，inject `['webServer','connection','sessionQuery']`，dsh-duet 同款 | `pet-probe/package/index.js`（写法）+ DSH docs `subsystems/web-server.zh.md`（正式 API） |
 | 2 | `attachment-local` 接口形状 | ⚠️ M3 前实测 | DSH 安装 docs + 最小上传实验 |
 | 3 | 会话历史入口：`session-query-sqlite` vs `session` service | ✅ **M0 实证（2026-11-22）**：`ctx.sessionQuery`（dsh-base 内含 sqlite provider）= 正路：`listSessions` / `readSurface`（当前 model surface，聊天显示用）/ `readTitleSnapshots`（标题折叠）/ `readSession`（全量原始日志）；`sessionController` 是 Host 遥控面（duet 在用），读写两便 | `pet-probe/package/index.js` + DSH docs `subsystems/session-query.zh.md` |
-| 4 | preset 按白名单裁剪工具 | ✅ **M1 实证（2026-11-23）**：`ctx.tools.restrict({allow})`（scoped 层，红线 5 白名单 ∩ D22 能力裁剪 = `composeToolAllowlist` 纯函数单测） | pet-suite/package/src/agentbind.ts + test/model.test.mjs |
+| 4 | preset 按白名单裁剪工具 | ✅ **M2.2 修订实证（2026-11-23）**：`ctx.tools.restrict({allow})`（scoped 层）——**M1 的"实证"是假阳性**：restrict 对 allow 里宿主未知的工具名会 **throw，整条 restriction 失效 → 全工具面裸奔**（默认白名单 memory/attachment/todo 在探针 profile 一个都不存在，pwsh 全套可见）；M2.2 修复 = 白名单先与 `tools.definitions()` 取交集（`intersectKnownTools` 纯函数），dropped 显式日志，交集为空 = 显式零工具（fail-closed）；生效证据 = request/header `config.tools` 字段缺席 + 模型不再见 pwsh | pet-suite/package/src/agentbind.ts + model.test.mjs + 会话日志 SEQ394 |
 | 5 | SILK 转码（设计稿 D13 顺序：协议端自带 → silk-wasm → Python sidecar） | ⚠️ M5 实测 | NapCat 语音实测，对比成功率与耗时 |
 | 6 | edge-tts 本机连通性（含代理/VPN） | ⚠️ M4 实测 | 参见上游 `docs/NETWORK-PROXY-AND-VPN-2026-09-22.md` |
 | 7 | 手机浏览器 + Tailscale HTTPS（麦克风/界面可用性/保活） | ⚠️ 部署期实测 | iOS Safari / Android Chrome 实测（设计稿 §17-7、D26） |
@@ -227,7 +228,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 11 | 官方 QQ Bot 语音格式/配额 | ⚠️ M5 实测 | 腾讯开放平台文档 |
 | 12 | 本地 TTS 外部 HTTP 适配 | ⚠️ M4 实测 | GPT-SoVITS/CosyVoice 首字延迟 |
 | 13 | BreezeBlue 直连 | ⚠️ M4 实测 | 错误码与降级 |
-| 14 | 单轮裁剪工具表 | ✅ **M1 实证（2026-11-23）**：同 #4（restrict 在绑定/pre-step 重应用时生效；未知工具名会 throw，已包显式日志） | 同 #4 |
+| 14 | 单轮裁剪工具表 | ✅ **M2.2 修订实证（2026-11-23）**：同 #4（M1 版"未知工具名会 throw 已包显式日志"只防了崩溃没防裸奔——日志经 ctx.logger 不可见，红线 7 形同虚设；现在交集 + fail-closed + `/pet/v1/debug/bindings` 的 `appliedToolAllow` 观测面） | 同 #4 |
 | 15 | `reasoningEffort` 各适配器取值 | 🔗✅ 已佐证 | 本机 patch 层在用（§3.1）；仅剩"不支持时回退"待验 |
 | 16 | 图片/视频消息限制 | ⚠️ M5/M3 实测 | 官方 Bot 富媒体上限 |
 | 17 | WinServer 部署形态：主选桌面版（autologon+自启/RDP 断开影响）；备选 dsh web 服务化 | ⚠️ 部署期实测 | WinServer 实测（设计稿 §17-17） |
@@ -246,6 +247,10 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 30 | 阿里 Qwen-ASR 同步系（compatible-mode 覆盖/端点官方性/效果与单价折算） | ⚠️ M3 实测 | 百炼官方文档 + 实测（设计稿 §17-30） |
 | 31 | Web 语音按钮（插槽名/填入机制/secure context/采集质量） | ⚠️ M3 实测 | `cordis_inspect_query` + duet 源码参照（设计稿 §17-31） |
 | 32 | 远程采集面实测：手机端麦克风（duet 重写/Web 🎤）+ 朗读播放面确认；现状不深追 | ⚠️ M3 后实测（2026-11-22 裁定推迟） | 自家组件落地后手机实测（设计稿 §17-7 + §4 远程可达性纪律） |
+| 33 | 实时 token 流监听（M2.2 依赖） | ✅ **M2.2 实证（2026-11-23）**：`agent/assistant-stream` 在 **agent scope 发射**（`this: Scoped<Agent>`，dsh-agent dispatch.ts 经共享 bus 派发）——插件层监听**必须 `{global: true}`**（宿主 `SessionAssistantStreamsListener` 同款注册式；不带 global 收不到帧）；payload = `{agent, frame}`；frame 形状：`start` 带 `turn`，`chunk`/`end` **只带 `attemptId`（无 turn）**——归属判定 = start 帧 turn 匹配时登记 attemptId，chunk 按 attemptId 放行；`chunk.chunk.type==='text-delta'` 才是正文（reasoning/tool-call delta 不上屏） | pet-suite/package/src/chat.ts + docs/architecture.md + dsh-agent/src/dispatch.ts |
+| 34 | queue 模式会话事件序（M2.2 依赖） | ✅ **M2.2 实证（2026-11-23）**：`agent/inbox/spliced`（含 inserted[].source.rpcId）→ `turn/start` → … → `user/message`——**turn/start 先于 user/message 落日志**，SSE 落位信号必须用 inbox/spliced（user/message 兜底保留），否则 turn/start 仲裁时订阅尚未 landed、永远收不到流；session/event 全局监听（无需 global）实测可达 | 同上 + 会话日志 SEQ178-187 |
+| 35 | `sessionController.prompt` 调用契约 | ✅ **M2.2 实证（2026-11-23）**：`prompt({requestId, sessionId, mode:'queue', content:[{type:'text',text}]}, signal)`——**signal 必传**（宿主 `@Remote prompt` 首行 `signal.throwIfAborted()`，缺省 = TypeError）；requestId 持久化在 inbox 输入上，以 `source.rpcId` 出现在 user/message / inbox/spliced 事件（幂等兜底扫描的锚点）；返回 = 入队回执（非回合结果） | duet-pkg/src/host/plugin.mjs + dsh-api-session-controller/src/index.ts |
+| 36 | client_msg_id 幂等的持久兜底 | ✅ **M2.2 实证（2026-11-23）**：内存表防同进程重试；跨重启用 `sessionQuery.readSurface` 扫最近 500 事件找 `user/message` 的 `source.rpcId === pet-<client_msg_id>`（实测：上一 host 进程发出的 t4 在重启后正确识别为 duplicate）；readSurface 不可用时不阻塞发送（显式日志） | pet-suite/package/src/chat.ts + api.ts |
 
 ---
 
