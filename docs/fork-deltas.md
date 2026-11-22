@@ -107,4 +107,33 @@ health/会话解析/SSE 流式/人格回复/历史拉取/断线降级全通。�
 **上游合并预案**：上游若重构 ChatService/provider 接口，先看本条；
 `chat.dsh` 配置节随 ChatSettings.to_dict 往返，上游加键不冲突。
 
+### D29 · 基线测试修零：两条上游"定时炸弹"拆除（2026-11-23，whale.2 后补）
+
+> **vendor commit**：d063561b（whale.2 之后的测试修复提交，main）
+
+**动机**：全量回归基线长期挂着 4 failed（balance ×2 + memory 归档 ×2，一直
+登记为"环境/数据性失败"）。M2.3 收尾后定性：**全部是测试断言过期，产品代码
+零缺陷**——
+- balance ×2：上游断言写死「2027 起 lunar-python 内嵌安排表无数据 → 降级
+  星期规则/未知」，但库更新后 2027-01-01（元旦节）已入库，定时炸弹按时引爆。
+- memory ×2：测试假时钟写死 2026-10-21，而 `load()` 视图层（`_normalized_entry`）
+  按设计用**真实墙上时钟**对 topic 做 14 天隐式过期——过期线 2026-11-04 一过，
+  解归档断言恒假（逐步复现核实：盘上数据全程正确，纯视图层）。
+
+**修法**（纯测试改动，`tests/test_balance.py` + `tests/test_memory_recall.py`，
+产品代码零改动）：
+- balance：新增 `_beyond_table_year()`——公共 API 逐年探测内嵌表边界（元旦
+  每年必是放假日，问 1 月 1 日即可），两条用例改为对边界年之后的年份断言
+  降级语义（星期规则按边界年元旦实际星期几分峰谷分支）；**以后库扩表不再炸**。
+- memory：两条用例的假时钟从写死日期改为锚定 `datetime.now().astimezone()`，
+  相对运算（过期 15 天等）全部保留；测试内文档注明定时炸弹成因。
+
+**验证**：`pytest tests/test_balance.py tests/test_memory_recall.py` → **74
+passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量基线 4 failed →
+**0 failed 预期**（下次全量回归核实）。
+
+**上游合并预案**：两条修法可直接提给上游（写死日期/写死库数据边界是同类
+反模式）；上游若重构 `statutory_holiday_name` 或 `_normalized_entry` 的过期
+语义，先看本条。
+
 ### （待续）
