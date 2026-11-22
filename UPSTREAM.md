@@ -1,0 +1,26 @@
+# UPSTREAM · fork 来源与对齐政策
+
+> 上游仓库：`MerZlin/dsh-pet-indesktop`（蓝色大肥鱼桌宠，v4.4.0，MIT）
+> 本项目对它是**分叉自养**：上游仅作参考，不跟随更新。
+
+## Remote 布局（`vendor/dsh-pet-indesktop/`）
+
+```
+upstream  = https://github.com/MerZlin/dsh-pet-indesktop   ← 只 fetch 做对比，永不 merge、永不 push
+origin    = （待建）我们自己的仓库                          ← 只往这里推
+```
+
+- 基座：`v4.4.0` 标签（`59c8bda3`）；当前 local main = 标签 + 1 个 update.json 元数据提交（`34d810b1`）。
+- **永不执行 `git merge upstream/main`**。上游有新修复时：`git fetch upstream` → `git diff upstream/main -- <我们动过的路径>` → 手动摘取需要的补丁。
+
+## 改动约束（为"将来还能手动对齐"服务）
+
+- 改动尽量集中在少数模块：`pet/chat/`、`features.py`、设置页、菜单；避免重命名与大改目录结构。
+- **每改一处就记一条**到 `docs/fork-deltas.md`（按模块一句话：改了什么、为什么）。半年后 `git diff` 全是噪音，只有这份清单还能用。
+- 版本号方案：`v4.4.0-whale.N`，与上游区分。
+- 保留上游 `LICENSE` 与版权声明（MIT 硬要求），发布物注明修改来源与上游地址。
+
+## 许可证
+
+上游 MIT © 上游作者。本项目衍生部分遵循同许可发布，保留声明并在
+`THIRD_PARTY_NOTICES.md`（沿用上游文件）追加鲸鱼娘改动条目。

@@ -1,0 +1,125 @@
+/**
+ * DSH 宿主服务的结构化类型（最小面）：只声明 core row 实际触碰的成员。
+ * 全部为 structural typing —— 不 import 任何 @deepseek-ai/* 运行时包；
+ * 签名逐条对照 0.2.2-rc.5 官方 docs（subsystems/*.zh.md）与同版本插件
+ * （dsh-duet / @dsh-pet/bridge / dsh-prime-memory）的实测用法。
+ */
+
+import type { Context } from './cordis.js'
+
+// ── 会话/工作区（duet 实测：create({workspaceId}) / rename / prompt / cancel） ──
+
+export interface WorkspaceControllerLike {
+  create(request: { path: string }): Promise<{ workspace?: { workspaceId?: string } }>
+}
+
+export interface SessionControllerLike {
+  create(request: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string }>
+  rename(request: { sessionId: string; title: string }): Promise<{ title?: string }>
+  resolveAgent?(request: { sessionId: string }): Promise<unknown>
+  prompt?(request: { sessionId: string; prompt: unknown[] }, signal?: AbortSignal): Promise<unknown>
+  cancel?(request: { sessionId: string }): unknown
+  list?(request: Record<string, never>, signal?: AbortSignal): Promise<{ items?: unknown[] }>
+}
+
+// ── 命令（docs subsystems/commands.zh.md） ─────────────────────────────────
+
+export interface CommandInvocationLike {
+  commandId: string
+  agent: PetAgentLike
+  rawInput: string
+  attachments: readonly unknown[]
+  signal: AbortSignal
+}
+
+export type CommandResultLike =
+  | { kind: 'success'; text?: string; sourceEventSeq?: number }
+  | { kind: 'error'; text: string }
+
+export interface CommandDefinitionLike {
+  definitionId?: string
+  name: string
+  description: string
+  input?: { hint: string; attachments?: boolean }
+  recordInput?: boolean
+  handler: (invocation: CommandInvocationLike) => CommandResultLike | Promise<CommandResultLike>
+}
+
+export interface CommandsServiceLike {
+  register(definition: CommandDefinitionLike): () => void
+}
+
+// ── Agent（docs subsystems/core.zh.md 的 Agent / Model / systemPrompt） ─────
+
+export interface ModelSelectionLike {
+  provider: string
+  model: string
+  reasoningEffort?: 'default' | 'low' | 'medium' | 'high'
+}
+
+export interface ModelHandleLike {
+  current?(): ModelSelectionLike | undefined
+  select(selection: ModelSelectionLike): void
+}
+
+export interface PetAgentLike {
+  id: string
+  session?: { id: string; cwd?: string }
+  model: ModelHandleLike
+  status: 'idle' | 'running'
+  ctx: Context
+  /** 排队 model-facing 注入（docs：queue model-facing context for the next pre-step）。 */
+  inject(message: { id: string; role: 'user'; content: unknown; source?: unknown }): void
+}
+
+export interface AgentsServiceLike {
+  list(): PetAgentLike[]
+}
+
+// ── systemPrompt（prime-memory 实测：agent.ctx.systemPrompt.context({...})） ──
+
+export interface SystemPromptServiceLike {
+  context(section: {
+    name: string
+    order: number
+    interpolate: boolean
+    text: () => string
+  }): () => void
+}
+
+// ── tools（docs subsystems/tools.zh.md：restrict + register(when)） ─────────
+
+export interface ToolsServiceLike {
+  restrict(filter: { allow?: readonly string[]; deny?: readonly string[] }): () => void
+}
+
+// ── 会话/事件与 webServer（M0 已实证 webServer.register） ───────────────────
+
+export interface WebServerLike {
+  register(route: {
+    kind: 'exact' | 'prefix'
+    path: string
+    handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void | Promise<void>
+  }): () => void
+  getOrigin(): string
+}
+
+/** cordis Context 的最小面（运行时服务全部经 ctx.get 宽容读取或 inject）。 */
+export interface HostContext extends Context {
+  sessionController?: SessionControllerLike
+  workspaceController?: WorkspaceControllerLike
+  commands?: CommandsServiceLike
+  agents?: AgentsServiceLike
+  webServer?: WebServerLike
+  connection?: unknown
+  sessionQuery?: unknown
+}
+
+/** 宽容服务读取：缺失返回 undefined（prime-memory 同款；强依赖才进 inject）。 */
+export function getService(ctx: HostContext, name: string): unknown {
+  try {
+    return ctx.get(name)
+  } catch {
+    return undefined
+  }
+}

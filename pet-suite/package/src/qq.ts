@@ -1,0 +1,19 @@
+/**
+ * dsh-pet-suite qq row（子路径行）：M 里程碑未到，此行为占位 —— 装载即显式
+ * 说明未实现（红线 7：不静默）。设计稿 §3：qq row 职责见对应里程碑
+ * （tts=M4 / qq=M5 / live=M6），实现时替换本文件。
+ */
+import { getPetCore } from './coreregistry.js'
+import type { HostContext } from './hostservices.js'
+
+export const name = 'dsh-pet-suite-qq'
+export const inject: string[] = []
+
+export function apply(ctx: HostContext): void {
+  const core = getPetCore()
+  if (!core) {
+    ctx.logger?.warn?.('[pet-suite:qq] core row 未装载 —— 本行拒绝挂载（缺 core 硬依赖，D8）')
+    throw new Error('dsh-pet-suite-qq: core row 未装载（缺 petCore）')
+  }
+  throw new Error('dsh-pet-suite-qq: qq row 属于 M4/M5/M6 里程碑，尚未实现（当前为占位行）')
+}

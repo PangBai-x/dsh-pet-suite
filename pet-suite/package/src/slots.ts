@@ -1,0 +1,327 @@
+/**
+ * 档管理（设计稿 §9.2 人格档 / §9.3 管理员 / D20 / D22 / D24）。
+ *
+ * 全部变更走 PetStore.mutate 事务；返回 note 文本供调用方注入会话留痕
+ * （§9.2 硬规则 4：切换要留痕）。高频高危操作（删档/删卡）带二次确认码。
+ */
+
+import type {
+  AuditRecord,
+  Capability,
+  CapabilityPolicy,
+  Card,
+  EntryBinding,
+  EntryId,
+  ModelBinding,
+  PetData,
+  Slot,
+  TtsBinding,
+} from './model.js'
+import { sessionMapKey } from './model.js'
+import type { PetStore } from './store.js'
+
+export interface MutationOutcome<T = undefined> {
+  ok: boolean
+  /** 留痕系统注释文本（成功且有状态变化时给出）。 */
+  note?: string
+  /** 用户可读的错误说明（失败时）。 */
+  error?: string
+  value?: T
+}
+
+function auditOf(actor: string, entry: string, action: string, result: 'ok' | 'error', detail?: string): AuditRecord {
+  return { at: Date.now(), actor, entry, action, result, ...(detail ? { detail } : {}) }
+}
+
+/** 时间戳/审计注入点（测试可替换）。 */
+export interface SlotManagerDeps {
+  now(): number
+  audit(actor: string, entry: string, action: string, result: 'ok' | 'error', detail?: string): void
+}
+
+export class SlotManager {
+  constructor(
+    private readonly store: PetStore,
+    private readonly deps: SlotManagerDeps = {
+      now: () => Date.now(),
+      audit: (actor, entry, action, result, detail) =>
+        store.audit(auditOf(actor, entry, action, result, detail)),
+    },
+  ) {}
+
+  // ── 查询 ────────────────────────────────────────────────────────────────
+
+  listSlots(): Slot[] {
+    return Object.values(this.store.get().slots).sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  listCards(): Card[] {
+    return Object.values(this.store.get().cards).sort((a, b) => a.createdAt - b.createdAt)
+  }
+
+  findCardByName(name: string): Card | undefined {
+    const all = this.listCards()
+    return all.find((c) => c.name === name) ?? all.find((c) => c.id === name)
+  }
+
+  findSlotByName(name: string): Slot | undefined {
+    const all = this.listSlots()
+    return all.find((s) => s.name === name) ?? all.find((s) => s.id === name)
+  }
+
+  /** 入口在该档下上次用的卡（存档语义）；无历史 = 档主卡。 */
+  lastCardFor(entry: EntryId, slotId: string): string {
+    const rec = this.store.get().sessionMap[sessionMapKey(entry, slotId)]
+    return rec?.cardId ?? this.store.slot(slotId)?.mainCardId ?? ''
+  }
+
+  // ── /角色：同档轻切换（存档语义；记忆不动） ──────────────────────────────
+
+  switchCard(entry: EntryId, cardName: string, actor = 'admin'): MutationOutcome {
+    const binding = this.store.binding(entry)
+    if (!binding) return { ok: false, error: '该入口未绑定档，先 /档位 选择档' }
+    const card = this.findCardByName(cardName)
+    if (!card) {
+      this.deps.audit(actor, entry, 'card.switch', 'error', `卡不存在: ${cardName}`)
+      return { ok: false, error: `没有这张卡：${cardName}（/角色 列表 查看卡库）` }
+    }
+    const old = this.store.card(binding.cardId)
+    this.store.mutate((d) => {
+      d.bindings[entry] = { ...binding, cardId: card.id }
+    })
+    const at = this.formatNow
+    const note = `人设于 ${at} 切换为「${card.name}」（记忆不变）`
+    this.deps.audit(actor, entry, 'card.switch', 'ok', `${old?.name ?? '?'} → ${card.name}`)
+    return { ok: true, note }
+  }
+
+  // ── /档位：入口换绑档（人格+记忆整体换，粘性） ──────────────────────────
+
+  rebindSlot(entry: EntryId, slotName: string, actor = 'admin'): MutationOutcome {
+    const binding = this.store.binding(entry)
+    if (!binding) {
+      // D22：未绑定入口可以通过管理指令显式绑定（显式配置优先），但仍不走自动建档
+      const slot = this.findSlotByName(slotName)
+      if (!slot) {
+        this.deps.audit(actor, entry, 'slot.rebind', 'error', `档不存在: ${slotName}`)
+        return { ok: false, error: `没有这个档：${slotName}（/档位 查看列表）` }
+      }
+      const cardId = this.lastCardFor(entry, slot.id) || slot.mainCardId
+      this.store.mutate((d) => {
+        d.bindings[entry] = { slotId: slot.id, cardId }
+      })
+      const note = `入口 ${entry} 于 ${this.formatNow} 绑定档「${slot.name}」（当前人设「${this.store.card(cardId)?.name ?? cardId}」）`
+      this.deps.audit(actor, entry, 'slot.rebind', 'ok', `→ ${slot.id}`)
+      return { ok: true, note }
+    }
+    if (binding.restoredFrom) {
+      return { ok: false, error: `当前处于临时换档，先 /档位 回 再切换` }
+    }
+    const slot = this.findSlotByName(slotName)
+    if (!slot) {
+      this.deps.audit(actor, entry, 'slot.rebind', 'error', `档不存在: ${slotName}`)
+      return { ok: false, error: `没有这个档：${slotName}（/档位 查看列表）` }
+    }
+    if (slot.id === binding.slotId) return { ok: true, note: undefined }
+    const cardId = this.lastCardFor(entry, slot.id) || slot.mainCardId
+    this.store.mutate((d) => {
+      d.bindings[entry] = { slotId: slot.id, cardId }
+    })
+    const oldSlot = this.store.slot(binding.slotId)
+    const note = `档位于 ${this.formatNow} 切换：${oldSlot?.name ?? binding.slotId} → ${slot.name}（人格+记忆整体切换）`
+    this.deps.audit(actor, entry, 'slot.rebind', 'ok', `${binding.slotId} → ${slot.id}`)
+    return { ok: true, note }
+  }
+
+  /** D24 临时换档：临时期间的对话记入目标档；restoredFrom 保存原绑定。 */
+  temporaryRebind(entry: EntryId, slotName: string, actor = 'admin'): MutationOutcome {
+    const binding = this.store.binding(entry)
+    if (!binding) return { ok: false, error: '该入口未绑定档，无原档可回，用 /档位 <名> 直接绑定' }
+    if (binding.restoredFrom) return { ok: false, error: '已在临时换档中，先 /档位 回' }
+    const slot = this.findSlotByName(slotName)
+    if (!slot) return { ok: false, error: `没有这个档：${slotName}` }
+    if (slot.id === binding.slotId) return { ok: false, error: `已在档「${slot.name}」` }
+    const cardId = this.lastCardFor(entry, slot.id) || slot.mainCardId
+    this.store.mutate((d) => {
+      d.bindings[entry] = {
+        slotId: slot.id,
+        cardId,
+        restoredFrom: { slotId: binding.slotId, cardId: binding.cardId },
+      }
+    })
+    const note = `临时换档于 ${this.formatNow}：→ ${slot.name}（对话记入该档；/档位 回 切回 ${this.store.slot(binding.slotId)?.name ?? binding.slotId}）`
+    this.deps.audit(actor, entry, 'slot.temp-rebind', 'ok', `${binding.slotId} ⇢ ${slot.id}`)
+    return { ok: true, note }
+  }
+
+  /** D24：退出临时换档，恢复原绑定与原卡。 */
+  restoreBinding(entry: EntryId, actor = 'admin'): MutationOutcome {
+    const binding = this.store.binding(entry)
+    if (!binding?.restoredFrom) return { ok: false, error: '当前不在临时换档中' }
+    const from = binding.restoredFrom
+    this.store.mutate((d) => {
+      d.bindings[entry] = { slotId: from.slotId, cardId: from.cardId }
+    })
+    const note = `临时换档结束于 ${this.formatNow}：回到 ${this.store.slot(from.slotId)?.name ?? from.slotId}（人设「${this.store.card(from.cardId)?.name ?? from.cardId}」）`
+    this.deps.audit(actor, entry, 'slot.restore', 'ok', `→ ${from.slotId}`)
+    return { ok: true, note }
+  }
+
+  // ── 档 CRUD（显式操作；删除高危二次确认） ────────────────────────────────
+
+  createSlot(name: string, mainCardName?: string, actor = 'admin'): MutationOutcome<Slot> {
+    const trimmed = name.trim()
+    if (!trimmed) return { ok: false, error: '档名不能为空' }
+    if (this.findSlotByName(trimmed)) return { ok: false, error: `档「${trimmed}」已存在` }
+    let mainCardId: string
+    if (mainCardName) {
+      const card = this.findCardByName(mainCardName)
+      if (!card) return { ok: false, error: `主卡不存在：${mainCardName}` }
+      mainCardId = card.id
+    } else {
+      mainCardId = this.store.get().slots.default?.mainCardId ?? ''
+      if (!mainCardId) return { ok: false, error: '没有可用主卡，先建卡' }
+    }
+    const now = this.deps.now()
+    const slot: Slot = {
+      id: `slot-${now.toString(36)}`,
+      name: trimmed,
+      mainCardId,
+      capabilities: this.factoryCapabilities(),
+      createdAt: now,
+    }
+    this.store.mutate((d) => {
+      d.slots[slot.id] = slot
+    })
+    this.deps.audit(actor, 'global', 'slot.create', 'ok', slot.id)
+    return { ok: true, value: slot, note: `已新建档「${trimmed}」（空白人生，不继承任何记忆）` }
+  }
+
+  /**
+   * 删档：高危二次确认（confirmCode 60 秒内有效由调用方生成/校验）。
+   * 删除 = 档 + 该档全部会话映射 + 频次计数 + 解绑所有绑定该档的入口（解绑后不可用）。
+   */
+  deleteSlot(slotId: string, confirmCode: string | undefined, expectedCode: string, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    if (slot.factory) return { ok: false, error: '出厂预置档 default 不可删除（可改名/改配置）' }
+    if (confirmCode !== expectedCode) {
+      return { ok: false, error: `高危操作需二次确认：确认码不匹配（60 秒内回复 ${expectedCode}）` }
+    }
+    const affectedEntries = Object.entries(this.store.get().bindings)
+      .filter(([, b]) => b.slotId === slotId)
+      .map(([entry]) => entry)
+    this.store.mutate((d: PetData) => {
+      delete d.slots[slotId]
+      for (const [key, rec] of Object.entries(d.sessionMap)) {
+        if (key.endsWith(`|${slotId}`)) delete d.sessionMap[key]
+      }
+      for (const key of Object.keys(d.frequency)) {
+        if (key.startsWith(`${slotId}|`)) delete d.frequency[key]
+      }
+      for (const entry of affectedEntries) {
+        delete d.bindings[entry as EntryId]
+      }
+    })
+    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}）`)
+    return { ok: true, note: `档「${slot.name}」已删除（档记忆随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话记录暂保留在工作区，会话清理随 M2 接入）` }
+  }
+
+  // ── 卡 CRUD ─────────────────────────────────────────────────────────────
+
+  createCard(name: string, personaPrompt = '', actor = 'admin'): MutationOutcome<Card> {
+    const trimmed = name.trim()
+    if (!trimmed) return { ok: false, error: '卡名不能为空' }
+    if (this.findCardByName(trimmed)) return { ok: false, error: `卡「${trimmed}」已存在` }
+    const now = this.deps.now()
+    const card: Card = { id: `card-${now.toString(36)}`, name: trimmed, personaPrompt, version: 1, createdAt: now, updatedAt: now }
+    this.store.mutate((d) => {
+      d.cards[card.id] = card
+    })
+    this.deps.audit(actor, 'global', 'card.create', 'ok', card.id)
+    return { ok: true, value: card, note: `已新建卡「${trimmed}」（提示词为空，编辑后再 /角色 切换生效）` }
+  }
+
+  deleteCard(cardId: string, confirmCode: string | undefined, expectedCode: string, actor = 'admin'): MutationOutcome {
+    const card = this.store.card(cardId)
+    if (!card) return { ok: false, error: `卡不存在：${cardId}` }
+    const usedBy = Object.entries(this.store.get().bindings).filter(([, b]) => b.cardId === cardId)
+    if (usedBy.length > 0) {
+      return { ok: false, error: `卡「${card.name}」正被 ${usedBy.length} 个入口使用，先 /角色 切走再删` }
+    }
+    if (confirmCode !== expectedCode) {
+      return { ok: false, error: `高危操作需二次确认：确认码不匹配（60 秒内回复 ${expectedCode}）` }
+    }
+    this.store.mutate((d) => {
+      delete d.cards[cardId]
+      for (const slot of Object.values(d.slots)) {
+        if (slot.mainCardId === cardId) slot.mainCardId = ''
+      }
+    })
+    this.deps.audit(actor, 'global', 'card.delete', 'ok', cardId)
+    return { ok: true, note: `卡「${card.name}」已删除` }
+  }
+
+  // ── 档级配置（D20 绑定 / D22 开关频次） ─────────────────────────────────
+
+  setChatModel(slotId: string, binding: ModelBinding | undefined, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (binding) target.chatModel = binding
+      else delete target.chatModel
+    })
+    this.deps.audit(actor, 'global', 'slot.chat-model', 'ok', binding ? `${binding.provider}/${binding.model}` : '(清除)')
+    return { ok: true, note: binding ? `档「${slot.name}」聊天模型绑定：${binding.provider}/${binding.model}` : `档「${slot.name}」聊天模型绑定已清除（回到链首）` }
+  }
+
+  setTtsBinding(slotId: string, binding: TtsBinding | undefined, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (binding) target.ttsBinding = binding
+      else delete target.ttsBinding
+    })
+    this.deps.audit(actor, 'global', 'slot.tts-binding', 'ok', binding?.channelId ?? '(清除)')
+    return { ok: true }
+  }
+
+  setCapability(slotId: string, capability: Capability, policy: CapabilityPolicy, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    this.store.mutate((d) => {
+      d.slots[slotId]!.capabilities[capability] = { ...policy }
+    })
+    this.deps.audit(actor, 'global', 'slot.capability', 'ok', `${capability}=${JSON.stringify(policy)}`)
+    return {
+      ok: true,
+      note: `档「${slot.name}」能力 ${capability}：${policy.enabled ? '开' : '关'}${policy.enabled && (policy.cooldownSec > 0 || policy.dailyLimit > 0) ? `（冷却 ${policy.cooldownSec}s / 日限 ${policy.dailyLimit} 次）` : ''}`,
+    }
+  }
+
+  setEntryBinding(entry: EntryId, binding: EntryBinding | undefined, actor = 'admin'): MutationOutcome {
+    this.store.mutate((d) => {
+      if (binding) d.bindings[entry] = binding
+      else delete d.bindings[entry]
+    })
+    this.deps.audit(actor, entry, 'entry.bind', 'ok', binding?.slotId ?? '(解绑)')
+    return { ok: true }
+  }
+
+  private get formatNow(): string {
+    const d = new Date(this.deps.now())
+    const p = (n: number) => String(n).padStart(2, '0')
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`
+  }
+
+  private factoryCapabilities() {
+    return {
+      stt: { enabled: true, cooldownSec: 0, dailyLimit: 0 },
+      imagegen: { enabled: true, cooldownSec: 0, dailyLimit: 0 },
+      videogen: { enabled: true, cooldownSec: 0, dailyLimit: 0 },
+      tts: { enabled: true, cooldownSec: 0, dailyLimit: 0 },
+    }
+  }
+}

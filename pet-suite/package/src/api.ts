@@ -1,0 +1,281 @@
+/**
+ * /pet/v1 HTTP API（设计稿 §5，版本化）。M1 交付只读 + 会话映射子集：
+ *
+ *   GET  /pet/v1/health                     {ok, version, coreReady, rows:[...]}
+ *   GET  /pet/v1/card                       当前入口的角色卡摘要（?entry= 或 client_id→入口）
+ *   POST /pet/v1/sessions {channel, slot?}  按 (入口,档) 取/建持久会话 —— 未绑定档
+ *                                           的入口显式 409 SLOT_NOT_CONFIGURED（D22）
+ *   GET  /pet/v1/sessions/{id}/messages     历史分页（倒序游标，probe 同款实现）
+ *
+ * 鉴权（§5 + D14）：所有请求带 client_id；同机开发允许固定本地 token（config.localToken），
+ * 非空时校验 `authorization: Bearer <token>`（管理级 token 客户端 = Web/桌宠，§9.3）。
+ * connection.requestRejection 保留给浏览器路径；API 路径用独立 token 门（跨机客户端无
+ * 浏览器 cookie；D14：每客户端独立 token，首次配对分发）。
+ */
+
+import { paginateMessages, matchMessagesPath, parsePath } from './wire.js'
+import { normalizeConfig } from './config.js'
+import type { CoreConfig } from './config.js'
+import type { EntryId } from './model.js'
+import { resolveEntry } from './model.js'
+import { SlotNotConfiguredError } from './sessionmap.js'
+import type { SessionMap } from './sessionmap.js'
+import type { PetStore } from './store.js'
+import type { MemoryStore } from './memory.js'
+import type { SlotManager } from './slots.js'
+import { appliedSessionIds } from './agentbind.js'
+import type { HostContext, WebServerLike } from './hostservices.js'
+
+export const API_VERSION = '0.1.0'
+const QUERY_TIMEOUT_MS = 15_000
+
+export interface ApiDeps {
+  store: PetStore
+  memory: MemoryStore
+  sessions: SessionMap
+  slots: SlotManager
+  config(): CoreConfig
+  revision(): number
+  clientEntry(clientId: string): EntryId | undefined
+}
+
+function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown, extra?: Record<string, string>): void {
+  const payload = JSON.stringify(body)
+  res.writeHead(status, {
+    'content-type': 'application/json; charset=utf-8',
+    'content-length': String(Buffer.byteLength(payload)),
+    'cache-control': 'no-store',
+    ...extra,
+  })
+  res.end(res.req?.method === 'HEAD' ? undefined : payload)
+}
+
+function sendError(res: import('node:http').ServerResponse, status: number, code: string, message: string): void {
+  sendJson(res, status, { ok: false, error: { code, message } })
+}
+
+function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+  let timer: NodeJS.Timeout | undefined
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`${label} 超时（${QUERY_TIMEOUT_MS}ms）`)), QUERY_TIMEOUT_MS)
+  })
+  return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+async function sessionQueryOf(ctx: HostContext): Promise<{ listSessions: unknown; readSurface: (id: string) => Promise<unknown> } | null> {
+  const sq = ctx.sessionQuery as
+    | { listSessions: (signal?: AbortSignal) => Promise<unknown>; readSurface: (id: string) => Promise<unknown> }
+    | undefined
+  if (!sq || typeof sq.listSessions !== 'function' || typeof sq.readSurface !== 'function') return null
+  return sq
+}
+
+/** token 门：config.localToken 非空时校验 Bearer。 */
+function authorized(req: import('node:http').IncomingMessage, cfg: CoreConfig): boolean {
+  const token = cfg.localToken.trim()
+  if (!token) return true // 同机开发默认开放（D14：组网/公网场景必须配 token + TLS）
+  const header = String(req.headers.authorization ?? '')
+  return header === `Bearer ${token}`
+}
+
+export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
+  const webServer = ctx.webServer as WebServerLike | undefined
+  if (!webServer?.register) {
+    ctx.logger?.warn?.('[pet-suite] webServer 服务不可用，/pet/v1 未注册')
+    return () => {}
+  }
+
+  const dispatch = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+    const pathname = parsePath(req.url)
+    if (pathname == null) return sendError(res, 400, 'bad-request', 'malformed URL')
+    const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+    const url = new URL(req.url ?? '/', 'http://pet.internal')
+    const query = url.searchParams
+    const cfg = normalizeConfig(deps.config())
+
+    // health 免鉴权（M0 同款：跨机区分网络不可达 vs 认证拒绝；非敏感字段）
+    if (normalized === '/pet/v1/health') {
+      return sendJson(res, 200, {
+        ok: true,
+        plugin: 'dsh-pet-suite',
+        version: API_VERSION,
+        coreReady: true,
+        rows: ['core'],
+        auth: { mode: cfg.localToken ? 'token' : 'local-open' },
+        time: Date.now(),
+      })
+    }
+
+    if (!authorized(req, cfg)) {
+      return sendError(res, 401, 'unauthorized', '需要管理级 token（D14：每客户端独立 token，设置页分发）')
+    }
+
+    const clientId = query.get('client_id') ?? String(req.headers['x-pet-client-id'] ?? '')
+    const echo = clientId ? { 'x-pet-client-id': clientId } : undefined
+
+    if (req.method !== 'GET' && req.method !== 'POST') {
+      return sendError(res, 405, 'method-not-allowed', `${req.method} 不支持`)
+    }
+
+    // POST /pet/v1/sessions —— (入口,档) 映射；D22：未绑定档显式不可用
+    if (req.method === 'POST' && normalized === '/pet/v1/sessions') {
+      let body: { channel?: string; slot?: string }
+      try {
+        const raw = await readBody(req)
+        body = JSON.parse(raw || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const channel = String(body.channel ?? '')
+      const entry = (channel || (clientId ? deps.clientEntry(clientId) : undefined)) as EntryId | undefined
+      if (!entry) {
+        return sendError(res, 400, 'missing-channel', '缺少 channel（pet|qq-private|qq-group:<id>|live:<room>:pN）或可识别的 client_id')
+      }
+      // 显式 slot 覆盖（临时换档走命令；API 层只读绑定，slot 参数仅限查询用）
+      try {
+        const { sessionId, created } = await deps.sessions.resolve(entry)
+        const resolved = resolveEntry(entry, deps.store.get())
+        return sendJson(res, created ? 201 : 200, {
+          ok: true,
+          sessionId,
+          created,
+          entry,
+          slot: resolved.ok ? resolved.slot.id : null,
+          card: resolved.ok ? { id: resolved.card.id, name: resolved.card.name, version: resolved.card.version } : null,
+        }, echo)
+      } catch (error) {
+        if (error instanceof SlotNotConfiguredError) {
+          return sendError(res, 409, 'SLOT_NOT_CONFIGURED', error.message)
+        }
+        return sendError(res, 500, 'session-resolve-failed', error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    // GET /pet/v1/card —— 当前入口角色卡摘要
+    if (req.method === 'GET' && normalized === '/pet/v1/card') {
+      const entry = (query.get('entry') ?? (clientId ? deps.clientEntry(clientId) : undefined)) as EntryId | undefined
+      if (!entry) return sendError(res, 400, 'missing-entry', '缺少 entry 或可识别的 client_id')
+      const resolved = resolveEntry(entry, deps.store.get())
+      if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
+      return sendJson(res, 200, {
+        ok: true,
+        entry,
+        slot: { id: resolved.slot.id, name: resolved.slot.name, temporary: resolved.temporary },
+        card: {
+          id: resolved.card.id,
+          name: resolved.card.name,
+          version: resolved.card.version,
+          personaPromptChars: resolved.card.personaPrompt.length,
+          updatedAt: resolved.card.updatedAt,
+        },
+        chatModel: resolved.slot.chatModel ?? null,
+        ttsBinding: resolved.slot.ttsBinding ?? null,
+      }, echo)
+    }
+
+    // GET /pet/v1/sessions/{id}/messages —— 倒序游标分页（probe 同款投影）
+    const messagesId = matchMessagesPath(normalized)
+    if (req.method === 'GET' && messagesId) {
+      const sq = await sessionQueryOf(ctx)
+      if (!sq) return sendError(res, 503, 'session-query-unavailable', 'sessionQuery 服务不可用')
+      const beforeRaw = query.get('before')
+      let before: number | undefined
+      if (beforeRaw != null && beforeRaw !== '') {
+        const n = Number(beforeRaw)
+        if (!Number.isSafeInteger(n) || n < 0) return sendError(res, 400, 'invalid-before', 'before 必须是非负整数 seq')
+        before = n
+      }
+      const limitRaw = Number(query.get('limit') ?? 50)
+      const limit = Number.isFinite(limitRaw) && limitRaw > 0 ? Math.min(Math.floor(limitRaw), 200) : 50
+      try {
+        const snapshot = await withTimeout(sq.readSurface(messagesId), 'readSurface') as {
+          session?: { cwd?: string; createdAt?: number }
+          capturedThroughSeq?: number | null
+          events?: unknown[]
+        }
+        const paged = paginateMessages(snapshot.events ?? [], { before, limit })
+        return sendJson(res, 200, {
+          ok: true,
+          session: { id: messagesId, cwd: snapshot.session?.cwd ?? null, createdAt: snapshot.session?.createdAt ?? null },
+          capturedThroughSeq: snapshot.capturedThroughSeq ?? null,
+          ...paged,
+        }, echo)
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        if (/not found|SESSION_QUERY_SESSION_NOT_FOUND/i.test(message)) return sendError(res, 404, 'session-not-found', message)
+        return sendError(res, 500, 'read-failed', message)
+      }
+    }
+
+    // GET /pet/v1/sessions —— pet 会话总览（按映射；非全库列表）
+    if (req.method === 'GET' && normalized === '/pet/v1/sessions') {
+      const map = deps.store.get().sessionMap
+      const rows = Object.entries(map).map(([key, rec]) => {
+        const [entry, slotId] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)]
+        return { entry, slotId, sessionId: rec.sessionId, createdAt: rec.createdAt, cardId: rec.cardId }
+      })
+      return sendJson(res, 200, { ok: true, count: rows.length, sessions: rows }, echo)
+    }
+
+    // GET /pet/v1/debug/bindings —— 诊断：per-agent 绑定状态（M1 验收观测面）
+    if (req.method === 'GET' && normalized === '/pet/v1/debug/bindings') {
+      return sendJson(res, 200, {
+        ok: true,
+        appliedSessionIds: appliedSessionIds(),
+        sessionMapKeys: Object.keys(deps.store.get().sessionMap),
+      }, echo)
+    }
+
+    // POST /pet/v1/debug/model {entry, provider, model, reasoningEffort?} ——
+    // 诊断：写档级聊天模型绑定（D20 机制验收用；正式配置面 = 设置页，M1.5）
+    if (req.method === 'POST' && normalized === '/pet/v1/debug/model') {
+      let body: { entry?: string; provider?: string; model?: string; reasoningEffort?: string }
+      try {
+        body = JSON.parse(await readBody(req) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const entry = body.entry as EntryId | undefined
+      if (!entry || !body.provider || !body.model) {
+        return sendError(res, 400, 'missing-fields', '需要 entry / provider / model')
+      }
+      const effort = body.reasoningEffort && ['default', 'low', 'medium', 'high'].includes(body.reasoningEffort)
+        ? body.reasoningEffort as 'default' | 'low' | 'medium' | 'high'
+        : undefined
+      const resolved = resolveEntry(entry, deps.store.get())
+      if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
+      const outcome = deps.slots.setChatModel(resolved.slot.id, { provider: body.provider, model: body.model, ...(effort ? { reasoningEffort: effort } : {}) })
+      return sendJson(res, outcome.ok ? 200 : 409, { ok: outcome.ok, ...(outcome.ok ? {} : { error: outcome.error ?? '绑定失败' }) }, echo)
+    }
+
+    return sendError(res, 404, 'not-found', `unknown pet path ${normalized}`)
+  }
+
+  return ctx.effect(() => {
+    const dispose = webServer.register({
+      kind: 'prefix',
+      path: '/pet/v1',
+      handler: (req, res) => {
+        dispatch(req, res).catch((error) => {
+          ctx.logger?.error?.(`[pet-suite] api handler failed: ${error?.stack ?? error}`)
+          if (!res.headersSent) sendError(res, 500, 'internal-error', error instanceof Error ? error.message : String(error))
+          else res.destroy()
+        })
+      },
+    })
+    ctx.logger?.info?.('[pet-suite] /pet/v1 API 已注册（core row M1）')
+    return dispose
+  }, 'dsh-pet-suite: /pet/v1 API')
+}
+
+async function readBody(req: import('node:http').IncomingMessage, maxBytes = 1_000_000): Promise<string> {
+  const chunks: Buffer[] = []
+  let total = 0
+  for await (const chunk of req) {
+    total += (chunk as Buffer).length
+    if (total > maxBytes) throw new Error('body too large')
+    chunks.push(chunk as Buffer)
+  }
+  return Buffer.concat(chunks).toString('utf8')
+}
+

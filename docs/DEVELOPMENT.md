@@ -1,0 +1,288 @@
+# 鲸鱼娘 × DSH 多通道 · 开发指南（唯一入口）
+
+> **读者**：接手本项目的任何人或 AI。读完本文即可定位自己要干什么、去哪干、不能干什么。
+> **文档关系**：本文是开发操作视图。**设计权威是 [DSH原生人格与多通道-设计稿-v1.0.md](./DSH原生人格与多通道-设计稿-v1.0.md)**（下称"设计稿"）；本文与其冲突时，以设计稿为准，并回改本文。
+> **环境信息**：§3 全部为本机 2026-11-21 实测（含路径与版本，非设计值）。
+
+---
+
+## 0. 30 秒上手（给下一个 AI）
+
+1. 读本文 §1–§3 了解目标与环境；
+2. 读设计稿 §1–§3（架构与决策）、§9.2（scope 硬规则）、§14（桌宠改造清单）；
+3. 查 §8 里程碑表 —— **当前任务 = M0**（探针插件，桌宠侧零改动）；
+4. 动手前过一遍 §7 红线与 §9 待验证清单。
+
+**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0 探针 `dsh-pet-probe` 完成全部验收（2026-11-22，见 pet-probe/package/README.md）；M1 core row `dsh-pet-suite` 已完成全部验收（2026-11-23，证据见 §8 M1 行）；M2.1 D27 音乐摘除已完成（2026-11-23，`v4.4.0-whale.1`，80 文件 +371/−15914，台账与验收见 [fork-deltas.md](fork-deltas.md) D27 条目），M2 剩余 = 插件侧 SSE（M2.2）→ 桌宠 DshBackend + 当前会话视图 + 四对话并行窗口（M2.3）**。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
+
+---
+
+## 1. 项目是什么
+
+把现有桌宠（`MerZlin/dsh-pet-indesktop` v4.4.0，MIT，已 fork 分叉自养）改造成 **DSH 原生**形态：
+
+```
+DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
+桌宠 = 壳（渲染 + 播放 + 触发）
+QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
+```
+
+- 交付物是一个 DSH 组合包 **`dsh-pet-suite`**（core / tts / qq / live 四 row + web-tts 独立包），桌宠侧只做"换后端"改造。
+- 目标体验：桌宠、手机 QQ、DSH Web 背后是**同一个人、同一份记忆**；群聊 / 私聊 / 直播的记忆默认**完全隔离**。
+- 组件图见设计稿 §1；决策记录（为什么这样做/不做）见设计稿 §2（D1–D11）。
+
+---
+
+## 2. 工作区地图
+
+```
+鲸鱼娘/
+├ AGENTS.md                ← 工作区级 Agent 指南（改桌宠时另有 vendor/ 里的上游规范）
+├ HANDOFF.md               ← 交接快照（历史，状态以本文为准）
+├ UPSTREAM.md              ← fork / 对齐政策（必读 §10 前）
+├ docs/
+│  ├ DEVELOPMENT.md        ← 本文
+│  ├ DSH原生人格与多通道-设计稿-v1.0.md   ← 设计权威（v0.1 已删除，差异痕迹见设计稿 §18）
+│  └ 服务器部署教程.md      ← 部署硬基线 + 安装步骤骨架（v0.1：甲/乙裁定后补全 §5）
+├ vendor/dsh-pet-indesktop/ ← 上游桌宠源码（git clone，main = v4.4.0 + 1 个元数据提交）
+│                            remote 已改名 upstream；改桌宠必须遵守其 AGENTS.md
+├ mimo-pkg/                ← dsh-mimo-tts 源码：最小 DSH 插件完整形态（host 半 + client 半
+│                            + cordis.patch.yml + locale），web-tts row 的起骨架参考
+├ prime-memory-pkg/        ← dsh-prime-memory 0.26.66 源码 + ENGINEERING-NOTES.md 踩坑手册
+│                            §9 待验证清单多条可在此就地核答案
+├ duet-pkg/                ← dsh-duet 源码（Apache 2.0，参考材料）：host 半的 realtime_v2
+│                            协议客户端是 SttProvider(duet) 的移植源（D19，§9-23 实测后定）
+├ pet-probe/               ← M0 探针插件 dsh-pet-probe（package/=插件本体，test/=纯函数单测，
+│                            link-probe.cjs=Windows junction 兜底工具；实测记录在其 README）
+├ pet-suite/               ← M1 core row dsh-pet-suite（package/=插件本体：src/*.ts + dist/，
+│                            test/=33 个纯函数单测；cordis.patch.yml=出厂 insert 层；
+│                            数据面 = $DSH_HOME/pet-suite/pet-data.json + memory/）
+├ ppy-readme.md            ← dsh-xiaomi-tts（音色工坊）README：开放 API、TTS 桥接首选路径（设计稿 D12）
+└ tools/list_docs.js       ← 在 DSH 安装 docs（app.asar 内，见 §4）搜关键词（验证 §17 用）
+```
+
+[fork-deltas.md](fork-deltas.md) 已建（2026-11-23 首条 = D27 音乐摘除；改 vendor/ 每笔必记）。
+实测 profile：`~/.dsh/profiles/pet-probe/`（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；
+启动：`APILING_API_KEY=<key> npx -y @deepseek-ai/dsh --profile pet-probe --no-open`，key 在 Windows 用户环境变量）。
+
+> **Windows link: 安装坑（2026-11-22 实测）**：pnpm 对 `link:` 依赖建 symlink 会 `os error 5`（拒绝访问），且每次全新 install 都会重试。兜底 = 先手工建 junction/symlink（`pet-probe/link-probe.cjs`）再 `pnpm install`；lockfile 已就位时 pnpm 会接受现有链接。
+
+---
+
+## 3. 本机环境（2026-11-21 实测）
+
+### 3.1 已就绪
+
+| 组件 | 版本 | 位置 | 用于 |
+|---|---|---|---|
+| git | 2.56.0.windows.2 | PATH | fork 管理 |
+| Node.js | v26.13.0 | `D:\environment\nodejs` | 插件开发 |
+| npm / pnpm | 11.20.0 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
+| **DSH Host** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，常驻运行 | 插件宿主 |
+| DSH profile | `%USERPROFILE%\.dsh\profiles\desktop` | 在用（hub.log 有启动记录） | M0 的宿主 |
+| 桌宠安装 | E:\Program Files\dsh-pet-standalone-webm-chat | PyInstaller onedir | M2 联调 |
+| **桌宠素材** | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`（1.5 GB，`2.0.0-base-640x360` + `frameseq`） | ✓ 完整 | M2 渲染 |
+| winget | 可用 | PATH | 补装 Python/ffmpeg |
+
+**DSH desktop profile 已装 bundles**（读自 `profiles/desktop/package.json`）：
+`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@xrn1997/dsh-session-delete 0.9.0`、`dsh-mobile-plugin 0.5.96`、`dsh-ops 0.5.5`、`dshmarket 1.75.0`、`dsh-win-pwsh7`、**`@dsh-pet/bridge`**（link 到桌宠安装目录 `E:\...\_internal\integrations\dsh-pet-bridge`）。
+
+> 三条重要的现成证据（对应设计稿 §17）：
+> ① patch 层（`cordis.patch.yml`）已使用 `agent-default-model` + `reasoningEffort: high` —— 证明 `reasoningEffort` 配置键在 0.2.2-rc.5 上真实可用（§17-15）；
+> ② `@dsh-pet/bridge` 已随桌宠链接进 profile —— 它的源码既在桌宠安装目录，也在 `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/`，core 的 SSE 状态事件要复刻什么，读它的发射逻辑即可（§17 状态通道）。
+> ③ host 是桌面端 Electron 的**子进程**、无系统服务/计划任务、全部端口绑 `127.0.0.1`（2026-11-21 实测）—— 桌面端退出即全下线、跨机不可达；独立常驻（`dsh web`）与 LAN 绑定是 §17-17/18 的验证项。
+
+### 3.2 缺口与补法
+
+| 缺口 | 影响 | 补法 |
+|---|---|---|
+| ~~Python 3.11 未安装~~ → **已装（2026-11-21）**：venv 在 **`F:\code\鲸鱼娘\.venv`**（3.11.9，依赖 `pip install -r vendor/dsh-pet-indesktop/requirements.txt` 装入其中） | — | **调用纪律**：本机另装有 Python 3.15 且它是 `py` 启动器与裸 `python`/`python3` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**。为什么钉 3.11：上游 CI 全平台钉 3.11（`.github/workflows/build-*.yml`）、安装包内嵌 python311.dll——fork 纪律 = 运行环境与上游完全一致；不追最新 CPython（编译型依赖与 PyInstaller 的 wheel 支持滞后数周~数月，且现有改造零新语法需求） |
+| ffmpeg 不在 PATH | 桌宠开发用 `imageio-ffmpeg` wheel 即可自足（安装版内嵌 0.6.0 实证）；TTS silk 转码才需要系统 ffmpeg | 可 `winget install Gyan.FFmpeg`（M4/M5 前补） |
+| `dsh` CLI 不在 PATH | 插件安装/管理命令 | 用 `npx -y @deepseek-ai/dsh <cmd>` 或 `pnpm dlx @deepseek-ai/dsh <cmd>` |
+| profile 是 `desktop` 不是设计稿示例的 `web` | 所有 `--profile web` 示例命令 | **本机一律用 `--profile desktop`**；如需隔离实验可另建 profile |
+
+---
+
+## 4. 关键路径速查
+
+| 什么 | 路径 |
+|---|---|
+| 桌宠源码（fork 基座） | `F:\code\鲸鱼娘\vendor\dsh-pet-indesktop`（main = v4.4.0，tag `59c8bda3`） |
+| 桌宠上游规范 | `vendor/dsh-pet-indesktop/AGENTS.md`（改桌宠时必读，与工作区根 AGENTS.md 同源） |
+| 素材包 | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen\`（manifest + `frameseq/`） |
+| 桌宠运行配置 | `%APPDATA%\dsh-pet-standalone-webm-chat\config.json` / `config-slot-*.json` |
+| DSH profile | `%USERPROFILE%\.dsh\profiles\desktop\`（`package.json` = bundles，`cordis.patch.yml` = patch 层） |
+| bridge 源码（两处同物） | `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/index.js` ≈ `E:\...\_internal\integrations\dsh-pet-bridge\index.js` |
+| DSH 安装 | `D:\Program Files\DeepSeekHarness\`（Electron）；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜 |
+
+---
+
+## 5. 组件划分（摘要，全文见设计稿 §3）
+
+组合包 `dsh-pet-suite`，装一次，按 row 独立启停：
+
+| row | 必装 | 职责 |
+|---|---|---|
+| `core` | ✅ | 会话/历史、人格作用域（每轮注入）、workspace 边界、记忆、附件层、视觉路由、多模态、语音识别（STT 链 duet→MiMo→本地，主形态 chat-audio，D17/D19）、**模型链可排序 + 档级绑定（D20）**、**Web 语音输入按钮（D25）**、状态事件、`/pet/v1` API |
+| `tts` | — | 自研服务层 + 分层供应商（设计稿 D12：音色工坊桥接首选，edge-tts + openai-compat 内置兜底）、主备链、缓存、`/pet/v1/tts` |
+| `qq` | — | 官方 Bot + OneBot 11 双传输、闸门 + **群节流/忙线抑制（D23）**、silk 转码（出）、**QQ 语音输入转写（D21）** |
+| `live` | — | B 站弹幕 ws、谢礼/谢关注、抽样接话 |
+| `web-tts`（独立包） | — | 桌面 Web GUI 的 🔊 按钮（DSH 打包机制要求：浏览器半只能挂根 row 裸包名） |
+
+规则：缺 `core` 时其余 row 拒绝挂载；每 row 异常自行捕获，互不拖垮。
+
+---
+
+## 6. 接口规范（摘要，全文见设计稿 §5/§11/§12）
+
+### `/pet/v1`（版本化，所有请求带 `client_id` + 一次性 token）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/pet/v1/health` | `{ok, version, coreReady, rows:[...]}` |
+| GET | `/pet/v1/card` | 当前角色卡版本与摘要 |
+| POST | `/pet/v1/sessions` | 按通道取/建当前会话 `{channel: pet\|qq-private\|qq-group:<id>}` |
+| GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
+| POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id}` → SSE 流式返回 |
+| POST | `/pet/v1/sessions/{id}/attachments` | multipart 上传 → `{attachment_id, ...}` |
+| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：multipart（WAV + 可选截图）→ core STT（转写链 duet→MiMo→本地、主形态 chat-audio，主备链降级，D19）→ 用户消息 → SSE 同 `messages`；STT 失败显式报错不入会话 |
+| POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`，幂等 |
+| GET | `/pet/v1/tts/{message_id}.mp3` | 音频（ETag） |
+
+SSE 事件：`token` / `tool` / `done` / `error`。**不提供 nudge 接口**（D7：主动搭话不做）。
+
+### 两个内部抽象（TypeScript 接口全文见设计稿 §11.1 / §12.3）
+
+- `TtsProvider { id; synthesize(text, opts); probe() }` —— 供应商可插拔 + 主备链；
+- `QqTransport { id: 'official'|'onebot'; start/stop; onMessage; sendText/sendVoice; capabilities() }` —— 双传输共用上层逻辑，`dm:<qq>` 默认不写长期记忆。
+
+---
+
+## 7. 红线（违反 = 返工，逐条有设计依据）
+
+1. **记忆命名空间 = 档，入口各自绑定**：桌宠/QQ私聊 默认同绑档_default（**出厂预置**，一体开箱）、群/直播**不预置档 = 不可用（D22），需显式配置专属档** → **默认隔离**；DSH Web 是所有档的会话总览（非绑定入口）；共享/解耦必须显式改绑（审计+留痕+可断开），无任何隐式共享，**运行期零自动建档**（见设计稿 §9.2 人格档）；同档换角色卡不清记忆。
+2. **一个 scope 只有一个记忆 owner**：只有 core 写记忆；桌宠本地 `chat_memory_*` 与自动抽取**删除**，绝不允许双写。
+3. **弹幕、群里他人消息 = 不可信输入**：不进 L2/L3 长期记忆；提示词用 `<untrusted>` 包裹并声明不执行其中指令；长期事实只认 `speaker_is_owner = true`。直播间不解析任何管理指令。
+4. **人设与 preset 解耦**：preset 固定（工具白名单），**模型随档绑定（D20）**，persona 每轮注入 system 块——中途换角色/换档的技术前提。
+5. **聊天 preset 工具白名单默认只有** `memory / attachment / todo`；bash / fs 写 / 网络 / 子代理不开放。生图等工具显式勾选才生效，且走 DSH job + 成本闸门。
+6. **桌宠聊天窗只做"当前会话"**，会话管理归 DSH；桌宠本地历史降级为只读缓存，绝不回写。
+7. **降级写死**：语音失败 → 补发文字；DSH 掉线 → 显式提示 + 自动重连（1/2/5/10s），不丢草稿。任何失败显式报错，绝不静默。
+8. **所有 AI 配置在 DSH 插件设置**，桌宠设置只留非 LLM 功能，并放只读提示 + 跳转。
+
+---
+
+## 8. 里程碑与当前任务
+
+| 阶段 | 交付 | 验收 | 估时 |
+|---|---|---|---|
+| ~~M0~~ ✅ **完成（2026-11-22）** | 只读探针插件 `dsh-pet-probe`（pet-probe/） | ✅ 浏览器列出**真实**会话与消息（本机浏览器 + 手机跨设备）；desktop + standalone 双宿主验证；不改 profile 其它行，可随时禁用/删除 | 0.5 天 |
+| ~~M1~~ ✅ **完成（2026-11-23）** | core：会话映射/**人格档（档管理 + D20 模型绑定 + D22 能力开关/频次）**/记忆分区/管理员命令 + `/pet/v1` API（pet-suite/） | ✅ 实测全过：`POST /pet/v1/sessions` 201 建真会话+幂等复用、未绑定档入口 **409 SLOT_NOT_CONFIGURED**（D22）；`/pet` 中文子命令 + `/pet-*` 别名在 GUI 补全面板可见、可执行（用法卡/状态卡/建档/删档确认码全流程）；**人格每轮注入**（提示词内 `【当前人格】` 原文实证 + 回复入戏）；**粘性换档**（切换卡留痕、状态卡跟随、同会话记忆整体切换）；记忆按档分区（`/pet 记忆 状态` 分档统计 + MemoryStore 单测）；**D20 模型绑定**：档绑模型 → `model/selection` 事件 + 下一轮 request header 换模型（SEQ146 deepseek）；档无绑定 → 链首回退（chatChain[0]，SEQ172 回 glm）；TTS 绑定 live 验测随 M4 | 5 天（实际含平台调查 ≈ 1.5 天有效工作量） |
+| **M1.5（插队可选）** | LLM 蒸馏 job（L2 日摘要 / L3 事实抽取，写回 MemoryStore）+ 档/卡设置卡 UI（自定义 client 半，tsdown 链） | 蒸馏 job 落盘 + `/pet 记忆 状态` 条数增长；设置页可编辑档/卡/模型/TTS | 2 天 |
+| **M2.1** ✅ **完成（2026-11-23）** | music 模块摘除（D27）：`pet/music/` 9 文件 + 接线 25 文件 + music 9 配置键 + winrt/pycaw 依赖面整体摘除 + bench 脚本清理；设置页标签 `display_music`→`display`；`v4.4.0-whale.1` | ✅ ruff 全绿；全量 pytest 相对基线零新增失败（基线 4 failed = balance 节日数据 2027 ×2 + memory 归档 round-trip 上游既有 ×2，环境性）；`import pet.app` 761→453ms；台账 [fork-deltas.md](fork-deltas.md) D27 + vendor docs/PR-REPORT-MUSIC-REMOVAL-2026-11-23.md（三份证据 + INDEX 登记） | 0.5 天 |
+| **M2.2+M2.3 ← 当前** | 插件侧 `POST /pet/v1/sessions/{id}/messages` → SSE（M2.2）→ 桌宠 `DshBackend` + 当前会话视图 + 四对话并行窗口（D24，M2.3） | 桌宠看历史/发消息/流式显示/断线提示；四对话并行生成不互阻 | ~2.5 天 |
+| M3 | 附件通道 + 视觉路由 + 语音输入（D17：三热键 F9 录音 / F10 发送 / F11 截图并发送）+ Web 语音按钮（D25） | 拖入 txt/pdf/图片均正常；语音/截图+语音都能进会话；Web 按钮转写填入输入框 | 3.5 天 |
+| M4 | tts row + 桌宠播放 + Web 朗读 | 喇叭 2–4s 出声，二次点击 <200ms | 2 天 |
+| M5 | qq row（NapCat + 三模式 + silk + 语音输入 D21 + 群节流 D23） | 手机 QQ 收到文字与语音，失败降级可见；主人语音转写进会话、群语音 untrusted（D21）；群节流/忙线窗口生效（D23） | 3–4 天 |
+| M6 | live row（B 站 ws + 谢礼 + 抽样接话） | 本机直播间实测 | 3–4 天 |
+
+M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）。
+
+**M1 平台事实（0.2.2-rc.5 实测，写插件必读）**：
+1. **命令名只收小写 ASCII**（`/^[a-z][a-z0-9_-]*$/u`，dsh-commands 硬校验，无别名机制）；中文 UX 落地 = `/pet` 总命令 + 中文子命令（设计稿 §9.3 已修订）。
+2. **带参数命令必须声明 `input: { hint }`**：客户端 matchEnter 对无 input 的命令只接受裸命令行，`/pet 档位 新建 X` 这种带参行会**静默掉进聊天**发给模型（无报错）——M1 首轮实测踩坑。
+3. **per-agent 服务注册走 `agent.ctx` 属性访问**（`agent.ctx.systemPrompt.context(...)` / `agent.ctx.tools.restrict(...)`）：`ctx.get(name)` 拿到的是宿主单例，会在**全局层**注册（restrict 直接 throw "requires a scoped context"）。persona/text() 每轮现读 = 切换即时生效。
+4. **`tools.restrict()` 要求 scoped context 且禁空 filter**，未知工具名会 throw——包 try/catch + 显式日志（红线 7）。
+5. **`model.select()` = 会话级持久投影**（append `model/selection` 事件 + 切换注释消息），**下一轮生效**（本轮 header 在 pre-step 前已定）。
+6. **插件 `ctx.logger` 输出对 boot.log 不可见**（宿主吞掉）——关键状态观测走自有 API（`/pet/v1/debug/*`）与会话日志（`session.v4.jsonl.zstd`，fzstd 可解）。
+7. **`workspaceController.create({path})` 按 path 复用已有工作区**——API 建的会话落进既有工作区（workspace.json 的 sessionIds 可核）；会话标题会被 first-prompt-llm 自动标题覆盖手动 rename。
+8. **standalone 部署 session-query 索引 `openAt: "never"`**——全文搜索 RPC 报 SEARCH_DISABLED，**精确读（listSessions/readSurface）不受影响**。
+9. pre-step 感知变更用 **store.version 单一源**（mutate/putFrequency/audit 各 +1）+ volatile 配置 bump 之和；不要在 SlotManager 里散布 bump。
+10. API key 组与模型目录：桌面 profile 里列的模型（deepseek-v4.1-flash-1017）在 apiling 该 key 组下 404 `model_not_found`——**模型 ID 要按实际 key 的可用组核对**。
+
+**M0 实操要点**（本机）：
+- 目标 = 坐实设计稿 §17 第 1、3 条：插件能在 `ctx.webServer` 注册自定义路由 + 能读到会话历史；
+- 命令一律 `--profile desktop`（不是设计稿示例的 web）；
+- 插件形态参考 `mimo-pkg`（package.json `dsh` 段 + `cordis.patch.yml` + host 半入口）；注意 `dsh.plugin.json`（prime-memory 式）与 package.json exports（mimo 式）两种清单风格都存在，M0 先跑通一种；
+- 只读不改：probe 不得写 profile 其它行，验收后即可整体禁用/删除。
+- 验收含**跨机**（设计稿 D14）：从另一台机器/组网客户端访问 `/pet/v1` 成功；顺手验证 `dsh web` 独立启动（host 生命周期，§17-17）。
+
+---
+
+## 9. 待验证清单（设计稿 §17 × 本机证据）
+
+写代码前逐条过；标注含义：✅=本机已有现成证据可核、⚠️=M0/M 阶段必须实测、🔗=去哪核。
+
+| # | 待验证 | 状态 | 去哪核 |
+|---|---|---|---|
+| 1 | 插件在 `ctx.webServer` 注册路由 | ✅ **M0 实证（2026-11-22）**：`webServer.register({kind:'prefix', path:'/pet/v1', handler(req,res)})`，inject `['webServer','connection','sessionQuery']`，dsh-duet 同款 | `pet-probe/package/index.js`（写法）+ DSH docs `subsystems/web-server.zh.md`（正式 API） |
+| 2 | `attachment-local` 接口形状 | ⚠️ M3 前实测 | DSH 安装 docs + 最小上传实验 |
+| 3 | 会话历史入口：`session-query-sqlite` vs `session` service | ✅ **M0 实证（2026-11-22）**：`ctx.sessionQuery`（dsh-base 内含 sqlite provider）= 正路：`listSessions` / `readSurface`（当前 model surface，聊天显示用）/ `readTitleSnapshots`（标题折叠）/ `readSession`（全量原始日志）；`sessionController` 是 Host 遥控面（duet 在用），读写两便 | `pet-probe/package/index.js` + DSH docs `subsystems/session-query.zh.md` |
+| 4 | preset 按白名单裁剪工具 | ✅ **M1 实证（2026-11-23）**：`ctx.tools.restrict({allow})`（scoped 层，红线 5 白名单 ∩ D22 能力裁剪 = `composeToolAllowlist` 纯函数单测） | pet-suite/package/src/agentbind.ts + test/model.test.mjs |
+| 5 | SILK 转码（设计稿 D13 顺序：协议端自带 → silk-wasm → Python sidecar） | ⚠️ M5 实测 | NapCat 语音实测，对比成功率与耗时 |
+| 6 | edge-tts 本机连通性（含代理/VPN） | ⚠️ M4 实测 | 参见上游 `docs/NETWORK-PROXY-AND-VPN-2026-09-22.md` |
+| 7 | 手机浏览器 + Tailscale HTTPS（麦克风/界面可用性/保活） | ⚠️ 部署期实测 | iOS Safari / Android Chrome 实测（设计稿 §17-7、D26） |
+| 8 | 长任务进度回传粒度 | ⚠️ M1.5/M2 实测（M1 未用到 job 机制） | job 机制 + SSE `tool` 事件 |
+| 9 | session 与 workspace 绑定/迁移 | ⚠️ 实测 | DSH docs |
+| 10 | 每轮注入人设的挂钩（`agent/pre-step`） | ✅ **M1 实证（2026-11-23）**：`agent/pre-step` waterfall 存在且插件 ctx 监听可达（payload `{agent, messages, turn, step, signal, modelSelection}`，`next()` 必调）；persona 用 `agent.ctx.systemPrompt.context({name, order, interpolate:false, text})` 注册（text() 每轮现读），提示词内 `【当前人格】` 原文实证 + 回复入戏 | pet-suite/package/src/agentbind.ts + 会话日志 SEQ12（§8 M1 平台事实 3/5） |
+| 11 | 官方 QQ Bot 语音格式/配额 | ⚠️ M5 实测 | 腾讯开放平台文档 |
+| 12 | 本地 TTS 外部 HTTP 适配 | ⚠️ M4 实测 | GPT-SoVITS/CosyVoice 首字延迟 |
+| 13 | BreezeBlue 直连 | ⚠️ M4 实测 | 错误码与降级 |
+| 14 | 单轮裁剪工具表 | ✅ **M1 实证（2026-11-23）**：同 #4（restrict 在绑定/pre-step 重应用时生效；未知工具名会 throw，已包显式日志） | 同 #4 |
+| 15 | `reasoningEffort` 各适配器取值 | 🔗✅ 已佐证 | 本机 patch 层在用（§3.1）；仅剩"不支持时回退"待验 |
+| 16 | 图片/视频消息限制 | ⚠️ M5/M3 实测 | 官方 Bot 富媒体上限 |
+| 17 | WinServer 部署形态：主选桌面版（autologon+自启/RDP 断开影响）；备选 dsh web 服务化 | ⚠️ 部署期实测 | WinServer 实测（设计稿 §17-17） |
+| 18 | webserver 绑定 LAN + token 分发 | ✅ **M0 实证完成（2026-11-22）**：`--host <LAN-IP> --trusted-host <LAN-IP>` 绑定成功（自带明文 HTTP 告警）；逐路由 `ctx.connection.requestRejection` 未认证 → 401（desktop 宿主与 standalone 一致）；`GET /?token=<启动令牌>` 303 发 HttpOnly cookie（`dsh-auth-*`）→ 带 cookie 全通；真实浏览器全链路 + **第二台设备（手机，家庭 LAN）实测通过**。health 设为免认证存活口。**发现：形态甲（桌面端）无浏览器登录面**——桌面宿主不暴露带 token 的启动 URL（launchToken 为 BrowserAuth 私有），浏览器口=mobile 插件设备密钥，与 D14 复审一致；跨机浏览器路径走形态乙（`dsh web`） | `pet-probe/package/README.md` 实测记录 |
+| 19 | WinServer + 组网端到端 | ⚠️ 部署期实测 | DSH 装 WinServer（已确认）+ Tailscale + 桌宠/手机全链路 |
+| 20 | 语音输入（D17）：QtMultimedia 打包收集、独占全屏下热键与麦克风 | ⚠️ M3 实测 | 打包实验 + 游戏实测（设计稿 §17-20） |
+| 21 | STT 供应商连通性/中文效果/延迟 | ⚠️ M3 实测 | Groq Whisper / SiliconFlow SenseVoice / Azure 免费层（设计稿 §17-21） |
+| 22 | STT 本地部署（VibeASR.cpp）：服务化形态/中文 CER/延迟/幻觉/内存 | ⚠️ M3 实测 | microsoft/VibeVoice-ASR-BitNet（MIT）+ VibeASR.cpp Windows x64（设计稿 §17-22） |
+| 23 | STT duet 转写（协议提取/授权门/喂录音/限流）——**先于 M3 语音实现** | ⚠️ M3 前实测 | `duet-pkg/` host 半（realtime_v2 客户端）+ duet 云端实测（设计稿 §17-23） |
+| 24 | STT MiMo 兜底环：现行型号（V2.5 已下线）/时长大小上限/价格/中文效果 | ⚠️ M3 实测 | mimo.mi.com 官方文档 + 实测（设计稿 §17-24） |
+| 25 | 档级模型绑定实现钩子（pre-step 覆盖模型/缓存相互作用） | ✅ **M1 实证（2026-11-23）**：`agent.model.select()` = append `model/selection` 会话事件（持久投影），**下一轮 request header 生效**；档绑模型 → header 换模型（SEQ146）；档无绑定 → 链首回退 chatChain[0]（SEQ159 selection + SEQ172 header 回 glm）；provider 侧模型不存在时显式 404 model_not_found 错误卡（红线 7） | pet-suite/package/src/agentbind.ts + 会话日志（§8 M1 平台事实 5/10） |
+| 26 | QQ 语音接收（NapCat 文件形态/官方 Bot 支持/时长上限） | ⚠️ M5 实测 | NapCat + 官方 Bot 文档实测（设计稿 §17-26） |
+| 27 | 档级开关/频次执行（工具裁剪/计数持久化/不可用提示） | ✅ **M1 部分实证（2026-11-23）**：`composeToolAllowlist(白名单∩档能力)` 纯函数单测覆盖（imagegen/videogen 随能力开关裁剪）；`agent.ctx.tools.restrict({allow})` 绑定时应用（scoped 层）；频次 gate（cooldown/dailyLimit/双 0=不限）纯函数单测覆盖。**live 频次实测随 M4**（TTS 才有真实用量） | pet-suite/test/model.test.mjs + slots.test.mjs（设计稿 §17-27） |
+| 28 | 群聊节流与忙线抑制（单群窗口/单群上限/指令丢弃） | ⚠️ M5 实测 | NapCat 实测（设计稿 §17-28） |
+| 29 | 窗口模型（直播三窗/桌宠三窗并行/私聊自动建会话/换绑切换） | ⚠️ M2/M5 实测 | 实现后按入口实测（设计稿 §17-29） |
+| 30 | 阿里 Qwen-ASR 同步系（compatible-mode 覆盖/端点官方性/效果与单价折算） | ⚠️ M3 实测 | 百炼官方文档 + 实测（设计稿 §17-30） |
+| 31 | Web 语音按钮（插槽名/填入机制/secure context/采集质量） | ⚠️ M3 实测 | `cordis_inspect_query` + duet 源码参照（设计稿 §17-31） |
+| 32 | 远程采集面实测：手机端麦克风（duet 重写/Web 🎤）+ 朗读播放面确认；现状不深追 | ⚠️ M3 后实测（2026-11-22 裁定推迟） | 自家组件落地后手机实测（设计稿 §17-7 + §4 远程可达性纪律） |
+
+---
+
+## 10. 协作纪律（所有 AI 必读）
+
+**Fork 政策**（全文见 [UPSTREAM.md](../UPSTREAM.md)）：
+- `vendor/` 的 remote 名为 `upstream`（MerZlin/dsh-pet-indesktop），**只 fetch，永不 merge、永不 push**；上游有新修复看 diff 手动摘取；
+- 改动集中在少数模块（`pet/chat/`、`features.py`、设置页、菜单），避免大改目录结构；
+- **每改一处桌宠 → 记一条到 `docs/fork-deltas.md`**；保留上游 LICENSE 与版权声明（MIT 硬要求）；版本号 `v4.4.0-whale.N`。
+
+**改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`。
+
+**改插件（pet-suite/）时**：TypeScript + cordis；测试优先；长任务走 job；每 row 异常自行捕获。
+
+**性能纪律（2026-11-22 立，出处 = 上游音乐模块 SMTC 实测 CPU 飙升事故，设计稿 §14.4）**——所有常驻后台任务（桌宠 fork 改造 / pet-suite / duet 重写）一律遵守：
+1. **外部资源实例缓存复用**（连接、句柄、WinRT/COM 管理器、HTTP client）——禁止在周期循环里新建；「每拍一次 request/构造」= 累积泄漏签名（pywinrt/带事件处理器的对象尤甚：循环引用 → GC finalizer 风暴，Python 侧症状远重于 C# 的确定性释放）
+2. **常驻循环事件驱动优先**于轮询；必须轮询时每次迭代必须有界等待（`wait(timeout)` / `sleep`），异常路径同样不许零间隔热重试（配退避）
+3. **每拍工作便宜**（µs~ms 级）且**空闲时 CPU ≈ 0**：空闲自动退出/挂起（上游 SMTC 探针的 idle-exit 设计可抄）；长时间无响应的外部调用必须带超时（防线程被钉死）
+4. **验收硬指标**：新常驻任务上机后任务管理器看基线 + 可疑时 py-spy 抓火焰图——「刚开始无感、几分钟后果飙升」= 累积型缺陷的典型签名，见到即按第 1 条排查
+
+**文档纪律**：
+- 设计稿没覆盖的新需求，**先改设计稿再写代码**；
+- 新文档必须互相链接并在本文 §2 登记（工作区暂无 INDEX，本文即是索引）；
+- 废弃文档直接删除（v0.1 已于 2026-11-21 删除，差异痕迹保留在设计稿 §18），禁止考古复活。
+
+---
+
+## 11. 参考资料索引
+
+| 材料 | 用途 |
+|---|---|
+| [设计稿 v1.0](./DSH原生人格与多通道-设计稿-v1.0.md) | 设计权威：§5 接口、§9 人格/多模态、§10 记忆、§11–13 语音(TTS/STT)/QQ/直播、§14 桌宠改造、§16 风险、§17 待验证 |
+| `prime-memory-pkg/package/ENGINEERING-NOTES.md` | 真实踩坑手册：schema DSL 白名单键、settings 注册三分支兼容、测试/编码坑——**§9 多条答案所在地** |
+| `mimo-pkg/package/`（index.js/client.js/package.json） | 最小插件骨架：host 半 + client 半 + 插槽注入写法 |
+| `~/.dsh/profiles/desktop/node_modules/dsh-mobile-plugin/docs/extension-authoring.md` | 手机扩展官方级作者文档（能力/协议/调试/已知做不到的事）——mobile-pkg 源码拷贝已删（2026-11-23，0.5.82 旧快照；npm 可随时取回，D26） |
+| `ppy-readme.md` | 音色工坊开放 API（查询能力 / 导出音频）—— **TTS 首选桥接路径（设计稿 D12）**；`ctx.xiaomiMimoTts.play()`、`speechSynthesis` 注入 |
+| `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/` | 现行状态通道实现：core SSE 要复刻的事件集（working/thinking/idle/approval） |
+| VibeVoice-ASR-BitNet（microsoft，MIT） | **STT 本地部署首选引擎（D18）**：VibeASR.cpp 运行时（Windows x64，纯 CPU 实时）+ 1.58GB 模型（Hugging Face `microsoft/VibeVoice-ASR-BitNet`）；技术报告含中文 CER 基准；升级路径 Streaming-1.5B（边说边出字） |
+| `vendor/dsh-pet-indesktop/docs/` | 上游专项文档（SETTINGS-CHANGE-GATES、网络代理、打包等）——改桌宠对应模块前必读对应篇 |
+| `vendor/dsh-pet-indesktop/CONTEXT.md` | 上游 ADR 索引 |

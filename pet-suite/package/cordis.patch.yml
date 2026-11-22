@@ -1,0 +1,26 @@
+# dsh-pet-suite 组合包（设计稿 v1.0 §3）。M1 只挂 core row；tts/qq/live 行随
+# M4/M5/M6 里程碑以子路径导出（name: dsh-pet-suite/tts 等）逐个 insert。
+#
+# config 键 = src/config.ts 的 ConfigSchema（键必须精确对齐，多键会导致装载失败）；
+# 此处只放出厂默认，用户层（profile cordis.patch.yml）按行 id pet-suite-core 覆盖。
+# 入口绑定/档/卡不进 config —— 唯一真源是 store（$DSH_HOME/pet-suite/pet-data.json）。
+- insert:
+    - id: pet-suite-core
+      name: dsh-pet-suite
+      config:
+        workspacePath: ""
+        agentPreset: ""
+        toolWhitelist:
+          - memory
+          - attachment
+          - todo
+        chatChain:
+          # D20 链首默认：档未绑模型时回退到这里（部署方按可用供应商改写）
+          - { provider: apiling, model: glm-5.3-flash, reasoningEffort: low }
+        sttChain: []
+        channelDefaults:
+          pet: { search: auto, reasoning: default }
+          web: { search: auto, reasoning: default }
+          qq-official: { search: "off", reasoning: low }
+          qq-onebot: { search: "off", reasoning: low }
+          live: { search: "off", reasoning: low }

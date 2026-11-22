@@ -1,0 +1,216 @@
+/**
+ * dsh-pet-suite core row（根 row，设计稿 §3）：会话映射、人格作用域（每轮注入）、
+ * 人格档（D22）、记忆分区、管理员骨架、/pet/v1 API。
+ *
+ * 服务提供：petCore（cordis Service）—— tts/qq/live 子行 inject 它，缺失即
+ * PENDING（缺 core 拒绝挂载并给出明确原因，D8）。
+ * inject：sessionController / workspaceController / commands / agents / webServer /
+ *         connection / sessionQuery —— 0.2.2-rc.5 全部实证存在（M0 + duet + bridge）。
+ */
+
+import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
+import type { EntryId } from './model.js'
+import { SessionMap, entryLabel } from './sessionmap.js'
+import { SlotManager } from './slots.js'
+import { PetStore } from './store.js'
+import { MemoryStore } from './memory.js'
+import { registerApi } from './api.js'
+import { registerCommands, entryOfSessionFromStore } from './commands.js'
+import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
+import { setPetCore } from './coreregistry.js'
+import type { PetAgentLike, HostContext } from './hostservices.js'
+
+// ── petCore 服务（子行依赖面；cordis Service 类形态，教程 03） ───────────────
+
+export interface PetCoreService {
+  store: PetStore
+  memory: MemoryStore
+  slots: SlotManager
+  sessions: SessionMap
+  config(): CoreConfig
+  revision(): number
+  /** D22 频次闸门：调用方成功后 commit。 */
+  checkSlotFrequency(slotId: string, capability: keyof import('./model.js').Slot['capabilities'], now?: number): { allowed: boolean; reason?: string }
+  commitSlotFrequency(slotId: string, capability: keyof import('./model.js').Slot['capabilities'], now?: number): void
+}
+
+class PetCoreServiceImpl {
+  constructor(
+    public readonly store: PetStore,
+    public readonly memory: MemoryStore,
+    public readonly slots: SlotManager,
+    public readonly sessions: SessionMap,
+    private readonly cfg: () => CoreConfig,
+    private readonly rev: () => number,
+  ) {}
+
+  config(): CoreConfig {
+    return this.cfg()
+  }
+
+  revision(): number {
+    return this.rev()
+  }
+
+  checkSlotFrequency(slotId: string, capability: 'stt' | 'imagegen' | 'videogen' | 'tts', now = Date.now()) {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { allowed: false, reason: `档不存在：${slotId}` }
+    const policy = slot.capabilities[capability]
+    if (!policy.enabled) return { allowed: false, reason: `当前档未开放该能力（${capability}）` }
+    const key = `${slotId}|${capability}`
+    const gate = checkFrequency(policy, this.store.frequency(key), now)
+    if (!gate.allowed) return { allowed: false, reason: gate.reason }
+    return { allowed: true }
+  }
+
+  commitSlotFrequency(slotId: string, capability: 'stt' | 'imagegen' | 'videogen' | 'tts', now = Date.now()): void {
+    const key = `${slotId}|${capability}`
+    const state = this.store.frequency(key) ?? { day: dayKeyOf(now), used: 0, lastSuccessAt: 0 }
+    this.store.putFrequency(key, commitFrequency(state.day === dayKeyOf(now) ? state : { day: dayKeyOf(now), used: 0, lastSuccessAt: 0 }, now))
+  }
+}
+
+// 上面的类用到两个纯函数，直接 import —— 避免 petCore 类型里再嵌一层
+import { checkFrequency, commitFrequency, dayKeyOf } from './model.js'
+
+// ── Config（设置卡） ───────────────────────────────────────────────────────
+
+export { ConfigSchema as Config }
+export interface Config extends CoreConfig {}
+
+// ── apply ─────────────────────────────────────────────────────────────────
+
+
+
+export const name = 'dsh-pet-suite'
+export const inject = ['sessionController', 'workspaceController', 'commands', 'agents', 'webServer', 'connection', 'sessionQuery']
+
+export function apply(ctx: HostContext, rawConfig: unknown): void {
+  const cfg = normalizeConfig(rawConfig)
+  // 红线 7：日志不可静默丢失 —— 插件 ctx.logger 缺失时回退 console（boot.log 可见）
+  const hostLogger = ctx.logger
+  const logger = hostLogger ?? {
+    info: (message: string, ...args: unknown[]) => console.log('[pet-suite]', message, ...args),
+    warn: (message: string, ...args: unknown[]) => console.warn('[pet-suite]', message, ...args),
+    error: (message: string, ...args: unknown[]) => console.error('[pet-suite]', message, ...args),
+  }
+  const store = new PetStore(Date.now())
+  const memory = new MemoryStore()
+  const slots = new SlotManager(store)
+  const sessions = new SessionMap(store, {
+    sessionController: ctx.sessionController!,
+    workspaceController: ctx.workspaceController,
+    workspacePath: () => cfgRef().workspacePath,
+    agentPreset: () => cfgRef().agentPreset,
+    now: () => Date.now(),
+  })
+
+  // volatile 配置：设置页改字段不重挂 fiber —— loader/volatile-update 时更新快照。
+  // revision = store.version + volatileBump：store 变更与配置变更两个单调源之和，
+  // agentbind 据此感知"任何影响模型/工具的变更"（单一口径，无接线遗漏）。
+  let currentConfig = cfg
+  const cfgRef = () => currentConfig
+  let volatileBump = 0
+  ctx.on('loader/volatile-update', () => {
+    currentConfig = normalizeConfig(rawConfig)
+    volatileBump += 1
+    logger?.info?.('[pet-suite] 配置更新（volatile），volatileBump → %d', volatileBump)
+  })
+  const revision = (): number => store.version + volatileBump
+
+  // petCore 服务提供（同进程模块单例：coreregistry；子行经 getPetCore() 读取，
+  // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
+  const service = new PetCoreServiceImpl(store, memory, slots, sessions, cfgRef, revision)
+  setPetCore(service)
+
+  // agent 生命周期：pet 会话的 agent 创建即绑定（persona/模型/工具）
+  const agents = ctx.agents
+  const bindDeps = (): AgentBindDeps => ({
+    store,
+    revision,
+    toolWhitelist: () => cfgRef().toolWhitelist,
+    chainDefault: () => cfgRef().chatChain[0],
+    log: (level, message) => {
+      if (level === 'info') logger?.info?.(message)
+      else if (level === 'warn') logger?.warn?.(message)
+      else logger?.error?.(message)
+    },
+  })
+  const bindIfPetSession = (agent: PetAgentLike): void => {
+    const sessionId = String(agent.session?.id ?? agent.id)
+    const entry = entryOfSessionFromStore(sessionId, store)
+    if (!entry) return
+    logger?.info?.(`[pet-suite] agent/created 命中 pet 会话（entry=${entry} session=${sessionId}），开始绑定`)
+    bindAgent(agent, bindDeps())
+  }
+  const disposers: Array<() => void> = []
+  if (agents) {
+    for (const agent of agents.list()) bindIfPetSession(agent)
+    disposers.push(
+      ctx.on<{ agent: PetAgentLike }>('agent/created', (payload) => {
+        bindIfPetSession(payload.agent)
+      }) as unknown as () => void,
+    )
+    // pre-step：未绑定补绑 + revision 变化重应用（切换下一轮生效，§9.2 硬规则 3）
+    disposers.push(
+      ctx.on('agent/pre-step', async (payload: { agent: PetAgentLike }, next?: () => Promise<unknown>) => {
+        onPreStep(payload.agent, bindDeps())
+        return next ? next() : undefined
+      }) as unknown as () => void,
+    )
+  } else {
+    logger?.warn?.('[pet-suite] agents 服务缺失：persona/模型/工具绑定未挂载（petCore 数据面仍可用）')
+  }
+
+  // 管理员命令（直播间不注册任何命令 —— 红线 3，本文件不区分：命令挂在 Web/桌宠
+  // 可达的 agent 上，直播档的会话里命令同样可用，但直播入口的消息不解析指令由
+  // live row 闸门负责，M6 落地）
+  const clientEntryOf = (clientId: string): EntryId | undefined => {
+    // client_id → 入口约定（D14：每客户端 token 分发时登记）；M1 用直传 entry 优先
+    return /^pet-/.test(clientId) ? (clientId as EntryId) : undefined
+  }
+  disposers.push(
+    registerCommands(ctx, {
+      store,
+      slots,
+      memory,
+      revision,
+      toolWhitelist: () => cfgRef().toolWhitelist,
+      entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, store),
+    }) as unknown as () => void,
+  )
+
+  // /pet/v1 API
+  disposers.push(
+    registerApi(ctx, {
+      store,
+      memory,
+      sessions,
+      slots,
+      config: cfgRef,
+      revision,
+      clientEntry: clientEntryOf,
+    }) as unknown as () => void,
+  )
+
+  // 会话创建事件 → 给新建的 (入口,档) 会话打标题 + 触发绑定
+  // （session/created 由 sessions.resolve 创建路径间接触发 agent/created，标题在 resolve 时打）
+
+  ctx.effect(() => {
+    return () => {
+      for (const dispose of disposers.splice(0)) {
+        try {
+          dispose()
+        } catch {
+          /* 卸载尽力而为 */
+        }
+      }
+      disposeAllBindings()
+    }
+  }, 'dsh-pet-suite: lifecycle')
+
+  logger?.info?.(
+    `[pet-suite] core row 就绪（revision=${revision()}，档=${Object.keys(store.get().slots).length}，卡=${Object.keys(store.get().cards).length}，入口绑定=${Object.keys(store.get().bindings).length}）`,
+  )
+  void entryLabel
+}

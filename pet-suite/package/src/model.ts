@@ -1,0 +1,344 @@
+/**
+ * dsh-pet-suite core row —— 数据模型与纯函数（设计稿 v1.0 §9.2 人格档 / D20 / D22 / D24）。
+ *
+ * 术语（设计稿 §9.2，2026-11-22 修订版）：
+ *   档（slot） = 记忆的一等单位：主卡引用 + L2/L3 记忆 + 该档全部会话 + 聊天模型/TTS 绑定 的打包单位。
+ *   入口（entry）= 对话通道（桌宠四窗 / qq-private / qq-group:<id> / dm:<qq> / live:<room>:pN），
+ *               通过绑定指向档；记忆键 = 档，隔离由默认绑定保证。
+ *   卡（card）  = 全局卡库的一张角色卡，档绑主卡，入口记当前卡（/角色 存档语义）。
+ *
+ * 本文件全部为纯类型与纯函数：不碰 fs、不碰 ctx —— test/ 直测（测试优先纪律）。
+ */
+
+// ── 入口枚举（D24：桌宠四对话 + §9.2 通道枚举） ──────────────────────────────
+
+export const PET_ENTRIES = ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'] as const
+export type PetEntry = (typeof PET_ENTRIES)[number]
+
+export type EntryId =
+  | PetEntry
+  | 'qq-private'
+  | `qq-group:${string}`
+  | `dm:${string}`
+  | `live:${string}:p0`
+  | `live:${string}:p1`
+  | `live:${string}:p2`
+
+/** 出厂即绑档_default 的五个入口（D24：档_default 出厂 5 条对话）。 */
+export const FACTORY_BOUND_ENTRIES: readonly EntryId[] = [...PET_ENTRIES, 'qq-private']
+
+// ── 能力开关与频次（D22） ──────────────────────────────────────────────────
+
+/** D22 四项能力：语音识别 / 生图 / 生视频 / 语音生成（TTS）。 */
+export const CAPABILITIES = ['stt', 'imagegen', 'videogen', 'tts'] as const
+export type Capability = (typeof CAPABILITIES)[number]
+
+export interface CapabilityPolicy {
+  /** 开关关 = 工具表裁剪 / 输入拒绝 / 输出拒绝（执行点在 core 管线层）。 */
+  enabled: boolean
+  /** 单次成功触发后的冷却时长（秒）；0 = 不限。 */
+  cooldownSec: number
+  /** 每日上限次数；0 = 不限。两参数都填 0 = 不限制。 */
+  dailyLimit: number
+}
+
+export const UNLIMITED_POLICY: Readonly<CapabilityPolicy> = {
+  enabled: true,
+  cooldownSec: 0,
+  dailyLimit: 0,
+}
+
+/** 出厂默认全 0（不限），可调（D22）。 */
+export function factoryCapabilities(): Record<Capability, CapabilityPolicy> {
+  return {
+    stt: { ...UNLIMITED_POLICY },
+    imagegen: { ...UNLIMITED_POLICY },
+    videogen: { ...UNLIMITED_POLICY },
+    tts: { ...UNLIMITED_POLICY },
+  }
+}
+
+// ── 模型绑定（D20） ────────────────────────────────────────────────────────
+
+/** D20：档级聊天模型绑定 = 从链中选首选；STT 不随档（输入基础设施）。 */
+export interface ModelBinding {
+  provider: string
+  model: string
+  reasoningEffort?: 'default' | 'low' | 'medium' | 'high'
+}
+
+/** D20：TTS 绑定 = 先选渠道，再从该渠道音色列表选音色 id（渠道可配多音色）。 */
+export interface TtsBinding {
+  channelId: string
+  voiceIds: string[]
+}
+
+// ── 角色卡（全局卡库） ────────────────────────────────────────────────────
+
+export interface Card {
+  id: string
+  name: string
+  /** persona_prompt：每轮作为 system 块注入（红线 4），不进 preset。 */
+  personaPrompt: string
+  style?: string
+  taboos?: string
+  examples?: string
+  version: number
+  createdAt: number
+  updatedAt: number
+}
+
+// ── 人格档 ────────────────────────────────────────────────────────────────
+
+export interface Slot {
+  id: string
+  name: string
+  /** 档绑主卡：这段人生的默认人格，新入口绑入时以其起步（§9.2 两层卡绑定）。 */
+  mainCardId: string
+  chatModel?: ModelBinding
+  ttsBinding?: TtsBinding
+  capabilities: Record<Capability, CapabilityPolicy>
+  createdAt: number
+  /** 出厂预置档_default 标记（D22：它是可见可改的出厂配置，不是运行时自动创建）。 */
+  factory?: boolean
+}
+
+// ── 入口绑定 ──────────────────────────────────────────────────────────────
+
+export interface EntryBinding {
+  /** 绑定的档 id。缺记录 = 该入口未绑定 = 不可用（D22，运行期零自动建档）。 */
+  slotId: string
+  /** 入口当前卡（/角色 存档语义：切回恢复该入口上次用的卡）。 */
+  cardId: string
+  /** 临时换档前的原绑定（D24 临时换档模式）：非空 = 当前处于临时绑定。 */
+  restoredFrom?: { slotId: string; cardId: string }
+}
+
+// ── 会话映射（D24：每 (入口, 档) 对一条持久 DSH 会话） ────────────────────
+
+export interface SessionMapRecord {
+  sessionId: string
+  createdAt: number
+  /** 该入口在该档下最后一次用的卡（存档语义：切回恢复此卡）。 */
+  cardId: string
+}
+
+// ── 频次状态（D22：成功触发才计数，冷却自成功时刻起算，跨自然日重置） ─────
+
+export interface FrequencyState {
+  /** 'YYYY-MM-DD'（本地时区）——跨自然日重置的依据。 */
+  day: string
+  used: number
+  /** 最后一次成功触发的 epoch ms（冷却计时起点）。 */
+  lastSuccessAt: number
+}
+
+// ── 审计（§9.3：每条管理操作写日志：谁/何时/哪个 scope/改了什么/结果） ─────
+
+export interface AuditRecord {
+  at: number
+  actor: string
+  entry: string
+  action: string
+  detail?: string
+  result: 'ok' | 'error'
+}
+
+// ── 持久化根文档（store.ts 的载荷形状；版本化，升级走 compatibleVersions 语义） ──
+
+export interface PetData {
+  version: 1
+  slots: Record<string, Slot>
+  cards: Record<string, Card>
+  bindings: Record<string, EntryBinding>
+  sessionMap: Record<string, SessionMapRecord>
+  frequency: Record<string, FrequencyState>
+  audit: AuditRecord[]
+}
+
+// ── 纯函数：会话映射键 ────────────────────────────────────────────────────
+
+/** (入口, 档) 对 → 会话映射键。'<'/'|' 不出现在合法入口与档 id 中（parseEntry 保障）。 */
+export function sessionMapKey(entry: EntryId, slotId: string): string {
+  return `${entry}|${slotId}`
+}
+
+// ── 纯函数：频次闸门（D22） ───────────────────────────────────────────────
+
+/** 本地时区 'YYYY-MM-DD'。单独导出以便测试注入时钟。 */
+export function dayKeyOf(now: number): string {
+  const d = new Date(now)
+  const p = (n: number) => String(n).padStart(2, '0')
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`
+}
+
+export interface FrequencyGateResult {
+  allowed: boolean
+  /** 拒绝时的显式提示（红线 7：频次命中 = 拒绝并显式提示剩余冷却或剩余次数）。 */
+  reason?: string
+  /** 命中闸门时调用方在**成功后**调用 commitFrequency 更新计数。 */
+  state: FrequencyState
+}
+
+/**
+ * 频次闸门（纯函数）：开关在调用方先判（enabled=false 直接拒，不走这里也可），
+ * 这里只管冷却 + 每日上限。成功触发才计数 —— 调用方在动作**成功后**才 commit；
+ * 失败重试不消耗额度（D22）。
+ */
+export function checkFrequency(
+  policy: CapabilityPolicy,
+  state: FrequencyState | undefined,
+  now: number,
+): FrequencyGateResult {
+  const day = dayKeyOf(now)
+  const current: FrequencyState =
+    state && state.day === day ? { ...state } : { day, used: 0, lastSuccessAt: 0 }
+  if (policy.cooldownSec > 0 && current.lastSuccessAt > 0) {
+    const elapsedSec = Math.floor((now - current.lastSuccessAt) / 1000)
+    if (elapsedSec < policy.cooldownSec) {
+      const remain = policy.cooldownSec - elapsedSec
+      return {
+        allowed: false,
+        reason: `冷却中：还需约 ${remain >= 60 ? `${Math.ceil(remain / 60)} 分钟` : `${remain} 秒`}`,
+        state: current,
+      }
+    }
+  }
+  if (policy.dailyLimit > 0 && current.used >= policy.dailyLimit) {
+    return {
+      allowed: false,
+      reason: `今日额度已用完（上限 ${policy.dailyLimit} 次，明日重置）`,
+      state: current,
+    }
+  }
+  return { allowed: true, state: current }
+}
+
+/** 成功提交一次触发（调用方在动作成功后调用）。 */
+export function commitFrequency(state: FrequencyState, now: number): FrequencyState {
+  return { day: state.day, used: state.used + 1, lastSuccessAt: now }
+}
+
+// ── 纯函数：工具白名单合成（红线 5 / §9.1 / D22 执行点） ───────────────────
+
+/**
+ * 合成某会话最终可见工具表（ctx.tools.restrict 的 allow 列表）：
+ * preset 级白名单（红线 5：默认 memory/attachment/todo）
+ * ∩ 档级能力开关（开关关 = 对应工具从工具表裁剪，D22 执行点）。
+ *
+ * 能力 → 工具名映射（M1 数据模型占位；具体工具名随 M3/M4 落地时对准）：
+ *   imagegen → 'imagegen'；videogen → 'videogen'；tts 的输出拒绝在管线层（不在工具表）；
+ *   stt 是输入设施（不随档），不进工具表。
+ */
+export function composeToolAllowlist(
+  presetWhitelist: readonly string[],
+  slot: Slot,
+): string[] {
+  const allow = new Set<string>()
+  for (const name of presetWhitelist) {
+    const n = name.trim()
+    if (n) allow.add(n)
+  }
+  // 档级开关裁剪（D22）：开关关 → 白名单内的对应工具移除
+  if (!slot.capabilities.imagegen.enabled) allow.delete('imagegen')
+  if (!slot.capabilities.videogen.enabled) allow.delete('videogen')
+  return [...allow].sort()
+}
+
+// ── 纯函数：绑定解析 ──────────────────────────────────────────────────────
+
+export interface ResolvedEntry {
+  ok: true
+  slot: Slot
+  card: Card
+  /** true = 当前处于临时换档（D24）；restoredFrom 指回原绑定。 */
+  temporary: boolean
+  restoredFrom?: { slotId: string; cardId: string }
+}
+
+export type ResolveFailure =
+  | { ok: false; code: 'SLOT_NOT_CONFIGURED'; message: string }
+  | { ok: false; code: 'SLOT_MISSING'; message: string }
+  | { ok: false; code: 'CARD_MISSING'; message: string }
+
+/**
+ * 解析入口的当前生效（档, 卡）。
+ * D22：无绑定记录 = 不可用 —— 调用方（API/命令/会话映射）必须显式报错，绝不静默建档。
+ */
+export function resolveEntry(
+  entry: EntryId,
+  data: Pick<PetData, 'bindings' | 'slots' | 'cards'>,
+): ResolvedEntry | ResolveFailure {
+  const binding = data.bindings[entry]
+  if (!binding) {
+    return {
+      ok: false,
+      code: 'SLOT_NOT_CONFIGURED',
+      message: `该入口（${entry}）未绑定人格档，去 DSH 插件设置页配置后再用`,
+    }
+  }
+  const slot = data.slots[binding.slotId]
+  if (!slot) {
+    return {
+      ok: false,
+      code: 'SLOT_MISSING',
+      message: `入口绑定指向了不存在的档（${binding.slotId}），数据损坏，请检查存储`,
+    }
+  }
+  const card = data.cards[binding.cardId]
+  if (!card) {
+    return {
+      ok: false,
+      code: 'CARD_MISSING',
+      message: `入口当前卡不存在（${binding.cardId}），请在 /角色 里重新选择`,
+    }
+  }
+  return {
+    ok: true,
+    slot,
+    card,
+    temporary: binding.restoredFrom != null,
+    ...(binding.restoredFrom ? { restoredFrom: binding.restoredFrom } : {}),
+  }
+}
+
+// ── 纯函数：出厂预置（D22：档_default 可见可改的出厂配置；零自动建档） ─────
+
+/**
+ * 生成出厂预置数据：档_default（主卡 = 起步卡「冥月」占位，用户可改）+ 工厂卡 +
+ * 五入口绑定。任何新档/新卡/新绑定都必须走显式配置或管理指令 —— 这里是唯一的
+ * 出厂写入点，运行期再无自动建档路径。
+ */
+export function factoryData(now: number): PetData {
+  const card: Card = {
+    id: 'card-mingyue',
+    name: '冥月',
+    personaPrompt:
+      '你是冥月，一只鲸鱼娘桌宠人格：温柔、机敏、偶尔调皮。说话自然口语化，不堆敬语。' +
+      '（出厂起步占位卡：请在 DSH 插件设置 / 卡库里编辑成你想要的她。）',
+    version: 1,
+    createdAt: now,
+    updatedAt: now,
+  }
+  const slot: Slot = {
+    id: 'default',
+    name: 'default',
+    mainCardId: card.id,
+    capabilities: factoryCapabilities(),
+    createdAt: now,
+    factory: true,
+  }
+  const bindings: Record<string, EntryBinding> = {}
+  for (const entry of FACTORY_BOUND_ENTRIES) {
+    bindings[entry] = { slotId: slot.id, cardId: card.id }
+  }
+  return {
+    version: 1,
+    slots: { [slot.id]: slot },
+    cards: { [card.id]: card },
+    bindings,
+    sessionMap: {},
+    frequency: {},
+    audit: [],
+  }
+}

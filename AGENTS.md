@@ -1,0 +1,51 @@
+# Agent 指南 · 鲸鱼娘 × DSH 多通道（工作区级）
+
+> 本文件是 AI 助手在本工作区活动的总指南。**完整开发文档：[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)（唯一入口）**。
+> 注意：本文件原先是上游桌宠仓库的工程规范；那份规范已随源码 clone 回到它该在的地方——
+> `vendor/dsh-pet-indesktop/AGENTS.md`，**只在改桌宠源码（vendor/）时生效**，与本文件互不替代。
+
+## 这个工作区在做什么
+
+把上游桌宠（`MerZlin/dsh-pet-indesktop` v4.4.0，已 clone 到 `vendor/`，分叉自养）改造成 DSH 原生形态：
+
+```
+DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
+桌宠 = 壳（渲染 + 播放 + 触发）
+QQ 官方 Bot + OneBot(NapCat) + B 站直播 = DSH 通道插件（组合包 dsh-pet-suite）
+```
+
+目标体验：桌宠、手机 QQ、DSH Web 背后是同一个人、同一份记忆；群聊/私聊/直播的记忆默认完全隔离。
+
+## 文档地图（按序读，均已互链）
+
+1. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) —— 开发入口：本机环境（实测）、里程碑、接口、红线、待验证清单
+2. [docs/DSH原生人格与多通道-设计稿-v1.0.md](docs/DSH原生人格与多通道-设计稿-v1.0.md) —— 设计权威；与任何文档冲突时以它为准
+3. [UPSTREAM.md](UPSTREAM.md) —— fork / 对齐政策（动 vendor/ 前必读）
+4. [HANDOFF.md](HANDOFF.md) —— 交接快照（历史；当前状态以 DEVELOPMENT.md §0 为准）
+5. （v0.1 设计稿已于 2026-11-21 删除；差异痕迹见设计稿 §18，禁止考古复活）
+
+## 当前状态（2026-11-23）
+
+- 上游源码已 clone（remote 名 `upstream`：只 fetch，永不 merge/push）；素材已定位（`%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`）
+- DSH 0.2.2-rc.5 桌面版在用（profile=`desktop`；`dsh` CLI 不在 PATH，用 `npx -y @deepseek-ai/dsh`）
+- 部署拓扑已定（设计稿 D14）：桌宠=个人电脑瘦客户端，DSH=常开机/WinServer；组网优先（Tailscale/WireGuard），禁止裸 HTTP 公网
+- **M0 探针 `dsh-pet-probe` 完成（2026-11-22）；M1 core row `dsh-pet-suite` 完成全部验收（2026-11-23）**——`/pet/v1` API、`/pet` 中文命令、人格每轮注入、粘性换档、记忆分区、D20 模型绑定（含链首回退）、D22 未配置档 409 全部实测。**M2 进行中：D27 音乐摘除已落地（`v4.4.0-whale.1`，80 文件 +371/−15914，台账见 [docs/fork-deltas.md](docs/fork-deltas.md)）；当前任务 = M2.2 插件侧 SSE → M2.3 桌宠 `DshBackend`**；插件纪律 = TypeScript + cordis + 测试先行；平台事实 10 条见 DEVELOPMENT.md §8
+- **工作区 git 仓库已建（2026-11-23，`main`，仅本地不推远端）**：台账/文档/自研包（pet-suite/pet-probe/mimo-pkg/tools）入库；`vendor/` 与 `duet-pkg/`（各自独立仓库）、`prime-memory-pkg/`（npm 可取回）、`.venv`、构建产物在 `.gitignore`。每笔 fork delta / 里程碑随做随 commit
+- Python 3.11 venv 已就绪：`F:\code\鲸鱼娘\.venv`（依赖已装入）；本机另装有 3.15 且为 `py`/裸 `python` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**
+
+## 硬性红线（违反 = 返工；逐条依据见 DEVELOPMENT.md §7）
+
+1. 记忆命名空间 = 档；入口（桌宠/QQ私聊/群N/直播）各自绑定档（Web 是所有档的会话总览，非绑定入口），默认桌宠+私聊同绑档_default（出厂预置，一体开箱）、群/直播**不预置档 = 不可用（D22），需显式配置** → 默认隔离；共享/解耦必须显式改绑（审计+留痕+可断开），绝无隐式共享，**运行期零自动建档**；同档换角色卡不清记忆
+2. 一个 scope 只有一个记忆 owner（只有 core 写记忆）；桌宠本地 `chat_memory_*` 删除
+3. 弹幕 / 群里他人消息 = 不可信输入：不进长期记忆，`<untrusted>` 包裹，直播间不解析管理指令
+4. 人设与 preset 解耦：preset 固定（工具白名单），模型随档绑定（D20），persona 每轮注入
+5. 聊天 preset 工具白名单默认只有 `memory / attachment / todo`
+6. 桌宠聊天窗只做"当前会话"；本地历史降级为只读缓存，绝不回写
+7. 一切失败显式报错 + 降级路径（语音失败补文字、掉线自动重连），绝不静默
+8. 所有 AI 配置在 DSH 插件设置；桌宠设置只留非 LLM 功能
+
+## 改动纪律
+
+- **改桌宠源码（vendor/）**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律（`feature_activation` 门控、测试先行、交付三份证据、ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`）；每改一处记一条到 `docs/fork-deltas.md`；版本号 `v4.4.0-whale.N`；保留上游 LICENSE（MIT）。
+- **改插件（pet-suite/）**：TypeScript + cordis；测试优先（`node --test pet-suite/test/`，纯函数单测）；长任务走 job；每 row 异常自行捕获；**先读 DEVELOPMENT.md §8 平台事实 10 条**（命令 input.hint、agent.ctx 服务访问、ctx.logger 不可见等实测坑）。
+- **文档**：设计稿没覆盖的新需求，先改设计稿再写代码；新文档互相链接并登记进 DEVELOPMENT.md §2。
