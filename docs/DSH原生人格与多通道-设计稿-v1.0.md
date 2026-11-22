@@ -609,6 +609,8 @@ B 站 ws(匿名优先, protover=2 zlib) ─▶ 事件分流
 
 ### 14.4 删除
 
+- **D28（2026-11-23，M2.3 执行注记）**：桌宠对话后端切换已落地（`v4.4.0-whale.2`）——`pet/chat/dsh_backend.py` provider 兼容接缝（SSE）+ `ChatSettings.dsh` 连接面 + 设置页"DSH 连接"区 + 开窗拉 DSH 历史（本地会话文件降级为只读缓存，红线 6）。**过渡口径**：文件识别/截图提问/看看屏幕仍走本地 provider（图片上 DSH 随 M3 附件通道），主窗/快速对话已 DSH 化（共用 pet-ai 会话，D24）；`proactive`（D7）与本地密钥的删除随终态收敛另行处理。
+
 - **`pet/music/` 音乐模块整体**（2026-11-22 用户裁定：基本用不到、不值得为 CPU 坑做修复）——`music/`（8 文件：SMTC 探针/歌词控制器/pycaw 电表/foobar 源/取词）+ 全部接线：`window_alerts.py` 唱歌门（`is_music_playing` 宽限期逻辑）、`context_menus/shared.py` 音乐控制菜单项（切歌/暂停/播放）、`settings_pet_controls.py` 音乐设置卡、`config.py` `music_*` 配置键族（含歌词提前量）、`window_optional_services.py`/`overlay_shell.py` 的 `MusicLyricController` 挂载点、`requirements.txt` 的 `winrt-*` 4 包与 `pycaw`（**打包同步瘦身**）；摘除后 SMTC 面 = 仅剩 `click_sound` QMediaPlayer 池的副作用注册核查（§17-32，口径已改）；上游纪律照走：feature 门控关闭优先、删除放 M2/M4、改动记 fork-deltas
 - `chat.providers` 本地密钥与配置；`chat.default_system_prompt`；
 - 本地会话作为真相的读写路径；`chat_memory_*`；

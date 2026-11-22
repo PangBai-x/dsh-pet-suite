@@ -29,7 +29,7 @@ export interface MutationOutcome<T = undefined> {
   value?: T
 }
 
-function auditOf(actor: string, entry: string, action: string, result: 'ok' | 'error', detail?: string): AuditRecord {
+export function auditOf(actor: string, entry: string, action: string, result: 'ok' | 'error', detail?: string): AuditRecord {
   return { at: Date.now(), actor, entry, action, result, ...(detail ? { detail } : {}) }
 }
 
@@ -37,6 +37,9 @@ function auditOf(actor: string, entry: string, action: string, result: 'ok' | 'e
 export interface SlotManagerDeps {
   now(): number
   audit(actor: string, entry: string, action: string, result: 'ok' | 'error', detail?: string): void
+  /** M2.3：DSH 会话清理（删档级联）——archiveSession({sessionId, stopActivity:true})。
+   *  异步尽力而为：失败由实现方显式日志（红线 7），不阻塞删档本身。 */
+  archiveSession?(sessionId: string): Promise<void>
 }
 
 export class SlotManager {
@@ -211,10 +214,14 @@ export class SlotManager {
     const affectedEntries = Object.entries(this.store.get().bindings)
       .filter(([, b]) => b.slotId === slotId)
       .map(([entry]) => entry)
+    const removedSessions: string[] = []
     this.store.mutate((d: PetData) => {
       delete d.slots[slotId]
       for (const [key, rec] of Object.entries(d.sessionMap)) {
-        if (key.endsWith(`|${slotId}`)) delete d.sessionMap[key]
+        if (key.endsWith(`|${slotId}`)) {
+          removedSessions.push(rec.sessionId)
+          delete d.sessionMap[key]
+        }
       }
       for (const key of Object.keys(d.frequency)) {
         if (key.startsWith(`${slotId}|`)) delete d.frequency[key]
@@ -223,8 +230,16 @@ export class SlotManager {
         delete d.bindings[entry as EntryId]
       }
     })
-    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}）`)
-    return { ok: true, note: `档「${slot.name}」已删除（档记忆随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话记录暂保留在工作区，会话清理随 M2 接入）` }
+    // DSH 会话清理（M2.3）：映射已删，DSH 侧会话同步归档（stopActivity 先停回合）。
+    // 异步尽力而为：实现方应自行 catch + 显式日志（红线 7）；这里再兜一层防
+    // unhandledRejection（钩子实现质量不可控）。
+    for (const sessionId of removedSessions) {
+      void Promise.resolve()
+        .then(() => this.deps.archiveSession?.(sessionId))
+        .catch(() => {})
+    }
+    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条）`)
+    return { ok: true, note: `档「${slot.name}」已删除（档记忆随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条，失败见审计日志）` }
   }
 
   // ── 卡 CRUD ─────────────────────────────────────────────────────────────

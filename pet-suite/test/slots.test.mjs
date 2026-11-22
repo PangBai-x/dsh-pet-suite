@@ -133,3 +133,48 @@ test('档级能力开关与模型绑定 setter（D20/D22）+ 审计', (t) => {
   assert.ok(audits.some((a) => a.action === 'slot.capability'))
   assert.ok(audits.some((a) => a.action === 'slot.chat-model'))
 })
+
+test('删档级联：DSH 会话归档钩子逐条触发（M2.3），失败不阻塞删档', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new PetStore(T0, dir)
+  const archived = []
+  const mgr = new SlotManager(store, {
+    now: () => T0,
+    audit: () => {},
+    // M2.3 归档钩子：记录 sessionId（stopActivity 由 core.ts 实现方决定）
+    archiveSession: async (sessionId) => {
+      archived.push(sessionId)
+    },
+  })
+  // 建档 + 两个入口的会话映射 + 绑定
+  const created = mgr.createSlot('todelete', '', 'admin')
+  const slotId = created.value.id
+  store.mutate((d) => {
+    d.sessionMap[`pet-ai|${slotId}`] = { sessionId: 'session-a', createdAt: T0, cardId: 'card-x' }
+    d.sessionMap[`qq-private|${slotId}`] = { sessionId: 'session-b', createdAt: T0, cardId: 'card-x' }
+    d.bindings['pet-ai'] = { slotId, cardId: 'card-x', updatedAt: T0 }
+  })
+  const r = mgr.deleteSlot(slotId, 'CODE42', 'CODE42')
+  assert.equal(r.ok, true)
+  assert.match(r.note, /DSH 会话归档 2 条/)
+  await new Promise((resolve) => setImmediate(resolve))  // 归档钩子是微任务，先放行
+  assert.deepEqual(archived.sort(), ['session-a', 'session-b'])
+
+  // 归档钩子抛错 → 删档本身仍成功（异步尽力而为，实现方负责显式日志）
+  const created2 = mgr.createSlot('todelete2', '', 'admin')
+  store.mutate((d) => {
+    d.sessionMap[`pet-ai|${created2.value.id}`] = { sessionId: 'session-c', createdAt: T0, cardId: 'card-x' }
+    d.bindings['pet-ai'] = { slotId: created2.value.id, cardId: 'card-x', updatedAt: T0 }
+  })
+  const mgr2 = new SlotManager(store, {
+    now: () => T0,
+    audit: () => {},
+    archiveSession: async () => {
+      throw new Error('host gone')
+    },
+  })
+  const r2 = mgr2.deleteSlot(created2.value.id, 'CODE42', 'CODE42')
+  assert.equal(r2.ok, true, '归档失败不阻塞删档')
+  assert.equal(store.get().sessionMap[`pet-ai|${created2.value.id}`], undefined)
+})

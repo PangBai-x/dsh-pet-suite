@@ -11,7 +11,7 @@
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
 import type { EntryId } from './model.js'
 import { SessionMap, entryLabel } from './sessionmap.js'
-import { SlotManager } from './slots.js'
+import { SlotManager, auditOf } from './slots.js'
 import { PetStore } from './store.js'
 import { MemoryStore } from './memory.js'
 import { registerApi } from './api.js'
@@ -97,7 +97,20 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   }
   const store = new PetStore(Date.now())
   const memory = new MemoryStore()
-  const slots = new SlotManager(store)
+  const slots = new SlotManager(store, {
+    now: () => Date.now(),
+    audit: (actor, entry, action, result, detail) =>
+      store.audit(auditOf(actor, entry, action, result, detail)),
+    // M2.3：删档级联的 DSH 会话清理（归档 + 停回合）；失败显式日志，不阻塞删档
+    archiveSession: async (sessionId) => {
+      try {
+        await ctx.workspaceController?.archiveSession?.({ sessionId, stopActivity: true })
+        logger?.info?.(`[pet-suite] DSH 会话已归档（session=${sessionId}）`)
+      } catch (error) {
+        logger?.error?.(`[pet-suite] DSH 会话归档失败（session=${sessionId}）: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    },
+  })
   const sessions = new SessionMap(store, {
     sessionController: ctx.sessionController!,
     workspaceController: ctx.workspaceController,

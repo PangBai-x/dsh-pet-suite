@@ -11,6 +11,8 @@ import type { Context } from './cordis.js'
 
 export interface WorkspaceControllerLike {
   create(request: { path: string }): Promise<{ workspace?: { workspaceId?: string } }>
+  /** M2.3：删档级联的 DSH 会话清理（归档即失效；stopActivity 先停回合/子任务）。 */
+  archiveSession?(request: { sessionId: string; stopActivity?: boolean }): Promise<unknown>
 }
 
 export interface SessionControllerLike {

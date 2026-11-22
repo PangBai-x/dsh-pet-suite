@@ -61,4 +61,50 @@ gating 测试（`_freeze_all_but("music")` 系列 9 条）专门锁这个过渡�
 **上游合并预案**：upstream 若重构音乐模块，先看本条；upstream 若改设置页标签
 结构（`display_music` 键），需人工对齐我们的 `display` 改名。
 
+### D28 · DSH 原生后端接入（2026-11-23，v4.4.0-whale.2）
+
+> **vendor commit**：0df94787（Slice1 WIP）+ 9db18b33（M2.3 完成提交，main）
+
+**动机**：桌宠是瘦壳（渲染+播放+触发），对话大脑在 DSH（dsh-pet-suite 插件
+`/pet/v1`，M2.2 已交付 SSE 管道）。设计稿 §14.2 改造表第一行：`pet/chat/`
+抽出后端接缝、新增 DshBackend（HTTP+SSE）、不保留本地 provider 回退。
+
+**内容**（14 文件，+746/−8）：
+- 新增 `pet/chat/dsh_backend.py`：`SseFrameParser` 增量帧解析 + `map_sse_event`
+  纯映射（token→正文增量 / tool→StreamEvent('status') / done→收尾 / error→显式
+  报错）+ `extract_user_text`（只发最新一条用户文本，历史留在 DSH）+
+  `DshProvider`（provider 兼容 stream 生成器，ChatService._Worker 零改动）+
+  `fetch_history`（GET messages 投影）+ `chat_provider_for` 工厂。
+- `models.py`：`DshSettings` 连接面（enabled/base_url/token/entry）+
+  `ChatSettings.dsh` 字段（chat 节是 config 特例键，机制零改动）。
+- 三个 ChatService 实例化点（主窗/旧窗/快速对话）注入
+  `chat_provider_for(settings)`：dsh.enabled → DshProvider（无本地回退）。
+- `widgets.py`：`_refresh_history_from_dsh()`——开窗拉 DSH 最后一页覆盖本地
+  缓存（红线 6：只读缓存绝不回写），失败显式降级缓存 + 空态标注。
+- `ai_settings_page.py`：设置页新增"DSH 连接（原生后端）"区（红线 8 连接面）。
+- 设置治理登记配套 7 文件：`modern_settings_dialog.py`（ai_sections claim 三行）、
+  `config.py`（`_default_chat_data()` 补 `chat.dsh` 子节，token 凭据不进默认值）、
+  `settings_default_marks.py`（行→配置键映射 ×2）、`settings_page_guide.py`
+  （群组描述 ×1）、`test_settings_copy_lint.py`（白名单豁免 ×3）、
+  `test_settings_default_marks.py`（NO_DEFAULT_ROWS + dsh_token）、
+  `test_chat_subsystem.py`（桩工厂签名对齐 provider 参数）。
+- 测试：`tests/test_chat_dsh_backend.py` 25 条（SSE 解析/映射/HTTP 桩端到端/
+  取消/鉴权/历史投影/工厂选择）。
+- 版本 `4.4.0-whale.2`；PR 报告 docs/PR-REPORT-DSH-BACKEND-2026-11-23.md
+  （INDEX 已登记）。
+
+**刻意不切**：文件识别/截图提问/看看屏幕仍走本地 provider——图片上 DSH 需要
+M3 附件通道（POST attachments），M2.3 不动；四窗并行（D24）结构成立（各自
+独立 ChatService/worker 线程；主窗+快速对话共用 pet-ai 会话）。
+
+**验证**：ruff 全绿；dsh 专项 25 + chat 域回归 123 全绿；对真实宿主实测
+health/会话解析/SSE 流式/人格回复/历史拉取/断线降级全通。全量 pytest 终值
+**4 failed / 8619 passed / 16 skipped，与基线逐一同类零新增失败**（拆分跑法：
+全量 --ignore=test_chat_themes.py 4/8599/16 + themes 单独 20 passed；全量进程
+3 次在 themes 用例原生崩溃 = 上游 session_store 写线程环境性 flake，隔离运行
+全绿，判定与拆分依据见 PR 报告回归表）。
+
+**上游合并预案**：上游若重构 ChatService/provider 接口，先看本条；
+`chat.dsh` 配置节随 ChatSettings.to_dict 往返，上游加键不冲突。
+
 ### （待续）
