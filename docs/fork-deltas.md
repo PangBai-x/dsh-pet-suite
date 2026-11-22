@@ -197,4 +197,33 @@ GET messages 投影 `attachments` 计数正确。**已知形状**：带图 user 
 **刻意不做**：multipart 面（桌宠自有客户端，JSON+base64 足够；§5 修订记录
 理由）；fileUploads 暂存流（web 客户端通路，插件直通 saveImage/saveFile 更短）。
 
+### D32 · M3.2 附件通道·桌宠侧（2026-11-23，vendor whale.3 + pet-suite 投影修复）
+
+> **vendor commit**：见 vendor 仓库 main（whale.3 提交）；前置 = D30 探针 + D31 插件侧
+
+**内容**：
+- **pet-suite 投影修复**（真 bug，M2.2 起带病）：`wire.ts projectEvent` 对
+  user/message 读 `data.message.content`，但会话日志实证 user/message 的
+  content 直挂 `data.content`（与 assistant 的 message 包装**不对称**）——桌宠
+  历史里 user 行全部渲染成空的根因。修复 + 宿主注入行（source.kind≠user，
+  time-context 等）跳过 + 附件块计名透出（`attachmentNames`）。测试 +3（79/79）。
+- **vendor `dsh_backend.py`**：`parse_user_message`/`_parse_data_url`（OpenAI
+  多模态 data-URL 块解析，非图片/非内联跳过）+ `extract_user_text` 支持块内容
+  （原来带图消息在 DSH 模式直接报"没有可发送的用户文本"）+ `upload_attachment`
+  （M3.1 协议，name 按 mime 推导）+ `stream()` 多模态接缝：data-URL → 上传 →
+  引用随 messages 直通（**调用方零改动**——主窗 `image_payloads()` 产物即输入）+
+  `fetch_history` 占位渲染（`[图片 {name}]`；纯图行不跳过）。
+- **vendor `file_interpret/__init__.py`**：dsh.enabled → `chat_provider_for`
+  （DshProvider，无本地回退）+ 本地 api_key 门跳过（大脑在 DSH，红线 8）；
+  service_factory 无参契约保持（测试替身兼容）。
+- 版本 `4.4.0-whale.3`。
+
+**验证**：插件 79/79（wire +3）；vendor dsh_backend 32（+7）+ file_interpret
+22（+1）+ chat_subsystem 149 全绿，ruff 全绿。**活宿主全链路 ×2**：①
+fetch_history 占位（`[图片 pet-1x1.png]`，time-context 噪声行消失）② stream
+data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`）。
+
+**上游合并预案**：wire.ts 投影修复值得反提上游（user/message 事件形状）；上游
+若改 ChatService provider 构造签名，先看本条 file_interpret 的例外分支。
+
 ### （待续）

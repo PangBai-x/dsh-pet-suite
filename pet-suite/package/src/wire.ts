@@ -45,24 +45,29 @@ export function matchMessagesPath(pathname: string | null, route = '/pet/v1'): s
   }
 }
 
-/** Message.content（string | 块数组）→ {text, attachments}。 */
-export function extractContent(content: unknown): { text: string; attachments: number } {
+/** Message.content（string | 块数组）→ {text, attachments, attachmentNames?}。
+ *  attachmentNames：附件块（image/file）的显示名（M3.1：桌宠历史占位渲染用）。 */
+export function extractContent(content: unknown): { text: string; attachments: number; attachmentNames?: string[] } {
   if (typeof content === 'string') return { text: content, attachments: 0 }
   if (Array.isArray(content)) {
     const parts: string[] = []
     let attachments = 0
+    const names: string[] = []
     for (const block of content) {
       if (block && typeof block === 'object') {
-        const b = block as { type?: unknown; text?: unknown }
+        const b = block as { type?: unknown; text?: unknown; attachment?: { name?: unknown } }
         if (b.type === 'text' && typeof b.text === 'string') parts.push(b.text)
-        else attachments += 1
+        else if (b.type === 'image' || b.type === 'file') {
+          attachments += 1
+          if (typeof b.attachment?.name === 'string' && b.attachment.name) names.push(b.attachment.name)
+        } else attachments += 1
       } else if (typeof block === 'string') {
         parts.push(block)
       } else {
         attachments += 1
       }
     }
-    return { text: parts.join('\n'), attachments }
+    return { text: parts.join('\n'), attachments, ...(names.length > 0 ? { attachmentNames: names } : {}) }
   }
   return { text: '', attachments: 0 }
 }
@@ -94,14 +99,20 @@ export function projectEvent(event: unknown): MessageRow | null {
   if (typeof e.seq !== 'number' || !e.data || typeof e.data !== 'object') return null
   const data = e.data as Record<string, unknown>
   if (e.type === 'user/message') {
-    const msg = (data.message ?? {}) as { content?: unknown }
-    const { text, attachments } = extractContent(msg.content)
+    // 事件形状（M3.1 会话日志实证，与 assistant/message 不对称）：user/message 的
+    // content 直接在 data.content（data.message 不存在）；source = {kind, rpcId?}。
+    // source.kind !== 'user' 的行是宿主注入（time-context 等），不是用户对话面 → 跳过。
+    const source = (data.source ?? {}) as { kind?: unknown }
+    if (typeof source.kind === 'string' && source.kind !== 'user') return null
+    const holder = (data.content !== undefined ? data : (data.message ?? {})) as { content?: unknown }
+    const { text, attachments, attachmentNames } = extractContent(holder.content)
     return {
       seq: e.seq,
       time: typeof e.time === 'number' ? e.time : 0,
       role: 'user',
       text: truncate(text, TEXT_CAP),
       ...(attachments > 0 ? { attachments } : {}),
+      ...(attachmentNames ? { attachmentNames } : {}),
       ...(typeof data.source === 'string' ? { source: data.source } : {}),
     }
   }

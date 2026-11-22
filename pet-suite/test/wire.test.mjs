@@ -49,6 +49,53 @@ test('projectEvent: 空 assistant 跳过、interrupted 保留、非消息事件�
   assert.equal(projectEvent({ type: 'turn/start', seq: 2, time: 0, data: { turn: 1 } }), null)
 })
 
+test('projectEvent: user/message 真实事件形状（data.content 直挂，M3.1 会话日志实证）', () => {
+  // 与 assistant 不对称：user/message 没有 message 包装（M2.2 起投影读错层级，
+  // user 行历史渲染全空——M3.1 修复 + 回归闸门）
+  const ev = {
+    type: 'user/message',
+    seq: 424,
+    time: 1795389965183,
+    data: {
+      content: [
+        { type: 'text', text: '这条消息带了图片附件' },
+        { type: 'image', attachment: { attachmentId: 'sha256:abc', mediaType: 'image/png', width: 1, height: 1, bytes: 70, name: 'pet-1x1.png' } },
+      ],
+      source: { kind: 'user', rpcId: 'pet-x' },
+      role: 'user',
+    },
+  }
+  const row = projectEvent(ev)
+  assert.equal(row.role, 'user')
+  assert.equal(row.text, '这条消息带了图片附件')
+  assert.equal(row.attachments, 1)
+  assert.deepEqual(row.attachmentNames, ['pet-1x1.png'])
+})
+
+test('projectEvent: 宿主注入行（time-context 等 source.kind≠user）跳过', () => {
+  const ev = {
+    type: 'user/message',
+    seq: 425,
+    time: 1795389965184,
+    data: {
+      content: [{ type: 'text', text: 'Time sampled while preparing turn 17…' }],
+      source: { kind: 'time-context', form: 'snapshot', sections: [] },
+      role: 'user',
+    },
+  }
+  assert.equal(projectEvent(ev), null)
+})
+
+test('extractContent: 附件块计名（image/file）', () => {
+  const r = extractContent([
+    { type: 'image', attachment: { name: 'a.png' } },
+    { type: 'file', attachment: { name: 'b.txt' } },
+    { type: 'image', attachment: {} }, // 无名附件：计数不进名表
+  ])
+  assert.equal(r.attachments, 3)
+  assert.deepEqual(r.attachmentNames, ['a.png', 'b.txt'])
+})
+
 test('paginateMessages: 最新页 + 倒序游标', () => {
   const events = []
   for (let i = 0; i < 7; i++) events.push({ type: 'user/message', seq: i + 1, time: i, data: { source: 'user', message: { content: `m${i + 1}` } } })
