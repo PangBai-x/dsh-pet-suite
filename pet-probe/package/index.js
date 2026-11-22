@@ -11,6 +11,9 @@
  *   GET /pet/v1/health                     存活 + 能力自述（非敏感，不做认证）
  *   GET /pet/v1/sessions?limit=            真实会话列表（新→旧）
  *   GET /pet/v1/sessions/{id}/messages?before=&limit=   历史分页（倒序游标）
+ *   GET /pet/v1/debug/services             M3.1 附件服务面枚举（只读反射）
+ *   POST /pet/v1/debug/attach-explore      M3.1 最小上传实验（allowUploadProbe 门控，
+ *                                          仅 fileUploads/attachments；结论落档后关闭）
  *
  * 只读纪律：不写 profile 其它行、不写任何存储；除 health 外逐请求
  * ctx.connection.requestRejection(req)（authMode=connection，默认）。
@@ -19,6 +22,7 @@
 
 import { readFileSync } from 'node:fs'
 import {
+  DEBUG_ROUTE,
   DEFAULT_PAGE_LIMIT,
   PKG_NAME,
   ROUTE,
@@ -195,12 +199,159 @@ function queryLimit(query, cfg) {
   return Math.min(Math.floor(n), cfg.pageLimit)
 }
 
+// ── M3.1 附件平台探针（临时） ─────────────────────────────────────────────────
+// 目的：坐实 ctx.fileUploads / ctx.attachments 的方法面与最小写入通路
+// （设计稿 §18 待验证：「附件 API 表面未确认 → 先做最小上传实验，再定协议」）。
+// 结论落 DEVELOPMENT.md 平台事实 + 设计稿 §5 后，POST 通道即行删除或关闭。
+
+/** 待枚举的候选服务名（capability-seams.zh.md 服务表 + session/attachment 读侧）。
+ *  sessionController 仅在 allowUploadProbe spike 期间加入：端到端实验需要
+ *  prompt 带 {type:'image', attachment} 块；结论落档后收窄回两个附件服务。 */
+const ATTACH_SERVICE_NAMES = ['fileUploads', 'attachments', 'sessionController']
+
+/** 宽容读取一个宿主服务（缺失/未就绪 = {present:false}，绝不 throw 阻断枚举）。 */
+function tryGetService(ctx, name) {
+  try {
+    const svc = ctx.get(name)
+    return svc == null ? null : svc
+  } catch {
+    return null
+  }
+}
+
+/** 服务面描述：方法名 + 形参个数 + 源码片段（压缩包内仍有参数解构可读）。 */
+function describeService(ctx, name) {
+  const svc = tryGetService(ctx, name)
+  if (!svc) return { name, present: false }
+  const proto = Object.getPrototypeOf(svc)
+  const names = new Set([
+    ...Object.getOwnPropertyNames(svc),
+    ...(proto ? Object.getOwnPropertyNames(proto).filter((n) => n !== 'constructor') : []),
+  ])
+  const methods = []
+  const fields = []
+  for (const key of names) {
+    const value = svc[key]
+    if (typeof value === 'function') {
+      methods.push({ name: key, arity: value.length, src: String(value).slice(0, 400) })
+    } else if (key !== 'constructor') {
+      fields.push(key)
+    }
+  }
+  return { name, present: true, methods, fields }
+}
+
+/** GET /pet/v1/debug/services —— 附件相关宿主服务面枚举（纯只读：只 get + 反射）。 */
+function handleDebugServices(res) {
+  const described = ATTACH_SERVICE_NAMES.map((name) => describeService(hostCtx, name))
+  return sendJson(res, 200, {
+    ok: true,
+    probe: 'M3.1 attachment surface (read-only introspection)',
+    services: described,
+    time: Date.now(),
+  })
+}
+
+/** args 里的 {"$base64": "..."} 还原成 Buffer；其余原样（深度遍历一层对象/数组）。 */
+function reviveBase64Args(value) {
+  if (Array.isArray(value)) return value.map(reviveBase64Args)
+  if (value && typeof value === 'object') {
+    if (typeof value.$base64 === 'string') return Buffer.from(value.$base64, 'base64')
+    const out = {}
+    for (const [k, v] of Object.entries(value)) out[k] = reviveBase64Args(v)
+    return out
+  }
+  return value
+}
+
+/** 结果安全 JSON 化：Buffer → {type,length,head}；函数 → [Function name]；深度截断。 */
+function safeJsonify(value, depth = 0) {
+  if (value == null || typeof value !== 'object') {
+    return typeof value === 'bigint' ? String(value) : value
+  }
+  if (Buffer.isBuffer(value)) {
+    return { type: 'Buffer', length: value.length, head: value.subarray(0, 64).toString('base64') }
+  }
+  if (typeof value === 'function') return `[Function ${value.name || 'anonymous'}]`
+  if (depth >= 6) return '[depth-limit]'
+  if (Array.isArray(value)) return value.map((item) => safeJsonify(item, depth + 1))
+  const out = {}
+  for (const [k, v] of Object.entries(value)) out[k] = safeJsonify(v, depth + 1)
+  return out
+}
+
+/**
+ * POST /pet/v1/debug/attach-explore —— 最小写入实验（allowUploadProbe 门控）。
+ * body: {service: 'fileUploads'|'attachments', method: string, args: any[]}
+ * 仅限上面两个服务名；args 支持 {"$base64"} 还原 Buffer；形参个数比 args 多 1
+ * 且第二个形参约定为 signal 的 @Remote 形状时自动补 AbortSignal.timeout(15s)。
+ */
+async function handleAttachExplore(req, res, cfg) {
+  let body
+  try {
+    const chunks = []
+    for await (const chunk of req) chunks.push(chunk)
+    body = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+  } catch (error) {
+    return sendError(res, 400, 'bad-request', `invalid JSON body: ${error?.message ?? error}`)
+  }
+  const service = body?.service
+  const method = body?.method
+  if (!ATTACH_SERVICE_NAMES.includes(service)) {
+    return sendError(res, 400, 'service-not-allowed', `service must be one of ${ATTACH_SERVICE_NAMES.join('/')}`)
+  }
+  if (typeof method !== 'string' || !method) {
+    return sendError(res, 400, 'bad-request', 'method required')
+  }
+  const svc = tryGetService(hostCtx, service)
+  if (!svc) return sendError(res, 503, 'service-absent', `host service ${service} is not present`)
+  const fn = svc[method]
+  if (typeof fn !== 'function') {
+    return sendError(res, 404, 'method-absent', `no method ${method} on ${service}`)
+  }
+  const args = reviveBase64Args(Array.isArray(body.args) ? body.args : [])
+  // @Remote(request, signal) 形状启发：arity 比 args 多 1 时补超时 signal
+  if (fn.length === args.length + 1) args.push(AbortSignal.timeout(QUERY_TIMEOUT_MS))
+  log('info', `attach-explore: ${service}.${method}(${args.map((a) => typeof a).join(',')})`)
+  try {
+    const result = await fn.apply(svc, args)
+    return sendJson(res, 200, { ok: true, service, method, result: safeJsonify(result) })
+  } catch (error) {
+    return sendJson(res, 200, {
+      ok: false,
+      service,
+      method,
+      error: {
+        name: error?.name ?? 'Error',
+        code: typeof error?.code === 'string' ? error.code : null,
+        message: String(error?.message ?? error),
+        stack: String(error?.stack ?? '').split('\n').slice(0, 6),
+      },
+    })
+  }
+}
+
 /** 逐请求分发。 */
 async function dispatch(req, res, cfg) {
   const pathname = parsePath(req.url)
   if (pathname == null) return sendError(res, 400, 'bad-request', 'malformed URL')
   const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
+  // 双前缀归一：/pet/v1/* → /*；/pet-probe/debug/* → /debug/*（保留 debug 段）
+  const sub = normalized.startsWith(`${ROUTE}/`)
+    ? normalized.slice(ROUTE.length)
+    : normalized.startsWith(`${DEBUG_ROUTE}/`)
+      ? normalized.slice(DEBUG_ROUTE.length - '/debug'.length)
+      : null
+  if (sub == null) return sendError(res, 404, 'not-found', `unknown probe path ${normalized}`)
   const query = new URL(req.url ?? '/', 'http://probe.internal').searchParams
+
+  // M3.1 附件探针的 POST 通道：先于只读闸口单独判定（allowUploadProbe 默认 false）。
+  if (req.method === 'POST' && sub === '/debug/attach-explore') {
+    if (!cfg.allowUploadProbe) {
+      return sendError(res, 403, 'upload-probe-disabled', 'config.allowUploadProbe=false；M3.1 最小上传实验未开启')
+    }
+    return handleAttachExplore(req, res, cfg)
+  }
 
   if (req.method !== 'GET' && req.method !== 'HEAD') {
     return sendError(res, 405, 'method-not-allowed', `${PKG_NAME} is read-only; ${req.method} rejected`)
@@ -208,7 +359,7 @@ async function dispatch(req, res, cfg) {
 
   // 认证门（health 除外）：connection 模式复用 Connection 的 Host/Origin 校验 +
   // 浏览器会话认证；open 模式不设门（仅限可信内网实测，启动时已告警）。
-  if (normalized !== `${ROUTE}/health` && cfg.authMode === 'connection') {
+  if (sub !== '/health' && cfg.authMode === 'connection') {
     let rejection
     try {
       rejection = hostCtx.connection?.requestRejection?.(req)
@@ -221,9 +372,10 @@ async function dispatch(req, res, cfg) {
     }
   }
 
-  if (normalized === `${ROUTE}/health`) return handleHealth(res, cfg)
-  if (normalized === `${ROUTE}/sessions`) return handleSessions(res, query, cfg)
-  const sessionId = matchMessagesPath(normalized)
+  if (sub === '/health') return handleHealth(res, cfg)
+  if (sub === '/debug/services') return handleDebugServices(res)
+  if (sub === '/sessions') return handleSessions(res, query, cfg)
+  const sessionId = matchMessagesPath(sub, '')
   if (sessionId) return handleMessages(res, sessionId, query, cfg)
   return sendError(res, 404, 'not-found', `unknown probe path ${normalized}`)
 }
@@ -236,22 +388,36 @@ export function apply(ctx, config) {
   }
 
   ctx.effect(() => {
-    const dispose = ctx.webServer.register({
-      kind: 'prefix',
-      path: ROUTE,
-      handler: (req, res) => {
-        dispatch(req, res, cfg).catch((error) => {
-          log('error', `handler failed: ${error?.stack ?? error}`)
-          if (!res.headersSent) sendError(res, statusForQueryError(error), errorCodeOf(error), String(error?.message ?? error))
-          else res.destroy()
+    const makeHandler = () => (req, res) => {
+      dispatch(req, res, cfg).catch((error) => {
+        log('error', `handler failed: ${error?.stack ?? error}`)
+        if (!res.headersSent) sendError(res, statusForQueryError(error), errorCodeOf(error), String(error?.message ?? error))
+        else res.destroy()
+      })
+    }
+    const dispose = cfg.legacyRoute
+      ? ctx.webServer.register({
+          kind: 'prefix',
+          path: ROUTE,
+          handler: makeHandler(),
         })
-      },
+      : null
+    // M3.1 探针前缀：/pet/v1/* 与 pet-suite 的 prefix 双注册会互相遮蔽（webServer
+    // 的 prefix 分发只有一个胜者；谁先装载谁赢，M3.1 两个方向都实测过）——debug
+    // 端点固定挂独立前缀，与 pet-suite 共存时 legacyRoute=false 关掉旧面。
+    const disposeDebug = ctx.webServer.register({
+      kind: 'prefix',
+      path: DEBUG_ROUTE,
+      handler: makeHandler(),
     })
-    log('info', `route registered: ${ROUTE}/* (authMode=${cfg.authMode}, version=${pkgVersion})`)
-    return dispose
+    log('info', `route registered: ${cfg.legacyRoute ? `${ROUTE}/* + ` : ''}${DEBUG_ROUTE}/* (authMode=${cfg.authMode}, version=${pkgVersion})`)
+    return () => {
+      dispose?.()
+      disposeDebug()
+    }
   }, `${PKG_NAME}: ${ROUTE} routes`)
 }
 
 export const name = PKG_NAME
 export const inject = ['webServer', 'connection', 'sessionQuery']
-export { ROUTE }
+export { DEBUG_ROUTE, ROUTE }

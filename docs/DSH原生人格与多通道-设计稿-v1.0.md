@@ -122,7 +122,7 @@
 | POST | `/pet/v1/sessions` | 按通道取/建当前会话 `{channel: pet-ai\|pet-files\|pet-shot\|pet-screen\|qq-private\|qq-group:<id>\|live:<room>:pN, slot?}`（core 按 **(入口, 当前绑定档)** 映射 DSH 会话——D24 对语义；**入口未绑定档 = 409 SLOT_NOT_CONFIGURED**（D22 修订，废除"缺省档 = default"兜底）；`slot?` 参数 M1 未实现（临时换档走命令），语义随 M2 裁定 |
 | GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
 | POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id}` → **SSE** 流式返回 |
-| POST | `/pet/v1/sessions/{id}/attachments` | `multipart` 上传，`{kind: file\|image}` → `{attachment_id, kind, name, bytes}` |
+| POST | `/pet/v1/sessions/{id}/attachments` | 附件上传（M3.1 修订 2026-11-23：原 multipart 改 **JSON+base64**——桌宠是自家客户端，无需浏览器 multipart 面；与宿主 wire 的 `EncodedFileAttachment` 同形）：`{kind: 'image'\|'file', data: <base64>, name?}` → 插件侧 `ctx.attachments.saveImage({data, mediaType, name}) / saveFile({data, name})` → **返回完整 ref**（image: `{attachment_id:'sha256:…', kind, name, bytes, width, height, media_type}`；file: `{attachment_id, kind, name, bytes}`）；**引用走法（M3.1 探针实证）**：随后的消息把 ref 作为 user content 块 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}` 直通 `prompt`，不经 web 客户端的 fileUploads 暂存流；当前适配器 text-only 输出 → **只有 user 消息可带图** |
 | POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：`multipart`（`audio` WAV 16kHz 单声道，可选 `screenshot`）→ core STT → 转写文本作为普通用户消息注入（截图走视觉路由）→ SSE 同 `messages`；STT 失败 = `error` 事件，不入会话 |
 | POST | `/pet/v1/stt` | **纯转写（不入会话，D25）**：`{audio}`（wav/webm）→ SttProvider 链 → `{text}`；供 Web 语音输入按钮与调试；频次/开关按目标会话所属档计 |
 | POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`；幂等、按内容哈希缓存 |
@@ -666,7 +666,7 @@ M0–M1 不需要桌宠源码；M2 起需要 `v4.4.0` 仓库。
 |---|---|---|
 | DSH 升级导致插件/接口不兼容 | 全线中断 | `/pet/v1` 版本化 + 升级前读 `docs/upgrade-guide/` + 保留上一版组合包 |
 | 插件注册 HTTP 路由的 API 不确定 | M0 可能受阻 | 先读 `host-webserver` / `api-gateway` 包 README 验证；必要时改用 BFF 路由 |
-| 附件 API（`attachment-local`）表面未确认 | M3 返工 | 先做最小上传实验，再定协议 |
+| ~~附件 API（`attachment-local`）表面未确认~~ | ~~M3 返工~~ | ✅ **已消解（M3.1 探针 2026-11-23）**：最小上传实验全通——`ctx.attachments.saveImage/saveFile` + prompt content 直通 image/file 块，协议已写入 §5（DEVELOPMENT.md 平台事实 38）；`webServer prefix 单胜者分发`为新发现风险 → 多插件共存用不相交前缀（事实 39） |
 | QQ 小号风控 | QQ 通道失效 | 养号、低频、显式告警；服务器部署 = 异地固定 IP 长期登录，首次登录大概率触发验证（D14），需预热；网页/桌宠通道不受影响 |
 | B 站协议变动 | 弹幕中断 | 重连 + 版本探测 + 失败显式报错，不静默 |
 | 服务器 IP 连 B 站 ws（D14 部署） | 弹幕接入可能被风控/不可达 | M6 实测可达性；失败显式报错；兜底 = ws 走代理/中继（从家庭网络出站），架构不改 |
@@ -683,7 +683,7 @@ M0–M1 不需要桌宠源码；M2 起需要 `v4.4.0` 仓库。
 ## 17. 待验证清单（写代码前必须逐条过）
 
 1. 插件能否在 `ctx.webServer` 上注册自定义路由（读 `packages/host/webserver`）。
-2. `attachment-local` 的接口形状：上传、引用、会话注入方式。
+2. ~~`attachment-local` 的接口形状：上传、引用、会话注入方式~~ ✅ 2026-11-23 M3.1 探针消解（§5 附件行修订 + DEVELOPMENT.md 事实 38）。
 3. 会话历史读取入口：`session-query-sqlite` 的查询面 vs `session` service。
 4. agent preset 能否按"工具白名单"精确裁剪（读 `docs/cookbook/*` 与 preset 包）。
 5. SILK 转码按 **D13 顺序**验证：① 协议端自带转码（NapCat 收 mp3/wav 直接发语音）② silk-wasm（纯 Node）③ Python sidecar（pilk/pysilk-mod，最后手段）；对比成功率与耗时。

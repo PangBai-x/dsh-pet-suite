@@ -6,19 +6,29 @@
 
 export const PKG_NAME = 'dsh-pet-probe'
 export const ROUTE = '/pet/v1'
+/** M3.1 探针独立前缀：/pet/v1/* 会与 pet-suite 的 prefix 冲突（pet-suite 拿到分发权），
+ *  debug 端点（services 枚举 / attach-explore 最小上传实验）改挂本前缀避开遮蔽。 */
+export const DEBUG_ROUTE = '/pet-probe/debug'
 /** 每条消息文本上限（超出截断并带标记）；tool 结果更紧。 */
 export const TEXT_CAP = 4000
 export const TOOL_TEXT_CAP = 1000
 export const DEFAULT_PAGE_LIMIT = 50
 
-/** authMode：connection=逐请求 requestRejection（默认）；open=不鉴权（仅可信内网实测用）。 */
+/** authMode：connection=逐请求 requestRejection（默认）；open=不鉴权（仅可信内网实测用）。
+ *  allowUploadProbe：M3.1 附件探针（POST /pet/v1/debug/attach-explore）开关，默认 false——
+ *  开启后允许对 fileUploads/attachments 两个服务做**最小写入实验**（其余服务仍只读）。
+ *  legacyRoute：是否注册 /pet/v1 旧面（M0 面）。默认 true；与 pet-suite 共存时必须
+ *  关掉——webServer 的 prefix 分发只有一个胜者，双注册会互相遮蔽（M3.1 实测：
+ *  probe 在前则 pet-suite 的 POST 全被只读闸口拦 405）。 */
 export function normalizeConfig(raw) {
   const cfg = raw && typeof raw === 'object' ? raw : {}
   const authMode = cfg.authMode === 'open' ? 'open' : 'connection'
   const pageLimit = clampInt(cfg.pageLimit, 1, 1000, 200)
   const textCap = clampInt(cfg.textCap, 64, 100000, TEXT_CAP)
   const toolTextCap = clampInt(cfg.toolTextCap, 64, 100000, TOOL_TEXT_CAP)
-  return { authMode, pageLimit, textCap, toolTextCap }
+  const allowUploadProbe = cfg.allowUploadProbe === true
+  const legacyRoute = cfg.legacyRoute !== false
+  return { authMode, pageLimit, textCap, toolTextCap, allowUploadProbe, legacyRoute }
 }
 
 function clampInt(value, min, max, fallback) {

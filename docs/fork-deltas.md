@@ -136,4 +136,34 @@ passed**（含两文件其余用例，无连带破坏）；ruff 全绿。全量�
 反模式）；上游若重构 `statutory_holiday_name` 或 `_normalized_entry` 的过期
 语义，先看本条。
 
+### D30 · M3.1 附件平台探针（2026-11-23，pet-probe 扩展 + spike）
+
+> **vendor commit**：无（纯 workspace：pet-probe + 文档）；探针载体 = pet-probe profile
+
+**动机**：M3.1 附件通道开工前，设计稿 §18 预留的待验证项「`attachment-local`
+表面未确认 → 先做最小上传实验，再定协议」。文献面（随包 d.ts + capability-seams
+服务表）+ 运行时面（探针路由对活宿主）双管齐下。
+
+**内容**（pet-probe/package）：
+- `index.js`：M3.1 debug 面——`GET /pet-probe/debug/services`（fileUploads /
+  attachments / sessionController 服务面枚举，只读反射）+ `POST /pet-probe/debug/
+  attach-explore`（对枚举出的服务做 JSON-args 最小调用实验；`{"$base64"}` 还原
+  Buffer；结果 Buffer→head 截断安全 JSON 化）；独立前缀避开与 pet-suite 的
+  `/pet/v1` 遮蔽（事实 39：prefix 分发单胜者，两个方向都实测）。
+- `shared.js`：`normalizeConfig` 增 `allowUploadProbe`（写实验门，默认 false）、
+  `legacyRoute`（/pet/v1 旧面开关，与 pet-suite 共存时必须关，默认 true）。
+- spike profile（pet-probe）：probe 以 link 依赖 + bundle 登记进 profile
+  package.json（此前 node_modules 只有 pet-suite——M2.2 重装时 probe 丢失）；
+  覆盖层 `allowUploadProbe: true / authMode: open（仅本机）/ legacyRoute: false`，
+  **M3 收尾时关闭 attach-explore 与 open**（探针代码内已注记）。
+- 附带发现：带图 user 行在 pet-suite 消息投影里 `text` 空 + `attachments` 计数
+  （M3.2 fetch_history 投影要适配）；llm ContentBlockMap「当前适配器 text-only
+  输出 → 只有 user 消息可带图」。
+
+**验证**：probe 11/11 测试绿；端到端实验全通——`saveImage({data, mediaType,
+name})` → `ImageAttachmentRef{attachmentId:'sha256:…', width/height/bytes 实测}
+→ prompt content 直通 `{type:'image', attachment}` → 模型回复准确报出
+「probe-1x1.png（1×1 PNG，sha256 以 c414… 开头）」。协议定稿写入设计稿 §5
+附件行 + DEVELOPMENT.md 事实 38/39；§18 两条待验证项消解。
+
 ### （待续）
