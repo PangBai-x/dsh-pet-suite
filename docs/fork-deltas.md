@@ -406,4 +406,9 @@ DSH 自带语音插件同 API，风险低。
 **设计稿同步**：D25 实施路径改记为「自建纯 JS 浏览器半（仿 duet client 形态）」；
 §17-31 消解（插槽名 + 填入机制 + 鉴权路径）。
 
+**M3 收尾（同日）**：D30 的探针 spike 已关闭——`profiles/pet-probe/cordis.patch.yml`
+里 `allowUploadProbe: false`（写实验门回默认）、`authMode: open` 删除（回 connection
+栅栏）；复验 `GET /pet-probe/debug/services` 无会话 = 401（fail-closed 恢复）；
+pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav 资产就位）。
+
 ### （待续）
