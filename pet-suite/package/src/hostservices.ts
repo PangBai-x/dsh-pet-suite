@@ -128,6 +128,13 @@ export interface WebServerLike {
   getOrigin(): string
 }
 
+/** connection 服务（M3.4 浏览器鉴权）：`requestRejection` 返回 401/403 = 拒绝，
+ *  undefined = 浏览器会话已认证（dsh-host-open-in-app 同款用法，Host/Origin 栅栏
+ *  + 登录 cookie 一处收口）。 */
+export interface ConnectionLike {
+  requestRejection?(request: { readonly headers: import('node:http').IncomingHttpHeaders }): 401 | 403 | undefined
+}
+
 /** cordis Context 的最小面（运行时服务全部经 ctx.get 宽容读取或 inject）。 */
 export interface HostContext extends Context {
   sessionController?: SessionControllerLike
@@ -135,7 +142,7 @@ export interface HostContext extends Context {
   commands?: CommandsServiceLike
   agents?: AgentsServiceLike
   webServer?: WebServerLike
-  connection?: unknown
+  connection?: ConnectionLike
   sessionQuery?: unknown
   attachments?: AttachmentsServiceLike
 }

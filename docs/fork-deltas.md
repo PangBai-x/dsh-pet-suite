@@ -336,4 +336,74 @@ M3.4 Web 语音按钮（D25，消费 `/pet/v1/stt`）。
 PyInstaller 产物中的收集（§17-20）已由既有 `--collect-all PySide6.QtMultimedia`
 覆盖，实机点按随 M3 验收一并做。
 
+### D35 · M3.4 Web 语音按钮（2026-11-24，pet-suite 浏览器半）
+
+> **vendor commit**：无（纯 workspace：pet-suite）；前置 = D33 `/pet/v1/stt` + D25 定稿
+
+**开工前的平台调查（两个新事实，改写 D25 实施路径）**：
+
+1. **DSH 发行包里带实验性语音输入 bundle（默认不启用）**：`app.asar` 内
+   `@deepseek-ai/dsh-experimental-voice-input-bundle` / `-client-ui-voice-input` /
+   `-speech-to-text` / `-api-speech-to-text` / `-speech-to-text-sensevoice` 均为
+   `0.2.2-rc.5`，npm 有 `next` 标签同版本；三个 profile 的 bundles 都没它 →
+   界面无麦克风。它提供 `ctx.speechToText` 可插拔 Provider 接口与
+   `conversation.input.activity` 插槽实现。**结论：可参考、可择机启用，但本
+   里程碑不依赖它**（provider 拿不到会话上下文，D22 按档闸门做不了）。
+2. **duet 的「输入模式」= duet 云端 ASR + 它自己的 client 半直接写 DSH 输入框**：
+   `src/host/plugin.mjs:1000-1115` 暴露 `PUT /duplex-control/api/sessions/{sid}/
+   composer`（set/consume，带 `expected_revision`/`hash` 防覆盖）与 `/composer/
+   submit`；`src/client/composer-bridge.mjs` 走 `ctx.conversation.input.for(scope)
+   .setDraft()` 执行。**即 D19 探针「语音模式无转写下行」与用户实际体验「输入模式
+   能用」并不矛盾**——文本存在，但由 duet 云端直接写进输入框，不经过我们，
+   也不进会话协议。duet client 半是**纯 JS（`window.__ModuleLoader__`，无构建
+   链）**，这直接给出了本项目浏览器半的可行形态与填入机制（§17-31 消解）。
+
+**内容**（pet-suite/package 3 文件 + 资产 + 测试 1）：
+- `client/wav.mjs`（新）：`encodeWav`（Float32 → 44 字节头 PCM16 16k 单声道，
+  与插件侧 `parseWavHeader` 同口径）+ `toBase64` + `secondsLabel`。零 DOM，
+  `node --test` 直测。
+- `client/voice.mjs`（新）：`window.__ModuleLoader__.load` 纯 JS 浏览器半——
+  `inject = ['slots','conversation']`；`apply(ctx)` 动态导入
+  `/pet/v1/client/wav.mjs`（**client bundle 是 `/plugins/??…` 虚拟路径，相对
+  import 实测 404**，必须走 host 绝对路径）→ `ctx.slots.inject('conversation.
+  input.activity', …)` 注册 React 组件（`require('react')`，无 JSX/无构建）。
+  组件：🎤 → `getUserMedia` → `MediaRecorder` → `decodeAudioData` +
+  `OfflineAudioContext` 重采样 16k → WAV → `POST /pet/v1/stt`（带 `session_id`）
+  → `inputActions.insertText(text, captureInsertion())` **填入草稿不自动发送**
+  （冲突返回 false → 显式提示）；60s 上限自动停；权限拒绝/设备缺失/识别失败
+  全部显式显示（红线 7）；Esc/切页/卸载释放录音。
+- `api.ts`：
+  - `GET /pet/v1/client/wav.mjs`——浏览器半的静态资产（固定路径、无用户输入、
+    无遍历面）。
+  - **鉴权扩展**：`authorized()` 在 Bearer 之外接受**同源浏览器请求**——经
+    `ctx.connection.requestRejection({headers})` 返回 undefined 判定已认证
+    （D14 原文「connection.requestRejection 保留给浏览器路径」；dsh-host-open-in-app
+    同款用法）。栅栏不可用 → fail-closed。
+  - `POST /pet/v1/stt` 增可选 `session_id`：映射到档时按该档 **D22 stt 闸门**
+    （403 stt-disabled）并成功 commit（D25「按钮所在会话属哪个档即按该档计」）；
+    映射不到 = 不加闸门（纯转写不写记忆）。
+- `package.json`：`exports['./client']` + `dsh.client = {inject:[dsh-client-ui-slots,
+  dsh-client-ui-conversation], platform:'web'}`；`files` 增 `client`。
+- `test/wav.test.mjs`（新，5 条）：头字段逐项、采样钳制、空采样、base64 与
+  Buffer 一致、计时格式。
+
+**验证（活宿主 + 真浏览器，2026-11-24）**：
+- `npx tsc` 干净；`node --test pet-suite/test/` **95/95 绿**（90 + 5 新）。
+- 浏览器（IAB 对 pet-probe profile `:3080`）：页面资源清单里
+  `dsh-pet-suite/client.js` 已加载；`window.__petSuiteWav` 三函数就位；
+  `[data-slot="conversation.input.activity"]` 内有我们的按钮
+  （`data-pet-voice-input`，35×32，可见）。
+- 点击 → 本机 IAB 麦克风权限为 denied → 按钮 title 与 `role="status"` 文本
+  = 「麦克风权限被拒绝」（显式错误路径实测）。
+- 页面内 `fetch('/pet/v1/stt', {audio: hello.wav})` → **503 stt-unavailable**
+  （不是 401）——证明浏览器 cookie 路径过 `connection` 栅栏、命中 STT 路由；
+  同时 Bearer 路径回归：curl 无 token → 401（fail-closed 不变）。
+
+**待实机**：真实麦克风录音 → 转写 → `insertText` 全链路需带窗浏览器 + 已授权
+麦克风（IAB 默认拒绝）+ STT 供应商（MiMo key，§17-24）；`insertText` 契约与
+DSH 自带语音插件同 API，风险低。
+
+**设计稿同步**：D25 实施路径改记为「自建纯 JS 浏览器半（仿 duet client 形态）」；
+§17-31 消解（插槽名 + 填入机制 + 鉴权路径）。
+
 ### （待续）

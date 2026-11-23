@@ -46,7 +46,7 @@ import { entryOfSessionFromStore } from './commands.js'
 import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
 import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
-import type { AttachmentsServiceLike, HostContext, WebServerLike } from './hostservices.js'
+import type { AttachmentsServiceLike, ConnectionLike, HostContext, WebServerLike } from './hostservices.js'
 
 export const API_VERSION = '0.1.0'
 const QUERY_TIMEOUT_MS = 15_000
@@ -97,12 +97,23 @@ async function sessionQueryOf(ctx: HostContext): Promise<{ listSessions: unknown
   return sq
 }
 
-/** token 门：config.localToken 非空时校验 Bearer。 */
-function authorized(req: import('node:http').IncomingMessage, cfg: CoreConfig): boolean {
+/** token 门：config.localToken 非空时校验 Bearer；同源浏览器请求走 connection
+ *  栅栏（M3.4：Web GUI 里的麦克风按钮没有本地 token，但带 DSH 登录 cookie）。 */
+function authorized(req: import('node:http').IncomingMessage, cfg: CoreConfig, ctx: HostContext): boolean {
   const token = cfg.localToken.trim()
   if (!token) return true // 同机开发默认开放（D14：组网/公网场景必须配 token + TLS）
   const header = String(req.headers.authorization ?? '')
-  return header === `Bearer ${token}`
+  if (header === `Bearer ${token}`) return true
+  // 浏览器路径（D14 原文：connection.requestRejection 保留给浏览器路径）
+  try {
+    const connection = getService(ctx, 'connection') as ConnectionLike | undefined
+    if (connection?.requestRejection && connection.requestRejection({ headers: req.headers }) === undefined) {
+      return true
+    }
+  } catch {
+    /* 栅栏不可用 → 按未认证处理（fail-closed） */
+  }
+  return false
 }
 
 export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
@@ -133,7 +144,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       })
     }
 
-    if (!authorized(req, cfg)) {
+    if (!authorized(req, cfg, ctx)) {
       return sendError(res, 401, 'unauthorized', '需要管理级 token（D14：每客户端独立 token，设置页分发）')
     }
 
@@ -281,10 +292,32 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
     }
 
-    // POST /pet/v1/stt —— 纯转写（M3.3，D25）：{audio:<base64 wav>} → SttProvider 链
-    // → {text}；不入会话（Web 语音按钮 + 调试面）。
+    // GET /pet/v1/client/wav.mjs —— 浏览器半的 WAV 纯函数资产（M3.4）。
+    // 客户端 bundle 是 /plugins/??… 虚拟路径，相对 import 解析不到包内文件，
+    // 故由插件 host 以固定路径提供（无用户输入、无目录遍历面；非敏感代码）。
+    if (req.method === 'GET' && normalized === '/pet/v1/client/wav.mjs') {
+      try {
+        const { readFile } = await import('node:fs/promises')
+        const assetUrl = new URL('../client/wav.mjs', import.meta.url)
+        const body = await readFile(assetUrl)
+        res.writeHead(200, {
+          'content-type': 'text/javascript; charset=utf-8',
+          'content-length': String(body.byteLength),
+          'cache-control': 'no-cache',
+        })
+        res.end(body)
+      } catch (error) {
+        return sendError(res, 500, 'client-asset-missing', error instanceof Error ? error.message : String(error))
+      }
+      return
+    }
+
+    // POST /pet/v1/stt —— 纯转写（M3.3，D25）：{audio:<base64 wav>, session_id?}
+    // → SttProvider 链 → {text}；不入会话（Web 语音按钮 + 调试面）。
+    // session_id 给了且映射到档时按该档的 D22 stt 闸门计（D25「按钮所在会话属哪个
+    // 档，即按该档开关/频次计」）；没给 = 纯调试调用，不占档频次。
     if (req.method === 'POST' && normalized === '/pet/v1/stt') {
-      let body: { audio?: unknown }
+      let body: { audio?: unknown; session_id?: unknown }
       try {
         body = JSON.parse((await readBody(req, MAX_STT_BYTES * 2)) || '{}')
       } catch {
@@ -303,9 +336,26 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         // 未配置 = 用户可修复的配置态，与供应商失败（502）分开报（红线 7）
         return sendError(res, 503, 'stt-unavailable', 'STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
       }
+      // D25：会话所属档的 D22 闸门（给了 session_id 且能映射到档时才判）
+      let gatedSlot: string | null = null
+      if (typeof body.session_id === 'string' && body.session_id) {
+        const entry = entryOfSessionFromStore(body.session_id, deps.store)
+        if (entry) {
+          const resolved = resolveEntry(entry, deps.store.get())
+          if (resolved.ok) {
+            if (deps.sttGate) {
+              const gate = deps.sttGate(resolved.slot.id)
+              if (!gate.allowed) return sendError(res, 403, 'stt-disabled', gate.reason ?? '当前档未开放语音识别（D22）')
+            }
+            gatedSlot = resolved.slot.id
+          }
+        }
+        // 映射不到（历史会话/未绑定入口）= 不加闸门也不报错：纯转写本身不写记忆
+      }
       const chain = new SttChain(cfg.sttChain)
       try {
         const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
+        if (gatedSlot) deps.sttCommit?.(gatedSlot)
         return sendJson(res, 200, { ok: true, text: result.text }, echo)
       } catch (error) {
         return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
