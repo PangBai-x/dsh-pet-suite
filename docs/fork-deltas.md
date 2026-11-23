@@ -411,4 +411,36 @@ DSH 自带语音插件同 API，风险低。
 栅栏）；复验 `GET /pet-probe/debug/services` 无会话 = 401（fail-closed 恢复）；
 pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav 资产就位）。
 
+### D36 · M3.3 STT 凭据解析：apiKeyEnv → DSH 凭据文件兜底（2026-11-24，pet-suite）
+
+**背景**：MiMo 活测（§17-24）首轮两连败——先 `401 Invalid API Key`（只配
+`apiKeyEnv`，宿主进程环境里没有该变量），后定位到更深一层：插件以 **ESM**
+加载（`package.json type: module`），`stt.ts` 里 `require('node:fs')` 在 ESM
+上下文是 undefined，被 `try/catch` 静默吞成空表 → 仍然 401。**静默 catch 掩盖
+了模块系统的错**，这条进平台事实（DEVELOPMENT.md 42）。
+
+**改动**：
+- `stt.ts`：`SttRingConfig` 增 `apiKeyEnv?`；`ringApiKey()` 解析序 = 明文
+  `apiKey` → `process.env[apiKeyEnv]` → **DSH 凭据文件**（`$DSH_HOME||~/.dsh`
+  下 `.credentials.yaml` 的 `refs:` 段，`KEY: value` 行，按 home 一次性缓存）。
+  文件读取改 **静态 `import * as fs/os/path from 'node:…'`**（ESM 下唯一正确形态）。
+- `config.ts`：`SttRingBinding` / ConfigSchema / normalize 增 `apiKeyEnv`
+  （默认 `''`；profile YAML 直接写）。
+- `test/stt.test.mjs`：+3 条——优先级（明文 > 环境 > 文件）、环境生效、
+  **临时 `DSH_HOME` 造凭据文件验证 refs 解析**（缓存按 home 区分，避免和真实
+  文件串味）。
+- `profiles/pet-probe/cordis.patch.yml`：`sttChain` 落 MiMo 环
+  （`openai-chat-audio` + `mimo-v2.5-asr` + `apiKeyEnv: XIAOMI_API_KEY`）。
+
+**验证（2026-11-24，活宿主）**：
+- `npx tsc` 干净；插件测试 **98/98 绿**。
+- 同一 WAV 经 `/pet/v1/stt` 的演进：**401 invalid_key（key 为空）→ 402
+  insufficient_balance（key 已送达）**——402 是 MiMo 对有效 key 的真实计费
+  拒绝，插件按红线 7 透出 `502 stt-failed` + 原文；**key 解析链与错误透传全部
+  打通，仅剩账户余额**（用户已知「里面没有钱」）。
+- 附注：本地 curl 活测必须 `--noproxy '*'`（本机 shell 的 `http_proxy` 会把
+  127.0.0.1 请求劫持成 503）。
+
+**待用户**：MiMo 充值后跑 §17-24 余项（中文短音频效果/延迟/上限/价格口径）。
+
 ### （待续）

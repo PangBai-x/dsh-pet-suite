@@ -169,3 +169,53 @@ test('MAX_STT_BYTES 上限合理（60s 16k wav ≈ 1.9MB，上限 ≥ 其 2 倍�
   assert.ok(MAX_STT_BYTES >= 4 * 1024 * 1024)
   assert.ok(MAX_STT_BYTES <= 16 * 1024 * 1024)
 })
+
+test('ringApiKey：明文优先，否则读 apiKeyEnv（凭据走 DSH 凭据层）', async () => {
+  const { ringApiKey } = await import('../package/dist/stt.js')
+  assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: 'sk-plain' }, { XIAOMI_API_KEY: 'sk-env' }), 'sk-plain')
+  assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: '', apiKeyEnv: 'XIAOMI_API_KEY' }, { XIAOMI_API_KEY: 'sk-env' }), 'sk-env')
+  assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: '', apiKeyEnv: 'MISSING' }, {}), '')
+  assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: '' }, {}), '')
+})
+
+test('transcribeChatAudio：apiKeyEnv 生效（Authorization 从环境变量取）', async () => {
+  const capture = {}
+  const fetchImpl = fakeFetch({ choices: [{ message: { content: '好' } }] }, 200, capture)
+  const ring = { ...RING, apiKey: '', apiKeyEnv: 'XIAOMI_API_KEY' }
+  const prev = process.env.XIAOMI_API_KEY
+  process.env.XIAOMI_API_KEY = 'sk-from-env'
+  try {
+    await transcribeChatAudio(ring, { bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 }, fetchImpl)
+  } finally {
+    if (prev === undefined) delete process.env.XIAOMI_API_KEY
+    else process.env.XIAOMI_API_KEY = prev
+  }
+  assert.equal(capture.options.headers.Authorization, 'Bearer sk-from-env')
+})
+
+test('ringApiKey：apiKeyEnv 未导出到进程环境时回退读 DSH 凭据文件（refs: 段）', async () => {
+  const { ringApiKey } = await import('../package/dist/stt.js')
+  const fs = await import('node:fs')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-stt-creds-'))
+  fs.writeFileSync(path.join(dir, '.credentials.yaml'), [
+    'version: 1',
+    'records:',
+    '  some-account/default:',
+    '    kind: token',
+    'refs:',
+    '  XIAOMI_API_KEY: sk-from-disk',
+    '',
+  ].join('\n'))
+  const prev = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: '', apiKeyEnv: 'XIAOMI_API_KEY' }, {}), 'sk-from-disk')
+    assert.equal(ringApiKey({ id: 'x', baseUrl: '', model: '', apiKey: '', apiKeyEnv: 'NOT_IN_FILE' }, {}), '')
+  } finally {
+    if (prev === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prev
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})

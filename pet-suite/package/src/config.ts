@@ -22,6 +22,8 @@ export interface SttRingBinding {
   id: string
   baseUrl: string
   apiKey: string
+  /** 凭据走宿主环境变量（DSH 凭据层）：apiKey 为空时生效。 */
+  apiKeyEnv: string
   model: string
 }
 
@@ -63,6 +65,7 @@ export const ConfigSchema = z.object({
         id: z.string(),
         baseUrl: z.string().default(''),
         apiKey: z.string().default(''),
+        apiKeyEnv: z.string().default(''),
         model: z.string().default(''),
       }),
     )
@@ -100,6 +103,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
             id: r.id,
             baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : '',
             apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
+            apiKeyEnv: typeof r.apiKeyEnv === 'string' ? r.apiKeyEnv : '',
             model: typeof r.model === 'string' ? r.model : '',
           }))
       : [],

@@ -14,6 +14,10 @@
  * 单轮纯转写纪律：不带历史、一条 user 消息、只取正文——防模型润色污染人格管线。
  */
 
+import * as fs from 'node:fs'
+import * as os from 'node:os'
+import * as path from 'node:path'
+
 export const MAX_STT_BYTES = 8 * 1024 * 1024
 
 export interface SttAudio {
@@ -27,7 +31,43 @@ export interface SttRingConfig {
   id: string
   baseUrl: string
   apiKey: string
+  /** 凭据走宿主环境变量（DSH 凭据层，如 XIAOMI_API_KEY）：apiKey 为空时生效。 */
+  apiKeyEnv?: string
   model: string
+}
+
+/** DSH 凭据层文件（宿主同款位置）里的 `KEY: value` 行取值（按 home 一次性缓存）。 */
+let credentialsCache: { home: string; values: Record<string, string> } | null = null
+function credentialsFromDisk(): Record<string, string> {
+  const home = process.env.DSH_HOME || path.join(os.homedir(), '.dsh')
+  if (credentialsCache?.home === home) return credentialsCache.values
+  const out: Record<string, string> = {}
+  try {
+    const text = fs.readFileSync(path.join(home, '.credentials.yaml'), 'utf8')
+    const LF = String.fromCharCode(10)
+    const CR = String.fromCharCode(13)
+    for (const raw of text.split(LF)) {
+      const line = raw.endsWith(CR) ? raw.slice(0, -1) : raw
+      const m = /^\s*([A-Z][A-Z0-9_]*)\s*:\s*(.+?)\s*$/.exec(line)
+      if (m?.[1] && m[2]) out[m[1]] = m[2].replace(/^["']|["']$/g, '')
+    }
+  } catch {
+    /* 无凭据文件 = 空表（下游按未配置处理） */
+  }
+  credentialsCache = { home, values: out }
+  return out
+}
+
+/** 环的有效凭据：明文 apiKey → 进程环境 → DSH 凭据文件（宿主同款）。
+ *  宿主的 `apiKeyEnv` 由 provider 自己读凭据文件，不是把它导出成进程环境变量
+ *  （2026-11-24 实测：只配 apiKeyEnv 时插件拿到空 key → 401），故这里补文件兜底。 */
+export function ringApiKey(ring: SttRingConfig, env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): string {
+  if (ring.apiKey) return ring.apiKey
+  const name = (ring.apiKeyEnv ?? '').trim()
+  if (!name) return ''
+  const fromEnv = env[name]
+  if (fromEnv) return String(fromEnv)
+  return credentialsFromDisk()[name] ?? ''
 }
 
 export interface SttFetchLike {
@@ -89,12 +129,13 @@ export async function transcribeChatAudio(
   audio: SttAudio,
   fetchImpl: SttFetchLike,
 ): Promise<{ text: string }> {
+  const key = ringApiKey(ring)
   const url = `${ring.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const response = await fetchImpl(url, {
     method: 'POST',
     headers: {
       'content-type': 'application/json',
-      ...(ring.apiKey ? { Authorization: `Bearer ${ring.apiKey}` } : {}),
+      ...(key ? { Authorization: `Bearer ${key}` } : {}),
     },
     body: JSON.stringify({
       model: ring.model,
@@ -122,6 +163,7 @@ export async function transcribeWhisper(
   audio: SttAudio,
   fetchImpl: SttFetchLike,
 ): Promise<{ text: string }> {
+  const key = ringApiKey(ring)
   const url = `${ring.baseUrl.replace(/\/+$/, '')}/audio/transcriptions`
   const boundary = `pet-suite-stt-${Date.now().toString(36)}`
   const name = `audio.${audio.format}`
@@ -146,7 +188,7 @@ export async function transcribeWhisper(
     method: 'POST',
     headers: {
       'content-type': `multipart/form-data; boundary=${boundary}`,
-      ...(ring.apiKey ? { Authorization: `Bearer ${ring.apiKey}` } : {}),
+      ...(key ? { Authorization: `Bearer ${key}` } : {}),
     },
     body,
   })
