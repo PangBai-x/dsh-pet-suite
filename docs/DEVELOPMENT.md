@@ -10,10 +10,10 @@
 
 1. 读本文 §1–§3 了解目标与环境；
 2. 读设计稿 §1–§3（架构与决策）、§9.2（scope 硬规则）、§14（桌宠改造清单）；
-3. 查 §8 里程碑表 —— **当前任务 = M0**（探针插件，桌宠侧零改动）；
+3. 查 §8 里程碑表 —— **当前任务 = M3.3 vendor 三热键 + 录音**（M0–M2、M3.1/M3.2、M3.3 插件侧已完成）；
 4. 动手前过一遍 §7 红线与 §9 待验证清单。
 
-**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2.1+M2.2）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0 探针 `dsh-pet-probe` 完成全部验收（2026-11-22，见 pet-probe/package/README.md）；M1 core row `dsh-pet-suite` 已完成全部验收（2026-11-23，证据见 §8 M1 行）；M2.1 D27 音乐摘除已完成（2026-11-23，`v4.4.0-whale.1`，80 文件 +371/−15914，台账与验收见 [fork-deltas.md](fork-deltas.md) D27 条目）；M2.2 插件侧 SSE 已完成全部验收（2026-11-23，`POST /pet/v1/sessions/{id}/messages` → token/tool/done/error 流 + token gate + 跨重启幂等 + 红线 5 白名单机制修复，见 §8 M2.2 行与事实 33-36）；**M2.3 桌宠 DshBackend 已完成全部验收（2026-11-23，`v4.4.0-whale.2`，14 文件 +746/−8：DshProvider 接缝/开窗拉历史只读缓存/三窗 provider 注入/设置连接区/删档级联会话归档，见 §8 M2.3 行）——M2 全部完成，下一步 M3 附件/视觉/语音（M1.5 蒸馏+设置卡可插队）**。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
+**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 插件侧 STT 完成（2026-11-23，D33：§17-23 duet 探针否决出局 → `stt.ts` 链（openai-chat-audio 主 + whisper-transcriptions 备）+ `POST /pet/v1/stt` + `POST /pet/v1/sessions/{id}/voice`（D22 stt 闸门接线），插件 90/90 绿 + 活宿主 503/400 语义实测；**当前任务 = M3.3 vendor 三热键 F9/F10/F11 + 录音（whale.4）**；MiMo 链首活测待用户 `XIAOMI_API_KEY`（§17-24）**。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
 
 ---
 
@@ -63,7 +63,8 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 
 [fork-deltas.md](fork-deltas.md) 已建（2026-11-23 首条 = D27 音乐摘除；改 vendor/ 每笔必记）。
 实测 profile：`~/.dsh/profiles/pet-probe/`（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；
-启动：`APILING_API_KEY=<key> npx -y @deepseek-ai/dsh --profile pet-probe --no-open`，key 在 Windows 用户环境变量）。
+启动：`npx -y @deepseek-ai/dsh --profile pet-probe --no-open`——provider key（`APILING_API_KEY`）在
+`~/.dsh/.credentials.yaml` 全局层，宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
 
 > **Windows link: 安装坑（2026-11-22 实测）**：pnpm 对 `link:` 依赖建 symlink 会 `os error 5`（拒绝访问），且每次全新 install 都会重试。兜底 = 先手工建 junction/symlink（`pet-probe/link-probe.cjs`）再 `pnpm install`；lockfile 已就位时 pnpm 会接受现有链接。
 
@@ -183,7 +184,7 @@ SSE 事件：`token` / `tool` / `done` / `error`。**不提供 nudge 接口**（
 | **M2.1** ✅ **完成（2026-11-23）** | music 模块摘除（D27）：`pet/music/` 9 文件 + 接线 25 文件 + music 9 配置键 + winrt/pycaw 依赖面整体摘除 + bench 脚本清理；设置页标签 `display_music`→`display`；`v4.4.0-whale.1` | ✅ ruff 全绿；全量 pytest 相对基线零新增失败（基线 4 failed = balance 节日数据 2027 ×2 + memory 归档 round-trip 上游既有 ×2，环境性）；`import pet.app` 761→453ms；台账 [fork-deltas.md](fork-deltas.md) D27 + vendor docs/PR-REPORT-MUSIC-REMOVAL-2026-11-23.md（三份证据 + INDEX 登记） | 0.5 天 |
 | **M2.2** ✅ **完成（2026-11-23）** | 插件侧 `POST /pet/v1/sessions/{id}/messages` → SSE（token/tool/done/error；chat.ts 管道：TurnGate 状态机 + ChatHub 仲裁 + 幂等去重）| ✅ 实测全过：SSE 事件序列完整（token×N UTF-8 正确 → `done{reason,turn}`）；`tool` 事件 call/result 配对（callId/isError/arguments 截断）；token gate（无/错 token 401、health `auth.mode:token`）；幂等（同进程内存表 + **跨重启会话日志兜底扫描**均实测）；404 映射外会话 / 409 SLOT_NOT_CONFIGURED（D22）/ 400 校验；**附带修复 M1 红线 5 机制缺口**（restrict 未知名 throw → 整条失效全工具裸奔；改交集 + fail-closed 零工具，request/header 实证无 tools 字段） | 0.5 天 |
 | **M2.3** ✅ **完成（2026-11-23）** | 桌宠 `DshBackend`（HTTP+SSE 换后端，`v4.4.0-whale.2`，14 文件 +746/−8）：`DshProvider` provider 兼容接缝（ChatService._Worker 零改动）+ 开窗拉 DSH 历史（本地只读缓存，红线 6）+ 三窗 provider 注入（主窗/旧窗/快速对话）+ 设置"DSH 连接"区（红线 8，全套治理登记）+ 插件侧删档级联 DSH 会话归档（slots.ts archiveSession） | ✅ 对真实宿主实测：health/会话解析（复用 pet-ai|default）/SSE 流式/人格回复「你好呀，小鲸鱼陪着你～」/历史拉取 4 行入缓存/断线空态显式标注；断流→`DshBackendError` 显式报错（红线 7）；插件 58 测试 + vendor dsh 专项 25 + chat 域回归 + settings 治理门禁全绿；四窗并行结构成立（独立 ChatService/worker，主窗+快速对话共用 pet-ai 会话），逐窗压测随 M3 附件接入一并做；全量回归终值 4 failed / 8619 passed / 16 skipped = 基线 4 条逐一同类零新增（全量进程存在上游 session_store 环境性 flake，拆分跑法与判定见 vendor PR 报告回归表） | ~2 天（实际 ≈ 1 天） |
-| M3 | 附件通道 + 视觉路由 + 语音输入（D17：三热键 F9 录音 / F10 发送 / F11 截图并发送）+ Web 语音按钮（D25） | 拖入 txt/pdf/图片均正常；语音/截图+语音都能进会话；Web 按钮转写填入输入框 | 3.5 天 |
+| **M3** 🔶 **进行中（附件全通 + STT 插件侧完成，2026-11-23）** | 附件通道（D30 探针 + D31 插件 + D32 桌宠 `whale.3`）✅；语音 STT 插件侧（D33：§17-23 duet 否决 → `stt.ts` 主备链 + `/pet/v1/stt` + `/voice`）✅；**剩余 = M3.3 vendor 三热键 F9/F10/F11 + 录音（`whale.4`）+ M3.4 Web 语音按钮（D25）** | 拖入 txt/pdf/图片均正常（已实测附件端到端）；语音/截图+语音都能进会话（待 vendor）；Web 按钮转写填入输入框 | 3.5 天 |
 | M4 | tts row + 桌宠播放 + Web 朗读 | 喇叭 2–4s 出声，二次点击 <200ms | 2 天 |
 | M5 | qq row（NapCat + 三模式 + silk + 语音输入 D21 + 群节流 D23） | 手机 QQ 收到文字与语音，失败降级可见；主人语音转写进会话、群语音 untrusted（D21）；群节流/忙线窗口生效（D23） | 3–4 天 |
 | M6 | live row（B 站 ws + 谢礼 + 抽样接话） | 本机直播间实测 | 3–4 天 |
@@ -256,6 +257,8 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 37 | `workspaceController.archiveSession`（删档级联依赖） | ✅ **M2.3 实证（2026-11-23）**：rc.5 存在该方法且返回 `{archivedSessionIds}`（dsh-duet 同版本插件实跑路径 `plugin.mjs:1238`）；可选参 `stopActivity`（先停回合/子任务，host docs）；pet-suite 用法 = 可选链调用 + 异步尽力而为（失败显式 error 日志，不阻塞删档，红线 7），删档审计 note 记录归档条数 | pet-suite/package/src/core.ts + slots.ts + duet-pkg/src/host/plugin.mjs |
 | 38 | 附件写入/引用协议（M3 附件通道依赖） | ✅ **M3.1 探针实证（2026-11-23，pet-probe attach-explore 对活宿主）**：写 = `ctx.attachments.saveImage({data: Uint8Array, mediaType: 'image/png'\|'image/jpeg'\|'image/webp'\|'image/gif', name?}) → ImageAttachmentRef{attachmentId: 'sha256:…'（内容寻址）, mediaType, bytes, width, height, name?}`，`saveFile({data, name?}) → FileAttachmentRef{attachmentId, name, bytes}`（随包 d.ts 实签）；引用 = user 消息 content 直接带 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}`（llm ContentBlockMap，**当前适配器 text-only 输出 → 只有 user 消息可带图**；FileBlock 由请求组装投影为 handle 文本）；插件直通 `prompt({content:[…]})` 即可，**不必走 web 客户端的 fileUploads 暂存流**；端到端实测：saveImage 1×1 PNG → prompt → 模型回复准确报出附件名/尺寸/sha256 前缀；**带图 user 行投影形状（M3.1 发现、M3.2 修复）**：user/message 的 content 直挂 `data.content`（与 assistant 的 message 包装不对称），修复前桌宠历史 user 行全空；宿主注入行（source.kind=time-context 等）投影需跳过 | pet-probe/package/index.js（attach-explore）+ dsh-attachment/dsh-attachment-local/dsh-llm 随包 d.ts + pet-suite wire.ts |
 | 39 | webServer prefix 分发 = 单胜者（多插件共存纪律） | ✅ **M3.1 实测（2026-11-23，两个方向都踩到）**：`webServer.register({kind:'prefix'})` 同前缀多注册时**只有一个 handler 拿到分发权**（先装载者赢），后者整段路由 404/405——probe 与 pet-suite 同挂 `/pet/v1` 互相遮蔽；共存插件必须用不相交前缀（probe 的 M3.1 debug 面改挂 `/pet-probe/debug`，配置 `legacyRoute:false` 关旧面） | pet-probe/package/index.js + .dsh/profiles/pet-probe/cordis.patch.yml |
+| 40 | duet realtime_v2 无用户转写下行（STT 用途否决） | ✅ **M3.3 §17-23 探针实证（2026-11-23）**：fork 客户端直连活路由（`wss://duet-router-acc.router.dsh-duet.com/ws?protocol=realtime_v2`，Authorization 头带 `publicServiceAuthorization`）连接面全通——握手/授权门放行、Int16LE 16k mono 80ms 分片喂 PCM 无限流；**但协议面没有任何用户语音的转写文本下行**：`response.output_text.delta` 是 avatar 的回复文本、`audio_text_delta_v1` 是口型对齐文本，用户语音的 ASR 结果云端内部消费不外吐 → 协议形状与 STT 用途根本不符，duet 环否决（D19 预案「实测失败自动跳过」生效，chat-audio 主形态顶上）；探针脚本 `.tmp-m33/duet-stt-probe.mjs` | duet-stt-probe.mjs + duet-pkg/src/host 协议源码对照 |
+| 41 | DSH 凭据全局层 `~/.dsh/.credentials.yaml`（宿主自行加载） | ✅ **M3.3 实证（2026-11-23）**：provider key（如 `APILING_API_KEY`）存 `~/.dsh/.credentials.yaml`，宿主启动自行加载——**起 host 不需要在 shell 传环境变量**（此前 `APILING_API_KEY=<key> npx …` 的写法是对"key 在 Windows 用户环境变量"的过时记载，已修 §2）；本机该文件现仅 `APILING_API_KEY` 一条，`XIAOMI_API_KEY` 未存（MiMo 活测被阻塞，§17-24） | `~/.dsh/.credentials.yaml` + DEVELOPMENT.md §2 修订 |
 
 ---
 

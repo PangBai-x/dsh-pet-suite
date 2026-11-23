@@ -17,6 +17,14 @@ export interface ChannelKnobs {
   reasoning: ReasoningEffort
 }
 
+export interface SttRingBinding {
+  /** 形态 id（§11.3）：'openai-chat-audio'（主）| 'whisper-transcriptions'（备）。 */
+  id: string
+  baseUrl: string
+  apiKey: string
+  model: string
+}
+
 export interface CoreConfig {
   /** §9.1：workspace 路径 —— 会话归属 + 沙箱读写边界。空 = 拒绝建会话（显式报错）。 */
   workspacePath: string
@@ -26,8 +34,10 @@ export interface CoreConfig {
   toolWhitelist: string[]
   /** D20：聊天 provider 链（有序，链首 = 默认）。元素 = {provider, model}。 */
   chatChain: ModelBinding[]
-  /** D20：STT 供应商链（有序，不随档）。M1 为数据占位，M3 接实现。 */
-  sttChain: string[]
+  /** D20：STT 供应商链（有序，不随档）。M3.3 接实现：openai-chat-audio 主形态
+   *  （MiMo ASR 首发，§17-24 活测待 key）；duet realtime_v2 已实测否决（§17-23：
+   *  无用户转写下行）。apiKey 是凭据，明文存插件配置（与 chatChain 同信任边界）。 */
+  sttChain: SttRingBinding[]
   /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。 */
   channelDefaults: Record<string, ChannelKnobs>
   /** D14：/pet/v1 管理级 token。空 = 同机开发开放；跨机/组网场景必须配（D14 硬基线）。 */
@@ -47,7 +57,16 @@ export const ConfigSchema = z.object({
       }),
     )
     .default([]),
-  sttChain: z.array(z.string()).default([]),
+  sttChain: z
+    .array(
+      z.object({
+        id: z.string(),
+        baseUrl: z.string().default(''),
+        apiKey: z.string().default(''),
+        model: z.string().default(''),
+      }),
+    )
+    .default([]),
   channelDefaults: z.object({
     pet: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
     web: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
@@ -70,7 +89,20 @@ export function normalizeConfig(raw: unknown): CoreConfig {
           .filter((c) => c && typeof c === 'object' && typeof c.provider === 'string' && typeof c.model === 'string')
           .map((c) => ({ provider: c.provider, model: c.model, ...(c.reasoningEffort ? { reasoningEffort: c.reasoningEffort } : {}) }))
       : [],
-    sttChain: Array.isArray(cfg.sttChain) ? cfg.sttChain.map(String) : [],
+    // sttChain：M3.3 新形状 = 环对象；M1 占位遗留的字符串环当未配置处理（无环参数不可用）
+    sttChain: Array.isArray(cfg.sttChain)
+      ? cfg.sttChain
+          .filter(
+            (r): r is SttRingBinding =>
+              r != null && typeof r === 'object' && typeof (r as SttRingBinding).id === 'string',
+          )
+          .map((r) => ({
+            id: r.id,
+            baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : '',
+            apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
+            model: typeof r.model === 'string' ? r.model : '',
+          }))
+      : [],
     channelDefaults:
       cfg.channelDefaults && typeof cfg.channelDefaults === 'object' ? (cfg.channelDefaults as Record<string, ChannelKnobs>) : {},
     localToken: typeof cfg.localToken === 'string' ? cfg.localToken : '',

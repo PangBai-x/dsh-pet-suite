@@ -226,4 +226,51 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 **上游合并预案**：wire.ts 投影修复值得反提上游（user/message 事件形状）；上游
 若改 ChatService provider 构造签名，先看本条 file_interpret 的例外分支。
 
+### D33 · M3.3 语音通道·插件侧（2026-11-23，pet-suite）
+
+> **vendor commit**：无（纯 workspace：pet-suite）；前置 = §17-23 duet 探针（否决）+ D19 三次修订链序
+
+**前置实测（§17-23，改写链序）**：`.tmp-m33/duet-stt-probe.mjs` fork 客户端直连
+duet 活路由——连接面全通（授权门放行 / PCM 80ms 分片喂流无限流 / 不限单会话），
+**但用户转写文本永不下行**：`response.output_text.delta` 是 avatar 回复文本、
+`audio_text_delta_v1` 是口型对齐文本，ASR 结果云端内部消费不出协议面 → **duet 环
+否决**（D19 预案「实测失败自动跳过该环」生效），链首落 `openai-chat-audio`。
+设计稿 §11.3/§17-23/§17-24 已同步修订；事实 40/41 落 DEVELOPMENT.md。
+
+**内容**（pet-suite/package 5 文件 + 测试 1）：
+- `stt.ts`（新）：SttProvider 链——`parseWavHeader`（RIFF/PCM 44 字节头，桌宠
+  录音直进校验）+ `transcribeChatAudio`（主形态：`chat/completions` +
+  `input_audio` base64 data URL，wav 直进；**单轮纯转写纪律**：一条 user 消息、
+  无历史、只取 `choices[0].message.content`，防润色污染人格管线）+
+  `transcribeWhisper`（备形态：手拼 multipart `/audio/transcriptions`，Groq/
+  SiliconFlow 形状）+ `SttChain`（按序降级；空链显式配置错误；全链失败聚合
+  报错，红线 7）；`MAX_STT_BYTES` 8MB（60s 16k wav ≈1.9MB，≥2 倍裕量）。
+- `config.ts`：`sttChain` 从 M1 字符串占位升级为 `SttRingBinding[]`（环对象
+  `{id, baseUrl, apiKey, model}`；遗留字符串环当未配置过滤——无环参数不可用）。
+- `wire.ts`：`matchVoicePath`（/pet/v1/sessions/{id}/voice 匹配）。
+- `api.ts`：`POST /pet/v1/stt`（纯转写，不入会话——M3.4 Web 语音按钮消费）+
+  `POST /pet/v1/sessions/{id}/voice`（语音输入：STT → 转写作为用户消息 →
+  SSE 同 messages；`screenshot?` 可选同条进视觉路由（M3.1 附件协议复用）；
+  幂等同 messages（client_msg_id? 缺省 `crypto.randomUUID()`）；错误分级——
+  400 invalid-audio / 413 audio-too-large / **503 stt-unavailable（未配置，
+  用户可修复态，与供应商失败分离）** / 403 stt-disabled（D22 闸门）/ 422
+  stt-empty / 502 stt-failed；**STT 失败显式报错不入会话**，红线 7）。
+- `core.ts`：`sttGate/sttCommit` 接线到 `PetCoreServiceImpl.checkSlotFrequency/
+  commitSlotFrequency('stt')`——D22 频次按入口所属档计，**识别成功才 commit**
+  （失败不计次）。
+- `test/stt.test.mjs` 11 条（WAV 解包 2 + chat-audio 形态 3 + whisper 形态 1 +
+  链降级 3 + 配置形状 1 + 上限 1）；全套 **90/90 绿**，tsc 干净。
+
+**验证（活宿主，pet-probe profile）**：真 WAV（SAPI 16k mono）POST
+`/pet/v1/stt` → **503 stt-unavailable**（空链，语义正确）；`/voice` 同语义；
+垃圾字节 → **400 invalid-audio**（parseWavHeader live 路径）。供应商活测
+（MiMo）被阻塞——`~/.dsh/.credentials.yaml` 无 `XIAOMI_API_KEY`（事实 41），
+待用户提供后跑 §17-24 全项（型号/上限/价格/中文效果）。
+
+**刻意不做**：duet 环（§17-23 否决）；whisper 备形态活测（无供应商账号，
+适配器形状已单测覆盖）；音频压码（wav 直进，MiMo 原生收）。
+
+**待续项**：M3.3 vendor 三热键 F9/F10/F11 + `QAudioSource` 录音（`whale.4`）；
+M3.4 Web 语音按钮（D25，消费 `/pet/v1/stt`）。
+
 ### （待续）

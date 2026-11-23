@@ -11,6 +11,10 @@
  *                                            M3.1：attachments 引用块直通 prompt content）
  *   POST /pet/v1/sessions/{id}/attachments 附件上传（M3.1：JSON+base64 → 宿主
  *                                           saveImage/saveFile → 返回宿主 ref 原样）
+ *   POST /pet/v1/stt                      纯转写（M3.3，D25）：{audio} → SttProvider
+ *                                           链 → {text}；不入会话（Web 语音按钮用）
+ *   POST /pet/v1/sessions/{id}/voice      语音输入（M3.3，D17）：{audio, screenshot?}
+ *                                           → STT → 转写作为用户消息 → SSE（同 messages）
  *
  * 鉴权（§5 + D14）：所有请求带 client_id；同机开发允许固定本地 token（config.localToken），
  * 非空时校验 `authorization: Bearer <token>`（管理级 token 客户端 = Web/桌宠，§9.3）。
@@ -18,10 +22,11 @@
  * 浏览器 cookie；D14：每客户端独立 token，首次配对分发）。
  */
 
-import { paginateMessages, matchMessagesPath, matchAttachmentsPath, parsePath } from './wire.js'
+import { paginateMessages, matchMessagesPath, matchAttachmentsPath, matchVoicePath, parsePath } from './wire.js'
 import { normalizeConfig } from './config.js'
 import type { CoreConfig } from './config.js'
-import type { EntryId } from './model.js'
+import { randomUUID } from 'node:crypto'
+import type { AttachmentRefBlock, EntryId } from './model.js'
 import {
   MAX_ATTACHMENT_BYTES,
   buildPromptContent,
@@ -30,6 +35,7 @@ import {
   validateAttachmentRefs,
   validateAttachmentUpload,
 } from './model.js'
+import { MAX_STT_BYTES, SttChain, parseWavHeader } from './stt.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -54,6 +60,10 @@ export interface ApiDeps {
   config(): CoreConfig
   revision(): number
   clientEntry(clientId: string): EntryId | undefined
+  /** D22 频次闸门（M3.3 /voice 用）：core 服务 checkSlotFrequency 的接线。 */
+  sttGate?(slotId: string): { allowed: boolean; reason?: string }
+  /** D22：语音识别成功后 commit 频次。 */
+  sttCommit?(slotId: string): void
 }
 
 function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown, extra?: Record<string, string>): void {
@@ -269,6 +279,138 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       } catch (error) {
         return sendError(res, 500, 'attachment-save-failed', error instanceof Error ? error.message : String(error))
       }
+    }
+
+    // POST /pet/v1/stt —— 纯转写（M3.3，D25）：{audio:<base64 wav>} → SttProvider 链
+    // → {text}；不入会话（Web 语音按钮 + 调试面）。
+    if (req.method === 'POST' && normalized === '/pet/v1/stt') {
+      let body: { audio?: unknown }
+      try {
+        body = JSON.parse((await readBody(req, MAX_STT_BYTES * 2)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      if (typeof body.audio !== 'string' || !body.audio) {
+        return sendError(res, 400, 'invalid-audio', 'audio 必须是非空 base64 WAV')
+      }
+      const decoded = Buffer.from(body.audio, 'base64')
+      if (decoded.length === 0 || decoded.length > MAX_STT_BYTES) {
+        return sendError(res, 413, 'audio-too-large', `音频超过上限 ${MAX_STT_BYTES} 字节`)
+      }
+      const info = parseWavHeader(new Uint8Array(decoded))
+      if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
+      if (cfg.sttChain.length === 0) {
+        // 未配置 = 用户可修复的配置态，与供应商失败（502）分开报（红线 7）
+        return sendError(res, 503, 'stt-unavailable', 'STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
+      }
+      const chain = new SttChain(cfg.sttChain)
+      try {
+        const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
+        return sendJson(res, 200, { ok: true, text: result.text }, echo)
+      } catch (error) {
+        return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    // POST /pet/v1/sessions/{id}/voice —— 语音输入（M3.3，D17）：STT → 转写作为
+    // 用户消息（可选截图同条进视觉路由）→ SSE 同 messages；STT 失败显式报错不入
+    // 会话（红线 7）；D22 频次闸门按入口所属档计（stt capability）。
+    const voiceId = matchVoicePath(normalized)
+    if (req.method === 'POST' && voiceId) {
+      let body: { audio?: unknown; screenshot?: unknown; client_msg_id?: unknown }
+      try {
+        body = JSON.parse((await readBody(req, MAX_STT_BYTES * 2 + MAX_ATTACHMENT_BYTES)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      if (typeof body.audio !== 'string' || !body.audio) {
+        return sendError(res, 400, 'invalid-audio', 'audio 必须是非空 base64 WAV')
+      }
+      const decoded = Buffer.from(body.audio, 'base64')
+      if (decoded.length === 0 || decoded.length > MAX_STT_BYTES) {
+        return sendError(res, 413, 'audio-too-large', `音频超过上限 ${MAX_STT_BYTES} 字节`)
+      }
+      const info = parseWavHeader(new Uint8Array(decoded))
+      if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
+      if (cfg.sttChain.length === 0) {
+        return sendError(res, 503, 'stt-unavailable', 'STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
+      }
+
+      const entry = entryOfSessionFromStore(voiceId, deps.store)
+      if (!entry) return sendError(res, 404, 'session-not-found', `会话不在 pet 映射中：${voiceId}`)
+      const resolved = resolveEntry(entry, deps.store.get())
+      if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
+      if (deps.sttGate) {
+        const gate = deps.sttGate(resolved.slot.id)
+        if (!gate.allowed) return sendError(res, 403, 'stt-disabled', gate.reason ?? '当前档未开放语音识别（D22）')
+      }
+
+      const chain = new SttChain(cfg.sttChain)
+      let transcript: string
+      try {
+        const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
+        transcript = result.text
+      } catch (error) {
+        return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
+      }
+      if (!transcript.trim()) {
+        return sendError(res, 422, 'stt-empty', '未识别到语音内容，请再试一次')
+      }
+
+      // 可选截图：同条消息进视觉路由（D17「截图并发送」；M3.1 附件协议复用）
+      const refBlocks: AttachmentRefBlock[] = []
+      if (typeof body.screenshot === 'string' && body.screenshot) {
+        const shotBuffer = Buffer.from(body.screenshot, 'base64')
+        const mediaType = sniffImageMediaType(new Uint8Array(shotBuffer))
+        if (!mediaType) return sendError(res, 400, 'unsupported-image-type', 'screenshot 仅支持 png/jpeg/webp/gif')
+        const store = getService(ctx, 'attachments') as AttachmentsServiceLike | undefined
+        if (!store?.saveImage) return sendError(res, 503, 'attachment-store-unavailable', 'ctx.attachments 服务不可用')
+        try {
+          const ref = await withTimeout(store.saveImage({ data: new Uint8Array(shotBuffer), mediaType, name: 'screenshot.png' }), 'saveImage')
+          const refs = validateAttachmentRefs([{ kind: 'image', attachment: ref }])
+          if (refs.ok) refBlocks.push(...refs.refs)
+        } catch (error) {
+          return sendError(res, 502, 'attachment-save-failed', error instanceof Error ? error.message : String(error))
+        }
+      }
+
+      const sc = ctx.sessionController
+      if (!sc?.prompt) {
+        return sendError(res, 503, 'session-controller-unavailable', 'sessionController.prompt 服务不可用（宿主版本或注入缺失）')
+      }
+      const clientMsgId = typeof body.client_msg_id === 'string' && body.client_msg_id ? body.client_msg_id : randomUUID()
+      const requestId = requestIdOf(clientMsgId)
+      const duplicateBody = { ok: true, duplicate: true, sessionId: voiceId, clientMsgId }
+      if (deps.chat.hasSeen(voiceId, clientMsgId)) return sendJson(res, 200, duplicateBody, echo)
+      try {
+        const sq = await sessionQueryOf(ctx)
+        if (sq) {
+          const snapshot = await withTimeout(sq.readSurface(voiceId), 'readSurface') as { events?: unknown[] }
+          if (hasRequestMarker(snapshot.events ?? [], requestId)) {
+            deps.chat.markSeen(voiceId, clientMsgId)
+            return sendJson(res, 200, duplicateBody, echo)
+          }
+        }
+      } catch (error) {
+        ctx.logger?.warn?.(`[pet-suite] 语音幂等兜底扫描失败（不阻塞发送）: ${error instanceof Error ? error.message : String(error)}`)
+      }
+      deps.chat.markSeen(voiceId, clientMsgId)
+
+      const sub = deps.chat.subscribe(voiceId, requestId, (m) => ctx.logger?.info?.(m))
+      try {
+        await withTimeout(sc.prompt({
+          requestId,
+          sessionId: voiceId,
+          mode: 'queue',
+          content: buildPromptContent(transcript, refBlocks),
+        }, AbortSignal.timeout(QUERY_TIMEOUT_MS)), 'prompt')
+      } catch (error) {
+        sub.dispose()
+        return sendError(res, 500, 'prompt-failed', error instanceof Error ? error.message : String(error))
+      }
+      deps.sttCommit?.(resolved.slot.id)
+      sub.attach(res) // SSE 头 + attach 前缓冲冲刷；done/error/客户端断开均显式收尾
+      return
     }
 
     // POST /pet/v1/sessions/{id}/messages —— 发消息 → SSE 流式返回（M2.2，设计稿 §5）。

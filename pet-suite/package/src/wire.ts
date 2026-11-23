@@ -31,6 +31,20 @@ export function matchAttachmentsPath(pathname: string | null, route = '/pet/v1')
   }
 }
 
+/** /pet/v1/sessions/{id}/voice 匹配 → sessionId（M3.3 语音输入，D17）。 */
+export function matchVoicePath(pathname: string | null, route = '/pet/v1'): string | null {
+  const prefix = `${route}/sessions/`
+  if (!pathname?.startsWith(prefix)) return null
+  const rest = pathname.slice(prefix.length)
+  const m = /^([^/]+)\/voice$/.exec(rest)
+  if (!m?.[1]) return null
+  try {
+    return decodeURIComponent(m[1])
+  } catch {
+    return null
+  }
+}
+
 /** /pet/v1/sessions/{id}/messages 匹配 → sessionId；段级 decodeURIComponent。 */
 export function matchMessagesPath(pathname: string | null, route = '/pet/v1'): string | null {
   const prefix = `${route}/sessions/`

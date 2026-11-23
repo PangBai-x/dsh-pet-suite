@@ -212,6 +212,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       config: cfgRef,
       revision,
       clientEntry: clientEntryOf,
+      // M3.3 /voice：D22 stt 频次闸门按入口所属档计（识别成功才 commit，失败不计次）
+      sttGate: (slotId) => service.checkSlotFrequency(slotId, 'stt'),
+      sttCommit: (slotId) => service.commitSlotFrequency(slotId, 'stt'),
     }) as unknown as () => void,
   )
 

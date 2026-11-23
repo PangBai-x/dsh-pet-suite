@@ -123,6 +123,8 @@
 | GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
 | POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id, attachments?}` → **SSE** 流式返回；`attachments?` = M3.1 增：`[{kind:'image'\|'file', attachment:<上传返回的 ref 原样>}]`（≤5/条），prompt content 直通为 image/file 块（M3.1 探针实证走法） |
 | POST | `/pet/v1/sessions/{id}/attachments` | 附件上传（M3.1 修订 2026-11-23：原 multipart 改 **JSON+base64**——桌宠是自家客户端，无需浏览器 multipart 面；与宿主 wire 的 `EncodedFileAttachment` 同形）：`{kind: 'image'\|'file', data: <base64>, name?}` → 插件侧 `ctx.attachments.saveImage({data, mediaType, name}) / saveFile({data, name})` → **返回完整 ref**（image: `{attachment_id:'sha256:…', kind, name, bytes, width, height, media_type}`；file: `{attachment_id, kind, name, bytes}`）；**引用走法（M3.1 探针实证）**：随后的消息把 ref 作为 user content 块 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}` 直通 `prompt`，不经 web 客户端的 fileUploads 暂存流；当前适配器 text-only 输出 → **只有 user 消息可带图** |
+| POST | `/pet/v1/stt` | 纯转写（M3.3，D25 Web 语音按钮消费；**不入会话**）：`{audio: <base64 wav>}` → SttProvider 链（§11.3）→ `{ok, text}`；错误语义分级——400 invalid-audio（非 WAV）/ 413 audio-too-large（8MB 上限）/ **503 stt-unavailable（链未配置，用户可修复）** / 502 stt-failed（供应商失败，链式降级聚合报错） |
+| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（M3.3，D17 桌宠三热键消费）：`{audio: <base64 wav>, screenshot?: <base64 png>}` → STT → **转写作为用户消息**（可带截图走附件协议进视觉路由）→ **SSE** 同 messages；幂等同 messages（client_msg_id?）；D22 stt 频次闸门按入口所属档计（403 stt-disabled），识别成功才 commit；422 stt-empty（未识别到内容）；STT 失败显式报错**不入会话**（红线 7） |
 | POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：`multipart`（`audio` WAV 16kHz 单声道，可选 `screenshot`）→ core STT → 转写文本作为普通用户消息注入（截图走视觉路由）→ SSE 同 `messages`；STT 失败 = `error` 事件，不入会话 |
 | POST | `/pet/v1/stt` | **纯转写（不入会话，D25）**：`{audio}`（wav/webm）→ SttProvider 链 → `{text}`；供 Web 语音输入按钮与调试；频次/开关按目标会话所属档计 |
 | POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`；幂等、按内容哈希缓存 |
@@ -460,9 +462,9 @@ interface SttProvider {
 ```
 
 - **归属 core row**（红线 8：AI 配置全在插件设置）；桌宠只负责录音 + 上传，不内嵌任何识别能力。
-- **链序（D19，2026-11-22 二次修订）：duet 转写 → MiMo ASR → 本地 VibeASR**——出厂默认顺序，**设置页可拖拽调整（D20；STT 不随档）**；按序主备自动降级（同 §11.1 TTS 模式）：
-  1. **duet 转写（首选，零部署零成本，D19）**：core 内置 `SttProvider(duet)`——从 `dsh-duet`（Apache 2.0，源码留工作区 `duet-pkg/`）**host 半提取 `realtime_v2` 协议客户端**移植进来，把 `/pet/v1/voice` 收到的音频流式喂 duet 云端路由取转写文本。桌宠侧零改动（D17 三热键全保留）；服务由 duet 作者承担（"目前免费"，定价受主流 STT 接口约束——超过即失去用户）。**前置实测四项见 §17-23**（协议提取 / fork 客户端授权门 / 录音喂流 / 限流），失败自动降级下一环。**否决 A1 形态**（fork 其网页客户端：入口绑回网页按钮、D17 热键作废）。
-  2. **MiMo ASR（兜底，小米，**chat-audio 主形态**）**：`POST https://api.xiaomimimo.com/v1/chat/completions`（OpenAI Chat 兼容），音频以 `input_audio` **base64 data URL 内联**（**原生收 wav，录音直进无需压码**），文本回 `choices[0].message.content`，`usage.seconds` 报音频秒数；`api-key` 头或 Bearer 标准鉴权；支持 SSE 流式（未来"边说边出字"候选）。**单轮纯转写纪律**（chat 式 = 音频进 LLM）：不带历史、一条 user 消息、只取 `choices[0].message.content`——防模型润色污染人格管线输入；计费口径随之干净（`usage.seconds` 按音频时长）。**型号警报：V2.5 系列 2026-10-21 已下线**——实现时核对现行型号（V2.6 系）接口形状延续性与价格（用户口径 0.5 元/小时级）；时长/大小上限官方页面未载（60s WAV → base64 ≈2.5MB body），§17-24 实测。
+- **链序（D19；2026-11-23 §17-23 实测定稿：duet 环否决出局）**：**openai-chat-audio（主）→ whisper-transcriptions（备）→ 本地 VibeASR（可选升级）**——出厂默认顺序，**设置页可拖拽调整（D20；STT 不随档）**；按序主备自动降级（同 §11.1 TTS 模式）：
+  1. ~~**duet 转写（首选，零部署零成本，D19）**~~ **❌ 已实测否决（2026-11-23，§17-23）**：realtime_v2 协议连接面全通（授权门 ✓ / PCM 喂流 ✓ / 无限流 ✓），但**用户转写文本永不下行**——`response.output_text.delta` 是 avatar 的回复文本、`audio_text_delta_v1` 是口型对齐文本，ASR 结果云端内部消费不出协议面 → 协议形状与 STT 用途根本不符，D19 预案「实测失败自动跳过该环」生效，MiMo（chat-audio 主形态）顶上。协议代码提取等工程投入免了。
+  2. **MiMo ASR（小米，**chat-audio 主形态，duet 出局后为链首**）**：`POST https://api.xiaomimimo.com/v1/chat/completions`（OpenAI Chat 兼容），音频以 `input_audio` **base64 data URL 内联**（**原生收 wav，录音直进无需压码**），文本回 `choices[0].message.content`，`usage.seconds` 报音频秒数；`api-key` 头或 Bearer 标准鉴权；支持 SSE 流式（未来"边说边出字"候选）。**单轮纯转写纪律**（chat 式 = 音频进 LLM）：不带历史、一条 user 消息、只取 `choices[0].message.content`——防模型润色污染人格管线输入；计费口径随之干净（`usage.seconds` 按音频时长）。**型号警报：V2.5 系列 2026-10-21 已下线**——实现时核对现行型号（V2.6 系）接口形状延续性与价格（用户口径 0.5 元/小时级）；时长/大小上限官方页面未载（60s WAV → base64 ≈2.5MB body），§17-24 实测。
   3. **本地 VibeASR.cpp（可选升级，原 D18 首选降级至此）**——要隐私 + 毫秒级延迟时装，装好后可置于链首。**宿主 = 桌宠侧个人电脑（2026-11-22 裁定：不在 DSH 服务器；core 经内网调用，调用形态启用时再定）**：
 
   ```
@@ -704,8 +706,8 @@ M0–M1 不需要桌宠源码；M2 起需要 `v4.4.0` 仓库。
 20. **语音输入（D17）**：QtMultimedia（`QAudioSource`）在 PyInstaller 打包产物中的收集（音频后端 dll / media 插件）；独占全屏游戏下 RegisterHotKey 可达性、麦克风被游戏/其他程序占用时的表现（失败显式报错）。
 21. **STT 供应商实测**：OpenAI 兼容 `/audio/transcriptions`（Groq Whisper 免费额度 / SiliconFlow SenseVoice）与 Azure Speech 免费层的连通性、中文准确率与延迟（松开 → 首字 3–4s 预算）。
 22. **STT 本地部署实测（D18）**：VibeASR.cpp Windows x64 实装——服务化形态（官方 HTTP server 还是仅 CLI/库 → 决定是否包薄壳）、本机中文 CER 与短音频（5–10s）延迟、静音/无语音段幻觉表现、常驻内存与 RTF、模型 1.58GB 在目标服务器的装载时间。
-23. **STT duet 转写实测（D19，先于 M3 语音实现）**：① `realtime_v2` 协议客户端能否从 duet host 半干净提取（依赖面、授权握手在哪）；② duet 服务器是否校验 fork 客户端（版本门 0.1.0–0.4.0、`publicServiceAuthorization`）；③ 录好的音频喂流式协议（VAD/分片节奏）的可行性与转写延迟；④ 免费额度与限流策略。结论决定 `SttProvider(duet)` 是否进链；不通过即跳过，MiMo 顶上。
-24. **STT MiMo 实测（D19 兜底环）**：现行型号核对（V2.5 系列 2026-10-21 已下线 → V2.6 系接口形状延续性）；60s WAV base64（≈2.5MB body）时长/大小上限；限时免费与价格口径（用户口径 0.5 元/小时级）；中文短音频识别效果与延迟。
+23. ~~**STT duet 转写实测（D19，先于 M3 语音实现）**：① `realtime_v2` 协议客户端能否从 duet host 半干净提取（依赖面、授权握手在哪）；② duet 服务器是否校验 fork 客户端（版本门 0.1.0–0.4.0、`publicServiceAuthorization`）；③ 录好的音频喂流式协议（VAD/分片节奏）的可行性与转写延迟；④ 免费额度与限流策略。结论决定 `SttProvider(duet)` 是否进链；不通过即跳过，MiMo 顶上。~~ ✅ **2026-11-23 消解（结论 = 否决）**：`.tmp-m33/duet-stt-probe.mjs` 对活路由（`wss://duet-router-acc.router.dsh-duet.com/ws?protocol=realtime_v2`，Authorization 头带 `publicServiceAuthorization`）①②③④ 全通——握手/授权门放行、Int16LE 16k PCM 80ms 分片喂流无限流拒答；**但用户转写文本永不下行**：`response.output_text.delta` 是 avatar 回复、`audio_text_delta_v1` 是口型对齐文本，ASR 结果云端内部消费，协议面无出口 → **协议形状与 STT 用途不符，duet 环否决**（§11.3 已改链序；DEVELOPMENT.md 事实 40）。工程投入（协议提取/移植）免了，MiMo 顶上（D19 预案生效）。
+24. **STT MiMo 实测（D19 兜底环→链首活测）**：现行型号核对（V2.5 系列 2026-10-21 已下线 → V2.6 系接口形状延续性）；60s WAV base64（≈2.5MB body）时长/大小上限；限时免费与价格口径（用户口径 0.5 元/小时级）；中文短音频识别效果与延迟。**状态（2026-11-23）：适配器已实现 + 单测绿（`openai-chat-audio` 形态，§11.3），活测被阻塞——`~/.dsh/.credentials.yaml` 无 `XIAOMI_API_KEY`，待用户提供后跑 §17-24 全项**。
 25. **档级模型绑定的实现钩子（D20）**：`agent/pre-step` 或 preset 机制能否按档覆盖聊天模型（每轮/每会话级）；模型切换与 prompt 缓存的相互作用；TTS 绑定（供应商+音色）随档后的缓存键影响。
 26. **QQ 语音接收实测（D21，M5）**：NapCat 收语音的文件形态（silk 原始还是已解码）与 silk→wav 解码链实测；官方 Bot 通道是否支持接收语音消息（不支持则该传输语音输入降级提示）；QQ 语音时长上限与转写延迟。
 27. **档级开关/频次的执行实测（D22，M1）**：按档裁剪工具表（§17-14 钩子复用）在开关关闭时是否稳定生效；频次计数器（每日上限）与冷却计时器的持久化、跨重启与跨自然日重置正确性；"未配置档 = 不可用"在各入口的提示路径。
