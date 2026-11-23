@@ -123,10 +123,8 @@
 | GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
 | POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id, attachments?}` → **SSE** 流式返回；`attachments?` = M3.1 增：`[{kind:'image'\|'file', attachment:<上传返回的 ref 原样>}]`（≤5/条），prompt content 直通为 image/file 块（M3.1 探针实证走法） |
 | POST | `/pet/v1/sessions/{id}/attachments` | 附件上传（M3.1 修订 2026-11-23：原 multipart 改 **JSON+base64**——桌宠是自家客户端，无需浏览器 multipart 面；与宿主 wire 的 `EncodedFileAttachment` 同形）：`{kind: 'image'\|'file', data: <base64>, name?}` → 插件侧 `ctx.attachments.saveImage({data, mediaType, name}) / saveFile({data, name})` → **返回完整 ref**（image: `{attachment_id:'sha256:…', kind, name, bytes, width, height, media_type}`；file: `{attachment_id, kind, name, bytes}`）；**引用走法（M3.1 探针实证）**：随后的消息把 ref 作为 user content 块 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}` 直通 `prompt`，不经 web 客户端的 fileUploads 暂存流；当前适配器 text-only 输出 → **只有 user 消息可带图** |
-| POST | `/pet/v1/stt` | 纯转写（M3.3，D25 Web 语音按钮消费；**不入会话**）：`{audio: <base64 wav>}` → SttProvider 链（§11.3）→ `{ok, text}`；错误语义分级——400 invalid-audio（非 WAV）/ 413 audio-too-large（8MB 上限）/ **503 stt-unavailable（链未配置，用户可修复）** / 502 stt-failed（供应商失败，链式降级聚合报错） |
-| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（M3.3，D17 桌宠三热键消费）：`{audio: <base64 wav>, screenshot?: <base64 png>}` → STT → **转写作为用户消息**（可带截图走附件协议进视觉路由）→ **SSE** 同 messages；幂等同 messages（client_msg_id?）；D22 stt 频次闸门按入口所属档计（403 stt-disabled），识别成功才 commit；422 stt-empty（未识别到内容）；STT 失败显式报错**不入会话**（红线 7） |
-| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：`multipart`（`audio` WAV 16kHz 单声道，可选 `screenshot`）→ core STT → 转写文本作为普通用户消息注入（截图走视觉路由）→ SSE 同 `messages`；STT 失败 = `error` 事件，不入会话 |
-| POST | `/pet/v1/stt` | **纯转写（不入会话，D25）**：`{audio}`（wav/webm）→ SttProvider 链 → `{text}`；供 Web 语音输入按钮与调试；频次/开关按目标会话所属档计 |
+| POST | `/pet/v1/stt` | 纯转写（M3.3，D25 Web 语音按钮消费；**不入会话**）：`{audio: <base64 wav>}` → SttProvider 链（§11.3）→ `{ok, text}`；错误语义分级——400 invalid-audio（非 WAV）/ 413 audio-too-large（8MB 上限）/ **503 stt-unavailable（链未配置，用户可修复）** / 502 stt-failed（供应商失败，链式降级聚合报错）；D22 stt 频次闸门随 M3.4 接线（Web 按钮按当前选中会话所属档计） |
+| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（M3.3，D17 桌宠三热键消费；原 multipart 设想按 M3.1 同款理由改 **JSON+base64**）：`{audio: <base64 wav>, screenshot?: <base64>}` → STT → **转写作为用户消息**（可带截图走附件协议进视觉路由）→ **SSE** 同 messages；幂等同 messages（client_msg_id?）；D22 stt 频次闸门按入口所属档计（403 stt-disabled），识别成功才 commit；422 stt-empty（未识别到内容）；STT 失败显式报错**不入会话**（红线 7） |
 | POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`；幂等、按内容哈希缓存 |
 | GET | `/pet/v1/tts/{message_id}.mp3` | 音频（`ETag`） |
 
@@ -595,7 +593,7 @@ B 站 ws(匿名优先, protover=2 zlib) ─▶ 事件分流
 | 设置页 | 新增"连接"区；移除重复的模型/TTS/视觉配置项，保留跳转提示 |
 | 上下文菜单 | 加"打开完整对话"（浏览器打开 DSH Web GUI） |
 | `pet/vision.py::resolve_vision_model` | 过时推导修复（2026-11-21 实测）：`vision_same_as_chat: true` 被无视，`deepseek*` 开头的模型一律强映射到 `deepseek-v4-flash-vision-exp` 实验模型（中转分组报 not available for this group），而 v4.1 系列已多模态；修复 = 显式尊重"同聊天模型"开关，deepseek 多模态型号不再改名 |
-| `pet/hotkeys.py` | ACTIONS 增加三个动作（录音开关 / 发送 / 截图并发送，D17），复用 RegisterHotKey 与设置页改键；**吞键**特性（绑裸字母 = 全局打不出该字母）写进设置页说明，默认绑 F 区（F9/F10/F11） |
+| `pet/hotkeys.py` | ✅ 已落地（M3.3，`whale.4`）：ACTIONS 增加三个动作（voice_record/voice_send/voice_capture_send），复用 RegisterHotKey 与设置页改键；`hotkey_spec` **放行 F 区裸键**（F1..F24 唯一例外，其余裸键仍拒——裸字母灾难纪律不变），默认绑 F9/F10/F11（D17）；`voice_input` FeatureSpec 门控（功能页关掉 = 三颗键不注册不吞键）；录音期间 chime 静音钩子（`pause_for_recording`/`resume_after_recording`） |
 
 ### 14.3 重写 / 新增
 

@@ -273,4 +273,67 @@ duet 活路由——连接面全通（授权门放行 / PCM 80ms 分片喂流无
 **待续项**：M3.3 vendor 三热键 F9/F10/F11 + `QAudioSource` 录音（`whale.4`）；
 M3.4 Web 语音按钮（D25，消费 `/pet/v1/stt`）。
 
+### D34 · M3.3 语音通道·桌宠侧（2026-11-24，vendor whale.4）
+
+> **vendor commit**：见 vendor 仓库 main（whale.4 提交）；前置 = D33 插件侧（`/voice` + `/stt`）+ D17 三热键定稿
+
+**内容**（vendor 16 文件 + 测试 2 新）：
+
+- **`pet/voice_input.py`（新，~470 行）**：语音输入编排层——`pcm_to_wav`
+  （标准 44 字节头，16k 单声道 16bit）+ `VoiceStateMachine`（idle→recording→
+  pending→sending；**纯逻辑零 Qt**：待发送中再按录音 = 覆盖上轮（D17 不设取消键）、
+  发送中 F10/F11 显式拒绝、失败回 pending 音频保留可重试）+ `VoiceRecorder`
+  （`QAudioSource` push 模式接缝：`source_factory` 注入，生产
+  `qt_audio_source_factory`（16k mono Int16，默认输入设备，无设备/占用显式报错）；
+  60s 上限按字节截断自动停；`pause_hook`/`resume_hook` 防漏音）+ 
+  `VoiceInputController`（三热键回调 → 状态机 → 截图/provider/SSE → 气泡/朗读；
+  发送可走工作线程，结果信号回 GUI 收口）。
+- **`pet/chat/dsh_backend.py`**：`send_voice(audio, screenshot, cancel_event)`
+  → `POST /pet/v1/sessions/{sid}/voice`（JSON+base64；截图同条进视觉路由）+
+  SSE 消费环提取为 `_consume_sse`（stream / send_voice 共用，零行为变化）；
+  空音频本地拒绝不出网；插件 503/403/422 与 SSE error 帧全部走 `DshBackendError`
+  显式冒泡（红线 7）。
+- **`pet/hotkeys.py`**：ACTIONS/ACTION_LABELS 增 `voice_record` /
+  `voice_send` / `voice_capture_send`（配置键 `hotkey_voice_record` /
+  `hotkey_voice_send` / `hotkey_voice_capture`）。
+- **`pet/hotkey_spec.py`**：**裸 F1..F24 放行**（D17：F 区约定俗成不参与打字，
+  吞键代价设计已接受）；裸字母/数字/其它命名键仍一律拒绝（原灾难纪律不动）；
+  `canonical` 零修饰只对 F 区给规范写法。`parse` 单 token 分支先行判定。
+- **`pet/settings_hotkeys.py`**：`chord_to_text` 对裸 F 键放行（与 parse 同口径）；
+  三条 hint 文案（**无黑话**——copy lint 实测抓过 "DSH"/"AI"，改成"桌宠的大脑"）。
+- **`pet/config.py`**：三键默认 `F9`/`F10`/`F11`；外部合并白名单 + 载入归一化
+  循环补三键。
+- **`pet/features.py`**：新 `voice_input` FeatureSpec（声音组、batch 3、
+  requires chat、MENU_LESS（唯一触发面 = 三热键）、needs_network）；
+  `MIGRATION_BASELINE` 增 `voice_input`（升级继承；新装默认关 = 不注册热键不吞键）。
+- **`pet/voice/chime_service.py`**：`pause_for_recording` / 
+  `resume_after_recording`（录音期间扬声器闭嘴：停当前段 + 四道出声闸全压住，
+  含交互应答；与免打扰语义刻意不同——不进暂存、结束不补播）；类级
+  `_recording_pause = False` 默认（替身 `object.__new__` 也有定义）。
+- **`pet/app.py`**：`_VOICE_HOTKEY_ACTIONS` 双守（模块停用 → 不注册 + 回调早退）；
+  `_apply_global_hotkeys` 空值不进绑定表（表 = 实际注册内容）；三回调 +
+  懒建控制器（provider 读 `chat_settings().dsh`，**未启用 = 显式提示不出网**；
+  截图 `vision.capture_screen_bytes`；朗读跟「助手回复朗读」门；气泡走 overlay）；
+  退出收口 `shutdown()`。
+- **`pet/__init__.py`**：版本 `4.4.0-whale.4`。
+
+**验证**：
+- 新增 `tests/test_voice_input.py` 20 条（WAV 头 1 + 状态机 5 + 录音器 6 +
+  控制器 8）；`test_hotkeys.py` +9（裸 F 解析/拒绝面/canonical/normalize/
+  ACTIONS/apply 全链/默认值/录入框）；`test_chat_dsh_backend.py` +6
+  （send_voice 端到端/截图/HTTP 错误/SSE error/空音频/断流）；
+  `test_feature_modules_gating.py` +1（voice_input 停用 → 不注册不吞键）。
+- 受影响面全绿：features / feature_activation / settings_features /
+  config_schema / voice_chime_service / settings_copy_lint / hotkeys /
+  dsh_backend / voice_input = **286 passed**；ruff 全绿。
+- 活宿主（pet-probe profile）：`DshProvider.send_voice(hello.wav)` →
+  health OK → 会话复用 pet-ai → 插件 **503 stt-unavailable** 中文 detail
+  原样冒泡（全链路到达 + 显式报错语义；STT 供应商活测待 `XIAOMI_API_KEY`）。
+- 全量 pytest 拆分跑法结果见 vendor PR 报告（`docs/PR-REPORT-VOICE-INPUT-2026-11-24.md`）。
+
+**已知边界**：真实麦克风采集与 RegisterHotKey 吞键实测需带窗 GUI 实机
+（`QAudioSource` 在 offscreen 无设备，测试全走替身）；`QAudioSource` 在
+PyInstaller 产物中的收集（§17-20）已由既有 `--collect-all PySide6.QtMultimedia`
+覆盖，实机点按随 M3 验收一并做。
+
 ### （待续）
