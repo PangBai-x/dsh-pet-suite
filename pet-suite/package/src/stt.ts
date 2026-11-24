@@ -2,11 +2,16 @@
  * SttProvider 链（M3.3，设计稿 §11.3 / D17 / D19）。归属 core row（红线 8）：
  * 桌宠只录音 + 上传，识别全在插件侧。
  *
- * 链序（D19 三次修订定稿 + §17-23 探针 2026-11-23）：
+ * 链序（D19 三次修订定稿 + §17-23 探针 2026-11-23 + 2026-11-24 Qwen 加入）：
  *   1. openai-chat-audio（主形态）：OpenAI Chat 兼容端点的 input_audio 内联
- *      （wav 直进）；MiMo ASR 为首发适配（api.xiaomimimo.com，§17-24 活测待 key）。
+ *      （wav 直进）；MiMo ASR 为首发适配（api.xiaomimimo.com，官方文档
+ *      quick-start/usage-guide/audio/Speech-Recognition；§17-24 活测待余额）。
  *   2. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
  *      （Groq 需代理 / SiliconFlow 国内直连）。
+ *   3. dashscope-multimodal（可选）：DashScope 多模态同步端点，Qwen-Audio-3.1-ASR
+ *      （千问AI平台；input_audio.data 送 data URL，响应取 output.sentence.text /
+ *      output.text；3.1 页面示例仅示公网 URL，同族 Qwen3-ASR 文档已明确 data URL，
+ *      §17-30 活测确认）。
  *   duet realtime_v2 环已实测否决（§17-23：协议无用户转写下行——语音进/avatar
  *   出，ASR 文本云端内部消费；链序预案"实测失败自动跳过"生效）。
  *
@@ -19,6 +24,12 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 export const MAX_STT_BYTES = 8 * 1024 * 1024
+/** MiMo 官方文档：Base64 编码后的音频字符串上限 10 MB（十进制）；
+ *  Qwen 3.1 页面未列大小上限，按同族 10MB 同一口径保护。 */
+export const MAX_AUDIO_BASE64_BYTES = 10 * 1000 * 1000
+
+/** 配置面/错误提示用的形态清单（顺序不表示链序；链序由 sttChain 数组决定）。 */
+export const STT_FORM_HINT = 'openai-chat-audio / whisper-transcriptions / dashscope-multimodal'
 
 export interface SttAudio {
   bytes: Uint8Array
@@ -27,7 +38,7 @@ export interface SttAudio {
 }
 
 export interface SttRingConfig {
-  /** 形态 id：'openai-chat-audio'（主）| 'whisper-transcriptions'（备）。 */
+  /** 形态 id：'openai-chat-audio' | 'whisper-transcriptions' | 'dashscope-multimodal'。 */
   id: string
   baseUrl: string
   apiKey: string
@@ -109,11 +120,18 @@ export function parseWavHeader(bytes: Uint8Array): WavInfo | null {
 
 // ── 形态适配器 ──────────────────────────────────────────────────────────────
 
-const TRANSCRIBE_INSTRUCTION =
-  '把这段音频逐字转写成文本，只输出转写内容本身，不要解释、不要润色、不要回答。'
-
 function toDataUrl(audio: SttAudio): string {
   return `data:audio/${audio.format};base64,${Buffer.from(audio.bytes).toString('base64')}`
+}
+
+/** Base64 膨胀 4/3；按官方 10 MB（十进制）上限在出网前拦下，错误显式（红线 7）。 */
+function assertBase64WithinLimit(audio: SttAudio, label: string): void {
+  const encoded = Math.ceil(audio.bytes.length / 3) * 4
+  if (encoded > MAX_AUDIO_BASE64_BYTES) {
+    throw new Error(
+      `${label} 音频 Base64 超过上限（${encoded} > ${MAX_AUDIO_BASE64_BYTES} 字节），请缩短录音或改用备环`,
+    )
+  }
 }
 
 function stripBody(json: unknown): string {
@@ -123,12 +141,15 @@ function stripBody(json: unknown): string {
   return typeof content === 'string' ? content.trim() : ''
 }
 
-/** openai-chat-audio 主形态：chat/completions + input_audio base64 内联（wav 直进）。 */
+/** openai-chat-audio 主形态：chat/completions + input_audio base64 内联（wav 直进）。
+ *  对齐 MiMo 官方文档（2026-11-24）：content 只放 input_audio（ASR 专用模型不需要
+ *  文字指令），音频走 data URL，`asr_options.language` 默认 auto；单轮纪律不变。 */
 export async function transcribeChatAudio(
   ring: SttRingConfig,
   audio: SttAudio,
   fetchImpl: SttFetchLike,
 ): Promise<{ text: string }> {
+  assertBase64WithinLimit(audio, 'openai-chat-audio')
   const key = ringApiKey(ring)
   const url = `${ring.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const response = await fetchImpl(url, {
@@ -143,11 +164,11 @@ export async function transcribeChatAudio(
         {
           role: 'user',
           content: [
-            { type: 'text', text: TRANSCRIBE_INSTRUCTION },
-            { type: 'input_audio', input_audio: { data: toDataUrl(audio), format: audio.format } },
+            { type: 'input_audio', input_audio: { data: toDataUrl(audio) } },
           ],
         },
       ],
+      asr_options: { language: 'auto' },
     }),
   })
   if (!response.ok) {
@@ -199,9 +220,75 @@ export async function transcribeWhisper(
   return { text: typeof json?.text === 'string' ? json.text.trim() : '' }
 }
 
+/** dashscope-multimodal（可选）：Qwen-Audio-3.1-ASR（千问AI平台同步端点）。
+ *  3.1 页面示例的 input_audio.data 是公网 URL；DashScope 同族 Qwen3-ASR 文档明确
+ *  支持 Base64 Data URL，这里按 data URL 发送（§17-30 活测确认）。响应文本在
+ *  output.sentence.text / output.text。 */
+export async function transcribeDashscopeMultimodal(
+  ring: SttRingConfig,
+  audio: SttAudio,
+  fetchImpl: SttFetchLike,
+): Promise<{ text: string }> {
+  assertBase64WithinLimit(audio, 'dashscope-multimodal')
+  const key = ringApiKey(ring)
+  const url = `${ring.baseUrl.replace(/\/+$/, '')}/services/aigc/multimodal-generation/generation`
+  const response = await fetchImpl(url, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      'X-DashScope-SSE': 'disable',
+      ...(key ? { Authorization: `Bearer ${key}` } : {}),
+    },
+    body: JSON.stringify({
+      model: ring.model,
+      input: {
+        messages: [
+          {
+            role: 'user',
+            content: [
+              { type: 'input_audio', input_audio: { data: toDataUrl(audio) } },
+            ],
+          },
+        ],
+      },
+      parameters: { format: audio.format, sample_rate: String(audio.sampleRate) },
+    }),
+  })
+  if (!response.ok) {
+    throw new Error(`STT ${response.status}（dashscope-multimodal）：${(await response.text()).slice(0, 200)}`)
+  }
+  const json = (await response.json()) as unknown
+  return { text: stripDashscopeBody(json) }
+}
+
+function stripDashscopeBody(json: unknown): string {
+  const output = (json as {
+    output?: {
+      sentence?: { text?: unknown }
+      text?: unknown
+      choices?: Array<{ message?: { content?: unknown } }>
+    }
+  })?.output
+  const sentence = output?.sentence?.text
+  if (typeof sentence === 'string') return sentence.trim()
+  const text = output?.text
+  if (typeof text === 'string') return text.trim()
+  const content = output?.choices?.[0]?.message?.content
+  if (typeof content === 'string') return content.trim()
+  if (Array.isArray(content)) {
+    const merged = content
+      .map((item) => (typeof (item as { text?: unknown })?.text === 'string' ? (item as { text: string }).text : ''))
+      .join('')
+      .trim()
+    if (merged) return merged
+  }
+  return ''
+}
+
 const FORMS: Record<string, (ring: SttRingConfig, audio: SttAudio, fetchImpl: SttFetchLike) => Promise<{ text: string }>> = {
   'openai-chat-audio': transcribeChatAudio,
   'whisper-transcriptions': transcribeWhisper,
+  'dashscope-multimodal': transcribeDashscopeMultimodal,
 }
 
 // ── 链（按序降级；全链失败显式报错） ────────────────────────────────────────
@@ -214,7 +301,7 @@ export class SttChain {
 
   async transcribe(audio: SttAudio): Promise<{ text: string }> {
     if (this.rings.length === 0) {
-      throw new Error('STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
+      throw new Error(`STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
     }
     const failures: string[] = []
     for (const ring of this.rings) {

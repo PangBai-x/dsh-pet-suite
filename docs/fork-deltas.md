@@ -514,4 +514,27 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
   ③ 手动取消不误报（`onClick` 包一层，避免事件对象当 notice 参数）。
   真实麦克风全链路仍待带窗实机。
 
+### D39 · STT 扩展：MiMo 官方文档对齐 + Qwen-Audio-3.1-ASR 可选环（2026-11-24，pet-suite）
+
+**用户口径**：MiMo ASR 按官方文档 `mimo.mi.com/docs/zh-CN/quick-start/usage-guide/audio/Speech-Recognition` 核对；把千问 `qwen-audio-3.1-asr-flash`（`platform.qianwenai.com` 官方页面）也加进 STT 链。
+
+**一、MiMo 对齐（openai-chat-audio 适配器）**
+- 官方文档（2026-11-24）现行模型 = **`mimo-v2.5-asr`**；此前设计稿/事实表"V2.5 已下线 → V2.6"的记载作废（活宿主已受理到计费层）。
+- 请求体对齐：`content` **只放 `input_audio.data`**（删掉 `format` 字段与文字指令——ASR 专用模型官方示例即如此）；顶层加 `asr_options: { language: 'auto' }`（官方 `auto/zh/en`）。
+- **Base64 上限**：官方"Base64 编码后的字符串大小上限为 10 MB"；新增 `MAX_AUDIO_BASE64_BYTES = 10_000_000`，按 4/3 膨胀在**出网前**拦截并显式报错（8MB 原始 WAV 会超；240s≈7.68MB 在边缘）。
+- `stripBody` / 单轮纪律 / 链式降级不变。
+
+**二、Qwen 可选环（新形态 `dashscope-multimodal`）**
+- `POST {baseUrl}/services/aigc/multimodal-generation/generation`（例 `baseUrl=https://cn-beijing.maas.qianwenaiapi.com/api/v1`），`Authorization: Bearer $DASHSCOPE_API_KEY`，`X-DashScope-SSE: disable`。
+- 请求：`input.messages[].content[].input_audio.data`（data URL）+ `parameters.format/sample_rate`；响应：`output.sentence.text`（兜底 `output.text`；兼容 `output.choices[].message.content`）。
+- **投递方式警示**：官方 3.1 模型页示例只给公网 URL；同族 Qwen3-ASR 文档明确支持 Base64 Data URL，本实现按 data URL 发送——**§17-30 待 key 活测**；失败按红线 7 显式报错，链可降级。
+- 端点判定：按用户提供的官方页面（`platform.qianwenai.com` 文档站）处理；此前"聚合站不可生产"注记作废。
+- pet-probe `cordis.patch.yml` 已加该环（`apiKeyEnv: DASHSCOPE_API_KEY`）；未配 key 时该环显式报"未配置"，不静默。
+
+**三、文件与验证**
+- `package/src/stt.ts`（适配器 + 上限常量 + 形态清单）、`config.ts`（注释）、`api.ts`（未配置提示走 `STT_FORM_HINT`）。
+- `test/stt.test.mjs`：chat-audio 请求形状断言改为官方口径；+Base64 超限出网前拒绝；+Qwen 请求/响应/错误/链降级 4 条。
+- `tsc` 通过；`node --test pet-suite/test/` **102 passed / 0 failed**（原 98 + 4）。
+- 活宿主：MiMo 仍 402（余额问题，未变）；Qwen 待 `DASHSCOPE_API_KEY`（当前 `~/.dsh/.credentials.yaml` 只有 `APILING_API_KEY` / `XIAOMI_API_KEY`）。
+
 ### （待续）

@@ -8,9 +8,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
+  MAX_AUDIO_BASE64_BYTES,
   MAX_STT_BYTES,
   parseWavHeader,
   transcribeChatAudio,
+  transcribeDashscopeMultimodal,
   transcribeWhisper,
   SttChain,
 } from '../package/dist/stt.js'
@@ -55,7 +57,7 @@ test('parseWavHeader：非 WAV / 截断返回 null', () => {
 
 // ── openai-chat-audio 形态 ──────────────────────────────────────────────────
 
-const RING = { id: 'openai-chat-audio', baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'sk-test', model: 'mimo-v2.6-asr' }
+const RING = { id: 'openai-chat-audio', baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'sk-test', model: 'mimo-v2.5-asr' }
 
 function fakeFetch(responseBody, status = 200, capture = {}) {
   return async (url, options) => {
@@ -71,7 +73,7 @@ function fakeFetch(responseBody, status = 200, capture = {}) {
   }
 }
 
-test('transcribeChatAudio：请求形状 + 取 choices[0].message.content', async () => {
+test('transcribeChatAudio：对齐 MiMo 官方文档（仅 input_audio + asr_options）+ 取正文', async () => {
   const capture = {}
   const fetchImpl = fakeFetch({ choices: [{ message: { content: ' 你好呀 ' } }] }, 200, capture)
   const audio = { bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 }
@@ -79,11 +81,29 @@ test('transcribeChatAudio：请求形状 + 取 choices[0].message.content', asyn
   assert.equal(result.text, '你好呀') // 前后空白剥掉（单轮纯转写纪律：只要正文）
   assert.equal(capture.url, 'https://api.xiaomimimo.com/v1/chat/completions')
   assert.equal(capture.options.headers.Authorization, 'Bearer sk-test')
+  assert.equal(capture.body.model, 'mimo-v2.5-asr')
   assert.equal(capture.body.messages.length, 1) // 单轮：一条 user 消息，无历史
   assert.equal(capture.body.messages[0].role, 'user')
-  const block = capture.body.messages[0].content.find((b) => b.type === 'input_audio')
-  assert.equal(block.input_audio.format, 'wav')
-  assert.ok(block.input_audio.data.startsWith('data:audio/wav;base64,'))
+  const content = capture.body.messages[0].content
+  assert.equal(content.length, 1) // ASR 专用模型：只送音频，不送文字指令
+  assert.equal(content[0].type, 'input_audio')
+  assert.equal(content[0].input_audio.format, undefined) // 官方示例无 format 字段
+  assert.ok(content[0].input_audio.data.startsWith('data:audio/wav;base64,'))
+  assert.deepEqual(capture.body.asr_options, { language: 'auto' })
+})
+
+test('transcribeChatAudio：Base64 超过 10MB → 出网前显式拒绝', async () => {
+  let called = false
+  const fetchImpl = async () => {
+    called = true
+    throw new Error('不应被调用')
+  }
+  const bytes = new Uint8Array(MAX_AUDIO_BASE64_BYTES) // Base64 后 > 10MB
+  await assert.rejects(
+    () => transcribeChatAudio(RING, { bytes, format: 'wav', sampleRate: 16000 }, fetchImpl),
+    /Base64 超过上限/,
+  )
+  assert.equal(called, false)
 })
 
 test('transcribeChatAudio：空回复 → 显式空文本', async () => {
@@ -123,6 +143,56 @@ test('transcribeWhisper：multipart 上传 + 取 text 字段', async () => {
   assert.ok(capture.bodyText.includes('name="model"'))
 })
 
+// ── dashscope-multimodal（Qwen-Audio-3.1-ASR）────────────────────────────────
+
+const QWEN_RING = {
+  id: 'dashscope-multimodal',
+  baseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/api/v1',
+  apiKey: 'sk-qwen',
+  model: 'qwen-audio-3.1-asr-flash',
+}
+
+test('transcribeDashscopeMultimodal：DashScope 同步请求形状 + output.sentence.text', async () => {
+  const capture = {}
+  const fetchImpl = fakeFetch({ output: { sentence: { text: ' 千问转写 ' }, text: '千问转写' } }, 200, capture)
+  const result = await transcribeDashscopeMultimodal(
+    QWEN_RING,
+    { bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 },
+    fetchImpl,
+  )
+  assert.equal(result.text, '千问转写')
+  assert.equal(
+    capture.url,
+    'https://cn-beijing.maas.qianwenaiapi.com/api/v1/services/aigc/multimodal-generation/generation',
+  )
+  assert.equal(capture.options.headers.Authorization, 'Bearer sk-qwen')
+  assert.equal(capture.options.headers['X-DashScope-SSE'], 'disable')
+  assert.equal(capture.body.model, 'qwen-audio-3.1-asr-flash')
+  const block = capture.body.input.messages[0].content[0]
+  assert.equal(block.type, 'input_audio')
+  assert.ok(block.input_audio.data.startsWith('data:audio/wav;base64,'))
+  assert.deepEqual(capture.body.parameters, { format: 'wav', sample_rate: '16000' })
+})
+
+test('transcribeDashscopeMultimodal：output.text 兜底 + 非 200 显式错误', async () => {
+  const okFetch = fakeFetch({ output: { text: ' 兜底文本 ' } })
+  const ok = await transcribeDashscopeMultimodal(
+    QWEN_RING,
+    { bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 },
+    okFetch,
+  )
+  assert.equal(ok.text, '兜底文本')
+  await assert.rejects(
+    () =>
+      transcribeDashscopeMultimodal(
+        QWEN_RING,
+        { bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 },
+        fakeFetch({ error: { message: 'bad key' } }, 401),
+      ),
+    /STT 401（dashscope-multimodal）/,
+  )
+})
+
 // ── 链式降级 ────────────────────────────────────────────────────────────────
 
 test('SttChain：主环失败自动降级到备环', async () => {
@@ -139,6 +209,22 @@ test('SttChain：主环失败自动降级到备环', async () => {
   const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
   assert.equal(result.text, '备环成功')
   assert.equal(calls.length, 2)
+})
+
+test('SttChain：主环失败 → dashscope-multimodal 备环成功', async () => {
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(String(url))
+    if (calls.length === 1) {
+      return { ok: false, status: 500, json: async () => ({}), text: async () => '{}' }
+    }
+    return { ok: true, status: 200, json: async () => ({ output: { text: '千问备环成功' } }), text: async () => '{}' }
+  }
+  const chain = new SttChain([RING, QWEN_RING], fetchImpl)
+  const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
+  assert.equal(result.text, '千问备环成功')
+  assert.equal(calls.length, 2)
+  assert.ok(calls[1].includes('/services/aigc/multimodal-generation/generation'))
 })
 
 test('SttChain：全链失败 → 聚合显式错误', async () => {

@@ -35,7 +35,7 @@ import {
   validateAttachmentRefs,
   validateAttachmentUpload,
 } from './model.js'
-import { MAX_STT_BYTES, SttChain, parseWavHeader } from './stt.js'
+import { MAX_STT_BYTES, STT_FORM_HINT, SttChain, parseWavHeader } from './stt.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -334,7 +334,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
       if (cfg.sttChain.length === 0) {
         // 未配置 = 用户可修复的配置态，与供应商失败（502）分开报（红线 7）
-        return sendError(res, 503, 'stt-unavailable', 'STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
+        return sendError(res, 503, 'stt-unavailable', `STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
       }
       // D25：会话所属档的 D22 闸门（给了 session_id 且能映射到档时才判）
       let gatedSlot: string | null = null
@@ -383,7 +383,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       const info = parseWavHeader(new Uint8Array(decoded))
       if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
       if (cfg.sttChain.length === 0) {
-        return sendError(res, 503, 'stt-unavailable', 'STT 未配置：设置页里配置至少一个识别供应商（openai-chat-audio / whisper-transcriptions）')
+        return sendError(res, 503, 'stt-unavailable', `STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
       }
 
       const entry = entryOfSessionFromStore(voiceId, deps.store)

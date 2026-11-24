@@ -18,7 +18,7 @@ export interface ChannelKnobs {
 }
 
 export interface SttRingBinding {
-  /** 形态 id（§11.3）：'openai-chat-audio'（主）| 'whisper-transcriptions'（备）。 */
+  /** 形态 id（§11.3）：'openai-chat-audio' | 'whisper-transcriptions' | 'dashscope-multimodal'。 */
   id: string
   baseUrl: string
   apiKey: string
@@ -37,8 +37,10 @@ export interface CoreConfig {
   /** D20：聊天 provider 链（有序，链首 = 默认）。元素 = {provider, model}。 */
   chatChain: ModelBinding[]
   /** D20：STT 供应商链（有序，不随档）。M3.3 接实现：openai-chat-audio 主形态
-   *  （MiMo ASR 首发，§17-24 活测待 key）；duet realtime_v2 已实测否决（§17-23：
-   *  无用户转写下行）。apiKey 是凭据，明文存插件配置（与 chatChain 同信任边界）。 */
+   *  （MiMo ASR 首发，§17-24 活测待余额）；duet realtime_v2 已实测否决（§17-23：
+   *  无用户转写下行）。2026-11-24 增 dashscope-multimodal（Qwen-Audio-3.1-ASR，
+   *  千问AI平台；§17-30 活测待 key）。apiKey 是凭据，明文存插件配置（与
+   *  chatChain 同信任边界）。 */
   sttChain: SttRingBinding[]
   /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。 */
   channelDefaults: Record<string, ChannelKnobs>
