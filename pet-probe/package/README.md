@@ -29,16 +29,19 @@ M0 只读探针插件（鲸鱼娘 × DSH 多通道，见 `docs/DEVELOPMENT.md` �
 | `pageLimit` | `200` | 单次分页上限（请求缺省页大小 50） |
 | `textCap` / `toolTextCap` | `4000` / `1000` | 每条消息 / 工具结果文本截断 |
 
-## 安装（desktop profile，link 方式，与 `@dsh-pet/bridge` 同款）
+## 安装（web profile，link 方式，与 `@dsh-pet/bridge` 同款）
+
+> 2026-11-24 最终口径：Windows/Linux 统一 `dsh web`，**DSH 桌面端不纳入本项目**。
+> 开发/验收宿主用 `pet-probe` profile，生产用 `web` profile；**不要装进 desktop profile**。
 
 1. profile `package.json`：`dsh.profile.bundles` 追加 `"dsh-pet-probe"`；`dependencies` 追加
    `"dsh-pet-probe": "link:F:/code/鲸鱼娘/pet-probe/package"`；
 2. profile 目录 `pnpm install`；
-3. 重启 DSH 桌面端（Electron 独占管理 desktop profile，CLI 拒绝代启）。
+3. 重启该 profile 的 `dsh web` 宿主（CLI: `dsh --profile <name> web`）。
 
 ## 卸载
 
-删除上述两行 + `pnpm install`，重启桌面端即整体消失；插件不落任何存储、不改 profile 其它行。
+删除上述两行 + `pnpm install`，重启该 profile 的 `dsh web` 宿主即整体消失；插件不落任何存储、不改 profile 其它行。
 
 ## 实测记录（2026-11-22，standalone pet-probe profile，DSH 0.2.2-rc.5 CLI）
 
@@ -49,9 +52,13 @@ M0 只读探针插件（鲸鱼娘 × DSH 多通道，见 `docs/DEVELOPMENT.md` �
 - ✅ **§17-18 fence/token**：未认证 curl（loopback 与 LAN IP 均）→ **401**（`ctx.connection.requestRejection` 行为 = Connection 的浏览器会话认证）；`GET /?token=<启动令牌>` → 303 发 cookie（`dsh-auth-*`，HttpOnly）→ 带 cookie 全通。
 - ✅ **§17-17 LAN 绑定**：`dsh --profile pet-probe --host 192.168.1.141 --trusted-host 192.168.1.141` 成功监听 LAN，启动行自带明文 HTTP 告警；LAN IP 访问 health 200 / 未认证 401 / 带 cookie 200。**`dsh web` 独立启动**已实证（CLI 直接起，非 Electron 子进程）。
 - 已知小瑕疵：`titleSource` 恒 null（`readTitleSnapshots` 返回的快照里未见 `source` 键，待核形状）；不影响功能。
-- 注意：desktop profile 被 Electron 独占（CLI 报 "managed exclusively by the Electron application"），bundle/依赖改动需重启桌面端生效。
+- 注意（历史）：desktop profile 被 Electron 独占（CLI 报 "managed exclusively by the Electron application"），bundle/依赖改动需重启桌面端生效。**2026-11-24 起桌面端出局，此条仅作 §17-18 证据保留。**
 
-## 实测记录（2026-11-22 续：desktop profile + 浏览器验收）
+## 实测记录（2026-11-22 续：desktop profile + 浏览器验收，**desktop 部分为历史证据**）
+
+> 2026-11-24 最终裁定：Windows/Linux 统一 `dsh web`，DSH 桌面端不纳入本项目。
+> 下面的 desktop profile 加载记录只证明 §17-18「dsh web 不能服务 desktop profile」，
+> 不再是部署路径。
 
 - ✅ **desktop profile 加载成功**（用户重启桌面端后）：`/pet/v1/health` 在桌面宿主端口应答 200（`sessionQuery:true`，Electron 内嵌 Node v24.21.0）；未认证 `/pet/v1/sessions` → 401，与 standalone 行为一致。注意：桌面宿主单进程（PID 7096）有**三个** webServer 监听口（62082/62084/62085），探针路由在三者上均可访问——cordis fiber 随 webServer 实例 fork，`register` 逐实例生效。
 - ✅ **浏览器验收（standalone 宿主，真实浏览器）**：`GET /?token=<启动令牌>` 登录 → 303 → cookie → `/pet/v1/sessions` 列出 8 会话（含标题「录音文件处理」）→ `/sessions/{id}/messages?limit=3` 显示真实对话 JSON（counts total:70 / user:16 / assistant:25 / tool:26）。

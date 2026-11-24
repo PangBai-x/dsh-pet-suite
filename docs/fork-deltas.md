@@ -537,7 +537,11 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 - `tsc` 通过；`node --test pet-suite/test/` **102 passed / 0 failed**（原 98 + 4）。
 - 活宿主：MiMo 仍 402（余额问题，未变）；Qwen 待 `DASHSCOPE_API_KEY`（当前 `~/.dsh/.credentials.yaml` 只有 `APILING_API_KEY` / `XIAOMI_API_KEY`）。
 
-### D40 · 部署形态落定 + pet-suite 装进 Windows 桌面 profile（2026-11-24）
+### D40 · 部署形态落定 + pet-suite 装进 Windows 桌面 profile（2026-11-24，**已被 D41 取代**）
+
+> **历史记录 / 已作废**：本条的「Windows = DSH 桌面端」结论在当日被用户推翻——
+> 统一只走 `dsh web`，DSH 桌面端不纳入本项目。desktop profile 的 pet-suite
+> 集成已**完整回退**（见 D41）。保留本条仅作决策轨迹，不得据此部署。
 
 **用户口径（2026-11-24）**：Windows 部署默认走 DSH 桌面端；Linux 才是 `dsh web`。开发期两端都要测；Windows 形态不再依赖另起 `:3080` 的 web 宿主。
 
@@ -555,5 +559,73 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 **注意**：
 - pet-suite 的 store 在 `~/.dsh/pet-suite/`，pet-probe 与 desktop 共用；生产只应有一个宿主在跑，避免双写。
 - `localToken=whale-dev-token` 是本机开发值；上服务器前必须换（D14）。
+
+### D41 · 统一 `dsh web`：DSH 桌面端整体出局 + 双支持折衷清理（2026-11-24，vendor whale.6）
+
+> **vendor commit**：见 vendor 仓库 main（whale.6 提交）；前置 = D40（已作废）。
+> **用户最终口径**：「算了，不再考虑桌面端了，统一都只走 dsh web……即便装了桌面端
+> 也不影响桌宠这一套系统，win、linux 都只考虑 dsh web……已经实现的功能看有没有
+> 为了同时兼顾 web 端和桌面端做考虑而设计的，或为了这个设计放弃了更好的路线的，
+> 给优化一下，让项目性能更好。还未实现的也不要再考虑 dsh 桌面端了」。
+
+**一、desktop profile 完整回退（本机，不在工作区 git）**
+- `~/.dsh/profiles/desktop` 的 `package.json` / `cordis.patch.yml` / `pnpm-lock.yaml`
+  从 `.bak-2026-11-24` 恢复；`node_modules/dsh-pet-suite` 链接删除；构建产物核验
+  `pet-suite-core` 计数 0（桌面端 bundle 不再含 pet-suite）。
+- 结论：桌面端即使装着、在跑，也与桌宠系统零交集（不装插件、不探测端口、不拉起、
+  不终止）。
+
+**二、vendor 去桌面端（10 个产品文件 + 文档/测试）**
+- `pet/harness_launcher.py`：删除 `desktop` 目标与全部配套——注册表安装探测
+  （`_strip_icon_index` / `_desktop_exe_from_registry` / `_display_name_matches`）、
+  进程枚举（`desktop_processes` / `desktop_process_running`）、`_spawn_desktop`、
+  `_SELF_LAUNCHED_KIND`（kind=desktop 的「只登记不杀」分支）、`unsupported` 状态、
+  桌面端 GUI 气泡/错误文案。`LAUNCH_TARGETS = ("auto","service","web")`；存量
+  `desktop` 在归一化时回退 auto（= service）。`launch_harness`/`launch_harness_gui`/
+  `restart_harness` 文档与消息同步。
+- `pet/app.py`：菜单删「启动桌面端界面」；自启 docstring/注释去掉桌面端分支。
+- `pet/context_menus/shared.py`：右键子菜单删桌面端启动项（启动只剩 web）。
+- `pet/config.py`：`harness_launch_target` 白名单只剩 auto/service/web。
+- `pet/settings_pet_controls.py`：两句平台分流文案合并为单一 `HARNESS_TARGET_HINT`
+  （不再提桌面端）；`harness_target_hint()` 去参数。
+- `pet/modern_settings_dialog.py`：下拉删「桌面端界面」、去能力位置灰与 tooltip；
+  存量 desktop 显示/保存两处回落 auto；「随桌宠启动」行说明去掉桌面端句子。
+- `pet/settings_widgets.py`：置灰项注释去桌面端举例。
+- `pet/agent_link/dsh_state.py`：端口候选 `{3080, 38080, 19387}` → `{3080, 38080}`。
+- `pet/agent_link/__init__.py`：`_probe_online` 删桌面端进程在线旁路；
+  `_real_profiles()` 排除 `desktop` profile（桥接安装/卸载不碰桌面端）。
+- `pet/__init__.py`：`4.4.0-whale.6`。
+
+**三、性能/路线优化（用户要求逐项审查）**
+1. **在线探活少一次 TCP 连接**：每次探活不再连 19387；Windows 关闭端口的回环连接
+   可能耗 ~250ms，本轮直接把候选从 3 个减到 2 个（探活本就在 worker 线程，不卡 GUI，
+   但降低周期占用与日志噪音）。
+2. **桥接安装面收窄**：装/卸 `@dsh-pet/bridge` 不再枚举 desktop profile，也不再对
+   它跑 pnpm（每次安装少一次真实包管理器调用与 package.json 写入；且绝不改动
+   桌面端 profile）。
+3. **启动路径去双目标**：`auto` 不再保留「检测桌面端安装/进程」的历史分支，
+   枚举注册表/进程的 OS 调用彻底消失；`launch_harness` 少一个不可达分支，
+   路径更短、失败语义更单一（只有 not-found/error）。
+4. **部署单宿主**：Windows/Linux 都只跑 `dsh web`；一个 store（`~/.dsh/pet-suite/`）
+   只有一个写者，删掉「probe 与 desktop 双写」风险；手机/PC 浏览器同源会话天然
+   不丢（不再需要 mobile UI 作为 Windows 浏览器口）。
+5. **已实现功能复审**：pet-suite 源码无任何 desktop/19387 分支；Web 🎤（D35）本就
+   按浏览器同源 cookie 设计，桌面端出局后不再需要为 Electron secure scheme 做
+   额外适配（§17-18 的待验项直接删除）。未实现项（M4 TTS 等）一律按 `dsh web`
+   单宿主设计。
+
+**四、测试与文档**
+- 测试：`test_harness_launcher` / `test_harness_ownership` / `test_harness_lifecycle`
+  删桌面端用例并新增「desktop 回落 service / 菜单只剩三项」；`test_dsh_state` /
+  `test_agent_link_subtraction` 钉 19387 不再探测；`test_agent_link` 钉 desktop
+  profile 被排除；`test_requested_regressions` 改「桌面端项删除 + 存量回落」；
+  `test_config_schema` 把 desktop 列入非法值回落；其余 monkeypatch 清理。
+- 文档：设计稿 D14/§17-17/D26（已写）、DEVELOPMENT §0/事实表、部署教程 v0.3、
+  AGENTS 状态行；D40 标记作废；PR 报告与 INDEX 见
+  `docs/PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md`。
+- 证据：ruff 全绿；全量 pytest 拆分跑法 **8661 passed / 16 skipped（20m14s）+
+  `test_chat_themes` 20 passed = 8681 passed / 0 failed**（首轮 28 条 localhost
+  失败为本机 `http_proxy` 污染，另 1 条漏改菜单断言已同步）；受影响面逐组见
+  `docs/PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md`。
 
 ### （待续）

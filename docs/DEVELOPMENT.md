@@ -15,7 +15,7 @@
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是追加式台账，只看**尾部最新条目**（头部说明 + 历史条目按需）；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本文 §0 快照与 §8 里程碑表，细节再下钻。
 
-**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧；2026-11-24 M3.3 桌宠侧）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 语音两端完成（2026-11-23/24，D33 插件侧 + D34 桌宠侧 `v4.4.0-whale.4`）**：§17-23 duet 探针否决出局 → `stt.ts` 主备链（openai-chat-audio / whisper-transcriptions）+ `/pet/v1/stt` + `/voice`（D22 stt 闸门）+ 桌宠 `voice_input.py`（状态机/`QAudioSource` 录音/控制器）+ `send_voice` + **F9/F10/F11 裸 F 区热键**（`hotkey_spec` 放行 F1..F24）+ `voice_input` 功能门 + 录音期间 chime 静音；插件 98/98、vendor 受影响面 286 绿、活宿主 503 语义实测。**M3.4 Web 语音按钮完成（D35）**；**M3.3 凭据解析修正（D36，2026-11-24）**：`apiKeyEnv` → DSH 凭据文件兜底 + ESM 禁 `require`，活宿主 MiMo 由 401 变 **402 insufficient_balance**（key 已送达，账户无余额，§17-24）；**语音交互改版（D37/D38，whale.5）**：F9 录音中再按 = 取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、**录音上限可调（默认 60s，10–240s）且到上限整段取消丢弃**；Web 按钮录音中出 ✕ 取消、到上限同样整段取消。**STT 供应商扩展（2026-11-24，D39）**：MiMo 官方文档对齐（`mimo-v2.5-asr`、请求只放 `input_audio` + `asr_options.language`、Base64 10MB 出网前拦截）+ 新增 `dashscope-multimodal` 可选环（Qwen-Audio-3.1-ASR，插件 102/102 绿；pet-probe `sttChain` 已加，待 `DASHSCOPE_API_KEY` 活测，§17-30）。**当前任务 = M3 收尾（桌面端重启验证 pet-suite/🎤 装载 + 带窗实机麦克风/热键点按 + 四窗并行压测）→ M4 tts row**；真实麦克风/吞键实机点按随 M3 验收（§17-20）；MiMo 识别质量待用户充值（§17-24）。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**部署形态已定（D14/§17-17，2026-11-24）**：**Windows=桌面版（profile=`desktop`，pet-suite 已写入该 profile，重启生效；手机访问走 mobile UI）**；**Linux=`dsh web`（web profile + systemd）**；`dsh web` 不能服务 desktop profile（不变），开发期两端都测（`pet-probe` 作 web 宿主）。；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
+**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧；2026-11-24 M3.3 桌宠侧 + D41 桌面端出局）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 语音两端完成（2026-11-23/24，D33 插件侧 + D34 桌宠侧 `v4.4.0-whale.4`）**：§17-23 duet 探针否决出局 → `stt.ts` 主备链（openai-chat-audio / whisper-transcriptions）+ `/pet/v1/stt` + `/voice`（D22 stt 闸门）+ 桌宠 `voice_input.py`（状态机/`QAudioSource` 录音/控制器）+ `send_voice` + **F9/F10/F11 裸 F 区热键**（`hotkey_spec` 放行 F1..F24）+ `voice_input` 功能门 + 录音期间 chime 静音；插件 98/98、vendor 受影响面 286 绿、活宿主 503 语义实测。**M3.4 Web 语音按钮完成（D35）**；**M3.3 凭据解析修正（D36，2026-11-24）**：`apiKeyEnv` → DSH 凭据文件兜底 + ESM 禁 `require`，活宿主 MiMo 由 401 变 **402 insufficient_balance**（key 已送达，账户无余额，§17-24）；**语音交互改版（D37/D38，whale.5）**：F9 录音中再按 = 取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、**录音上限可调（默认 60s，10–240s）且到上限整段取消丢弃**；Web 按钮录音中出 ✕ 取消、到上限同样整段取消。**STT 供应商扩展（2026-11-24，D39）**：MiMo 官方文档对齐（`mimo-v2.5-asr`、请求只放 `input_audio` + `asr_options.language`、Base64 10MB 出网前拦截）+ 新增 `dashscope-multimodal` 可选环（Qwen-Audio-3.1-ASR，插件 102/102 绿；pet-probe `sttChain` 已加，待 `DASHSCOPE_API_KEY` 活测，§17-30）。**当前任务 = M3 收尾（web 宿主 pet-suite/🎤 验证 + 带窗实机麦克风/热键点按 + 四窗并行压测）→ M4 tts row**；真实麦克风/吞键实机点按随 M3 验收（§17-20）；MiMo 识别质量待用户充值（§17-24）。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**部署形态已定（D14/§17-17/D41，2026-11-24 最终）**：**Windows/Linux 统一 `dsh web`**（web profile + 常驻服务，Windows 可由桌宠拉起/任务计划），**桌面端不纳入**（不装 pet-suite、不探测其端口；本机 desktop profile 已恢复原状；vendor whale.6 已删除启动目标/探测/菜单/设置项，探活候选只剩 3080/38080）；手机/PC 浏览器同一会话（服务端会话）；开发/验收唯一宿主 = `pet-probe`。部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.3）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
 
 ---
 
@@ -63,7 +63,7 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 ```
 
 [fork-deltas.md](fork-deltas.md) 已建（2026-11-23 首条 = D27 音乐摘除；改 vendor/ 每笔必记）。
-实测 profile：**Windows 目标 = `desktop`（pet-suite 已装，D40；重启桌面端生效）**；web 开发宿主 = `~/.dsh/profiles/pet-probe/`（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；
+实测 profile：**统一 web 宿主 = `~/.dsh/profiles/pet-probe/`**（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；Windows/Linux 部署同样走 web profile；desktop profile 不装 pet-suite）。
 启动：`npx -y @deepseek-ai/dsh --profile pet-probe --no-open`——provider key（`APILING_API_KEY`）在
 `~/.dsh/.credentials.yaml` 全局层，宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
 STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHSCOPE_API_KEY`（未存，§17-30）。
@@ -87,13 +87,13 @@ STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHS
 | **桌宠素材** | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`（1.5 GB，`2.0.0-base-640x360` + `frameseq`） | ✓ 完整 | M2 渲染 |
 | winget | 可用 | PATH | 补装 Python/ffmpeg |
 
-**DSH desktop profile 已装 bundles**（读自 `profiles/desktop/package.json`）：
-`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@xrn1997/dsh-session-delete 0.9.0`、`dsh-mobile-plugin 0.5.96`、`dsh-ops 0.5.5`、`dshmarket 1.75.0`、`dsh-win-pwsh7`、**`@dsh-pet/bridge`**（link 到桌宠安装目录 `E:\...\_internal\integrations\dsh-pet-bridge`）。
+**DSH desktop profile 已装 bundles（历史记录，2026-11-24 起不纳入本项目）**（读自 `profiles/desktop/package.json`）：
+`@deepseek-ai/dsh-base`、`@deepseek-ai/dsh-web-app`、`@xrn1997/dsh-session-delete 0.9.0`、`dsh-mobile-plugin 0.5.96`、`dsh-ops 0.5.5`、`dshmarket 1.75.0`、`dsh-win-pwsh7`、**`@dsh-pet/bridge`**（link 到桌宠安装目录 `E:\...\_internal\integrations\dsh-pet-bridge`；该 profile 的 pet-suite 集成已于 2026-11-24 完整回退，桥也不应再装——`_real_profiles()` 已排除 desktop）。
 
 > 三条重要的现成证据（对应设计稿 §17）：
 > ① patch 层（`cordis.patch.yml`）已使用 `agent-default-model` + `reasoningEffort: high` —— 证明 `reasoningEffort` 配置键在 0.2.2-rc.5 上真实可用（§17-15）；
 > ② `@dsh-pet/bridge` 已随桌宠链接进 profile —— 它的源码既在桌宠安装目录，也在 `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/`，core 的 SSE 状态事件要复刻什么，读它的发射逻辑即可（§17 状态通道）。
-> ③ host 是桌面端 Electron 的**子进程**、无系统服务/计划任务、全部端口绑 `127.0.0.1`（2026-11-21 实测）—— 桌面端退出即全下线、跨机不可达；独立常驻（`dsh web`）与 LAN 绑定是 §17-17/18 的验证项。
+> ③ host 是桌面端 Electron 的**子进程**、无系统服务/计划任务、全部端口绑 `127.0.0.1`（2026-11-21 实测，**历史证据**；桌面端已于 2026-11-24 出局）—— 桌面端退出即全下线、跨机不可达；独立常驻（`dsh web`）与 LAN 绑定是 §17-17/18 的验证项。
 
 **360 安全卫士干扰（2026-11-23 实测，M3 轮）**：本机 360 会对 AI 助手的部分工具调用弹窗（触发面：`taskkill -F` 强杀进程树、`npx`/node 起宿主监听端口、pnpm 写 profile 目录等），**60 秒内无人确认即自动阻止**——用户不在电脑前时表现为"一次性、莫名失败/超时"。AI 助手对策：①失败先原样重试一次再深入诊断（一次性失败优先怀疑拦截，持续性失败才是代码 bug）；②高危强杀/重启宿主类操作合并、减少次数；③长效解 = 用户把 `F:\code\鲸鱼娘` 工作区 + node/python/DSH 进程加入 360 白名单（信任区）。
 
@@ -236,7 +236,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 14 | 单轮裁剪工具表 | ✅ **M2.2 修订实证（2026-11-23）**：同 #4（M1 版"未知工具名会 throw 已包显式日志"只防了崩溃没防裸奔——日志经 ctx.logger 不可见，红线 7 形同虚设；现在交集 + fail-closed + `/pet/v1/debug/bindings` 的 `appliedToolAllow` 观测面） | 同 #4 |
 | 15 | `reasoningEffort` 各适配器取值 | 🔗✅ 已佐证 | 本机 patch 层在用（§3.1）；仅剩"不支持时回退"待验 |
 | 16 | 图片/视频消息限制 | ⚠️ M5/M3 实测 | 官方 Bot 富媒体上限 |
-| 17 | 部署形态：**Windows=桌面版 / Linux=dsh web（2026-11-24 用户裁定）** | ✅ **已裁定（D14/§17-17）**：Windows 桌面 profile（Electron，autologon；pet-suite 装进 `desktop`；手机访问走 mobile UI）；Linux `dsh web` web profile + systemd。desktop profile 被 Electron 独占（事实 18）→ `dsh web` 不服务它；开发期两端都测 | 设计稿 §17-17/D14 + 服务器部署教程 v0.2 |
+| 17 | 部署形态：**Windows/Linux 统一 `dsh web`（2026-11-24 最终裁定）** | ✅ **已裁定（D14/§17-17/D41）**：web profile + 常驻服务（Windows：NSSM/任务计划/桌宠拉起；Linux：systemd）；pet-suite 装进该 web profile（开发/验收宿主 = `pet-probe`）。**DSH 桌面端不纳入本项目**（不装插件、不探测端口、不拉起/终止；桌面端装了也不影响桌宠系统）。`dsh web` 不能服务 desktop profile（事实 18）→ 桌面端彻底出局；手机/PC 浏览器打开同一 Web GUI（服务端会话） | 设计稿 §17-17/D14/D41 + 服务器部署教程 v0.3 |
 | 18 | webserver 绑定 LAN + token 分发 | ✅ **M0 实证完成（2026-11-22）**：`--host <LAN-IP> --trusted-host <LAN-IP>` 绑定成功（自带明文 HTTP 告警）；逐路由 `ctx.connection.requestRejection` 未认证 → 401（desktop 宿主与 standalone 一致）；`GET /?token=<启动令牌>` 303 发 HttpOnly cookie（`dsh-auth-*`）→ 带 cookie 全通；真实浏览器全链路 + **第二台设备（手机，家庭 LAN）实测通过**。health 设为免认证存活口。**发现：形态甲（桌面端）无浏览器登录面**——桌面宿主不暴露带 token 的启动 URL（launchToken 为 BrowserAuth 私有），浏览器口=mobile 插件设备密钥，与 D14 复审一致；跨机浏览器路径走形态乙（`dsh web`） | `pet-probe/package/README.md` 实测记录 |
 | 19 | WinServer + 组网端到端 | ⚠️ 部署期实测 | DSH 装 WinServer（已确认）+ Tailscale + 桌宠/手机全链路 |
 | 20 | 语音输入（D17）：QtMultimedia 打包收集、独占全屏下热键与麦克风 | ⚠️ M3 实测 | 打包实验 + 游戏实测（设计稿 §17-20） |
