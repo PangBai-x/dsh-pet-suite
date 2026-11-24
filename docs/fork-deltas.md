@@ -537,4 +537,23 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 - `tsc` 通过；`node --test pet-suite/test/` **102 passed / 0 failed**（原 98 + 4）。
 - 活宿主：MiMo 仍 402（余额问题，未变）；Qwen 待 `DASHSCOPE_API_KEY`（当前 `~/.dsh/.credentials.yaml` 只有 `APILING_API_KEY` / `XIAOMI_API_KEY`）。
 
+### D40 · 部署形态落定 + pet-suite 装进 Windows 桌面 profile（2026-11-24）
+
+**用户口径（2026-11-24）**：Windows 部署默认走 DSH 桌面端；Linux 才是 `dsh web`。开发期两端都要测；Windows 形态不再依赖另起 `:3080` 的 web 宿主。
+
+**结论（同步设计稿 D14 / §17-17 / D26、DEVELOPMENT §0、服务器部署教程 v0.2）**：
+- Windows = 桌面版（甲）：`profile=desktop`，autologon + 自启，pet-suite 装进该 profile；桌面 GUI 即主脑界面；手机访问走 mobile UI。
+- Linux = `dsh web`（乙）：web profile + systemd；插件装进该 profile。
+- `dsh web` 仍不能服务 desktop profile（§17-18 不变）；`pet-probe` 保留为 web 宿主开发替身。
+
+**桌面 profile 改动（不在工作区 git，已备份）**：
+- `C:\Users\<用户名>\.dsh\profiles\desktop\package.json`：bundles 增 `dsh-pet-suite`；dependencies 增 `link:F:/code/鲸鱼娘/pet-suite/package`。
+- 同目录 `cordis.patch.yml`：新增 `- id: pet-suite-core` 覆盖层（workspace=`default-workspace`、chatChain=`apiling/deepseek-v4.1-flash`、`localToken=whale-dev-token`、sttChain=MiMo 主 + Qwen 备）。
+- `pnpm install` 成功（lock 仅新增 pet-suite link）；备份文件：`package.json.bak-2026-11-24`、`cordis.patch.yml.bak-2026-11-24`、`pnpm-lock.yaml.bak-2026-11-24`。
+- **重启桌面端后生效**；重启后验证：🎤 是否出现在桌面 GUI、Electron `dsh-app` secure scheme 下 `getUserMedia` 是否可用、`/pet/v1` 是否随桌面 host 服务。
+
+**注意**：
+- pet-suite 的 store 在 `~/.dsh/pet-suite/`，pet-probe 与 desktop 共用；生产只应有一个宿主在跑，避免双写。
+- `localToken=whale-dev-token` 是本机开发值；上服务器前必须换（D14）。
+
 ### （待续）
