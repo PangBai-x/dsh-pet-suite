@@ -370,7 +370,8 @@ PyInstaller 产物中的收集（§17-20）已由既有 `--collect-all PySide6.Q
   组件：🎤 → `getUserMedia` → `MediaRecorder` → `decodeAudioData` +
   `OfflineAudioContext` 重采样 16k → WAV → `POST /pet/v1/stt`（带 `session_id`）
   → `inputActions.insertText(text, captureInsertion())` **填入草稿不自动发送**
-  （冲突返回 false → 显式提示）；60s 上限自动停；权限拒绝/设备缺失/识别失败
+  （冲突返回 false → 显式提示）；60s 上限自动停（**D38/whale.5 改：录音中 ✕
+  取消 + 到上限整段取消丢弃**）；权限拒绝/设备缺失/识别失败
   全部显式显示（红线 7）；Esc/切页/卸载释放录音。
 - `api.ts`：
   - `GET /pet/v1/client/wav.mjs`——浏览器半的静态资产（固定路径、无用户输入、
@@ -442,5 +443,75 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
   127.0.0.1 请求劫持成 503）。
 
 **待用户**：MiMo 充值后跑 §17-24 余项（中文短音频效果/延迟/上限/价格口径）。
+
+### D37 · 语音输入交互改版：F9 取消 + 发送判定结束 + 气泡常驻 + 上限可调（2026-11-24，vendor whale.5）
+
+> **vendor commit**：见 vendor 仓库 main（whale.5 提交）；前置 = D34（whale.4 语音输入）
+
+**用户口径（2026-11-24 带窗实测后）**：F9 第一次 = 开始录音；录音中再按 F9 =
+**取消并直接丢弃**（不再是停止）；结束录音由 F10/F11 判定——发送键在原行为前
+**多一步结束录音**；录音期间桌宠气泡不消失；60 秒上限是建议不是写死 → 做成
+**可调设置**（默认 60，10–240 秒）。
+
+**内容**（vendor 6 文件 + 3 测试文件）：
+
+- `pet/voice_input.py`：
+  - 状态机：`toggle` 在 RECORDING → **IDLE + "cancel"**；`send`/`capture_send`
+    在 RECORDING → "stop_send"/"stop_capture_send"（控制器先停录音收 wav 再发）。
+    PENDING（仅发送失败保留，可重试）语义保留：F9 = 重新录，上段丢弃。
+  - 录音器新增 `cancel()`：停设备、丢字节、**不发 stopped**、恢复 TTS 暂停钩子；
+    `shutdown()` 改走 cancel（退出不再空发 wav）；**到上限走 cancel + `auto_cancelled`
+    信号（整段丢弃，不截断、不进待发送）**。
+  - 控制器：发送前 `_finish_recording_for_send()`（同步收 wav；设备失败中止）；
+    `bubble_hold` 注入，开始录音提示走常驻气泡；`_on_recorder_auto_cancelled`
+    回 idle + 显式气泡（含实际上限值）。
+- `pet/app.py`：`_voice_bubble_hold()`（时长 = 上限 + 5s，覆盖整段录音；
+  取消/发送/上限提示由普通气泡替换收尾）；三热键 docstring 同步。
+- `pet/settings_hotkeys.py`：三条 hint 同步（F9 取消、发送键结束录音；
+  无黑话、copy lint 口径）；新增「录音上限」SpinBox 行（`voiceMaxSecondsSpin`，
+  10–240 秒、默认 60、统一保存链）。
+- `pet/config.py`：新键 `voice_input_max_seconds`（默认 60；白名单 + 归一化 +
+  `set()` 夹紧 10–240；240s×32KB/s≈7.68MB 留余量给插件 `MAX_STT_BYTES=8MB`）。
+- `pet/app.py`：控制器 `max_seconds` 读配置；气泡常驻时长 = 配置上限 + 5s；
+  外部保存链热更新上限（`_apply_external_config_change` → `set_max_seconds`，
+  下次录音生效）。
+- `pet/voice_input.py` 补充：录音提示写实际配置值（"最长 N 秒"，不写死 60）；
+  `VoiceRecorder` / `VoiceInputController` 增 `set_max_seconds()`（设置变更后
+  下次录音生效，不打断当前录音）。
+- `pet/features.py`：功能卡片描述同步（F9 开始/再按取消；发送键结束录音；
+  去实现术语）。
+- `tests/test_voice_input.py`：状态机改版 4 条重写；录音器 +2（cancel 丢弃/幂等、
+  到上限整段取消）；控制器 +13（F10/F11 录音中结束并发送、F9 取消、常驻气泡、
+  配置上限写提示、到上限取消丢弃→发送键无事可做、覆盖重录、发送中守卫）。
+- `tests/test_config_schema.py` / `tests/test_hotkeys.py`：快照 + 新键；默认/
+  脏值/越界/set 归一化 6 条；行装配默认 60、保存 120 落盘。
+- `pet/__init__.py`：`4.4.0-whale.5`。
+
+**验证**：
+- `tests/test_voice_input.py` **28 passed**；受影响面（voice_input/hotkeys/
+  feature_modules_gating/features/settings_features/config_schema/
+  settings_copy_lint/settings_default_marks/settings_page_guide）**347 passed**；
+  ruff 全绿。
+- 全量 pytest 拆分跑法：**8674 passed / 16 skipped（19m25s）+ test_chat_themes 20 passed
+  = 8694 passed / 0 failed**（先清空 shell 代理变量；首轮 27 条 localhost 失败已
+  复跑确认为 `http_proxy` 污染 fake HTTP 服务）。
+- 带窗实机（真实麦克风/吞键）仍待用户按 §17-20 点按。
+
+### D38 · Web 语音按钮：✕ 取消 + 到上限整段取消（2026-11-24，pet-suite 浏览器半）
+
+**用户口径**：DSH Web 的麦克风按钮录音时，旁边多一个 ✕ 可取消；**超过上限不要
+截断丢弃，直接取消本次整段丢弃**。
+
+- `client/voice.mjs`：录音中渲染 `✕`（`data-pet-voice-cancel`）按钮；点击 =
+  `cleanup()` + 回 idle（**丢弃录音、不转写、不发 `/pet/v1/stt`**）。麦克风键
+  行为不变（停止并转写）。
+- **到 60s 上限 = 整段取消**：定时器回调改为走同一条取消路径（不 stop/不转写/
+  不发请求），`role="status"` 显式显示「录音超过上限（60 秒），已取消并丢弃」。
+- 验证：`node --test` 98/98 不受影响（纯 UI 变更）；真浏览器（pet-probe `:3080`，
+  `getUserMedia`/`MediaRecorder` 替身 + 加速 60s 定时器）实测：
+  ① 手动 ✕ → 取消按钮消失、回 "🎤"、fetch 0、无错误文案；
+  ② 到上限 → 同样回 "🎤"、fetch 0（未发 STT）、状态行原文显示上限取消；
+  ③ 手动取消不误报（`onClick` 包一层，避免事件对象当 notice 参数）。
+  真实麦克风全链路仍待带窗实机。
 
 ### （待续）

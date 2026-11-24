@@ -4,10 +4,12 @@
  * 形态（与 dsh-duet 的 client 半同款：纯 JS + window.__ModuleLoader__，无构建链）：
  * - 注册插槽 `conversation.input.activity`（模型选择器与发送按钮之间）；
  * - 点击 → `getUserMedia` 录音 → 停止 → 重采样到 16k 单声道 → PCM16 WAV；
+ * - 录音中旁边出现 ✕（取消并丢弃录音；麦克风键仍=停止并转写，2026-11-24 用户口径）；
+ * - **到 60s 上限 = 整段取消丢弃**（不截断、不转写、不发请求），状态行显式说明；
  * - `POST /pet/v1/stt`（同源，带 DSH 登录 cookie；`session_id` 让插件侧按该会话
  *   所属档计 D22 闸门）→ 转写文本 `inputActions.insertText()` **填入输入框不自动
  *   发送**（可编辑，D25）；
- * - 一切失败显式显示（红线 7），不静默丢录音；60s 上限自动停。
+ * - 一切失败显式显示（红线 7），不静默丢录音；到上限整段取消并由状态行说明。
  *
  * STT 归 core（红线 8）：浏览器只采集 + 上传，识别在插件侧 SttProvider 链。
  */
@@ -71,9 +73,9 @@ window.__ModuleLoader__.load({
             onError?.(new Error(`录音中断：${event?.error?.message || '设备错误'}`))
           }
           recorder.start()
-          // 60s 上限（与桌宠同口径）：到点自动停
+          // 60s 上限（与桌宠同口径）：到点整段取消丢弃（2026-11-24 用户口径）
           timer = setTimeout(() => {
-            if (!stopped) onError?.(null) // null = 正常到上限，由调用方走停止路径
+            if (!stopped) onError?.(null) // null = 到上限，由调用方走取消丢弃
           }, MAX_SECONDS * 1000)
           return {
             /** @returns {Promise<Uint8Array>} 16k 单声道 PCM16 WAV */
@@ -218,10 +220,11 @@ window.__ModuleLoader__.load({
           const recorder = createRecorder()
           try {
             const active = await recorder.start((error) => {
-              // error === null = 到 60s 上限，走正常停止；否则设备中断显式报
+              // error === null = 到 60s 上限 → 整段取消丢弃；否则设备中断显式报
               if (run !== generation.current) return
-              if (error === null) void stopAndTranscribe(run)
-              else {
+              if (error === null) {
+                cancelRecording(`录音超过上限（${MAX_SECONDS} 秒），已取消并丢弃`)
+              } else {
                 cleanup()
                 setMessage(error.message)
                 setPhase('error')
@@ -248,6 +251,14 @@ window.__ModuleLoader__.load({
           else if (phase !== 'transcribing') void start()
         }
 
+        const cancelRecording = (notice = '') => {
+          // 取消 = 丢弃（不转写、不发请求）；定时器与录音流一并释放。
+          // notice 非空 = 到上限等"被动取消"，用状态行显式说明（红线 7）。
+          cleanup()
+          setMessage(notice)
+          setPhase(notice ? 'error' : 'idle')
+        }
+
         const label = phase === 'recording'
           ? `⏺ ${window.__petSuiteWav.secondsLabel(elapsed)}`
           : phase === 'transcribing' ? '识别中…' : '🎤'
@@ -268,9 +279,30 @@ window.__ModuleLoader__.load({
           },
         }, label)
 
-        if (phase !== 'error' || !message) return button
+        const cancel = phase === 'recording'
+          ? h('button', {
+            type: 'button',
+            title: '取消录音（丢弃这段录音）',
+            disabled: locked,
+            onClick: () => cancelRecording(),
+            'data-pet-voice-cancel': '',
+            style: {
+              display: 'inline-flex', alignItems: 'center', justifyContent: 'center',
+              height: 32, width: 32, padding: 0, borderRadius: 8,
+              border: '1px solid var(--border, rgba(127,127,127,.35))',
+              background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13,
+              cursor: locked ? 'default' : 'pointer', opacity: locked ? 0.5 : 1,
+            },
+          }, '✕')
+          : null
+
+        if (phase !== 'error' || !message) {
+          if (cancel === null) return button
+          return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } }, button, cancel)
+        }
         return h('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 } },
           button,
+          cancel,
           h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8, maxWidth: 260 } }, message))
       }
 
