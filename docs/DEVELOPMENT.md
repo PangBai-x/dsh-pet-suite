@@ -63,7 +63,7 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 ```
 
 [fork-deltas.md](fork-deltas.md) 已建（2026-11-23 首条 = D27 音乐摘除；改 vendor/ 每笔必记）。
-实测 profile：`~/.dsh/profiles/pet-probe/`（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；
+实测 profile：**Windows 目标 = `desktop`（pet-suite 已装，D40；重启桌面端生效）**；web 开发宿主 = `~/.dsh/profiles/pet-probe/`（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；
 启动：`npx -y @deepseek-ai/dsh --profile pet-probe --no-open`——provider key（`APILING_API_KEY`）在
 `~/.dsh/.credentials.yaml` 全局层，宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
 STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHSCOPE_API_KEY`（未存，§17-30）。
