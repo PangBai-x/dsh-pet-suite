@@ -230,7 +230,7 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 
 > **vendor commit**：无（纯 workspace：pet-suite）；前置 = §17-23 duet 探针（否决）+ D19 三次修订链序
 
-**前置实测（§17-23，改写链序）**：`.tmp-m33/duet-stt-probe.mjs` fork 客户端直连
+**前置实测（§17-23，改写链序）**：`tools/duet-stt-probe.mjs` fork 客户端直连
 duet 活路由——连接面全通（授权门放行 / PCM 80ms 分片喂流无限流 / 不限单会话），
 **但用户转写文本永不下行**：`response.output_text.delta` 是 avatar 回复文本、
 `audio_text_delta_v1` 是口型对齐文本，ASR 结果云端内部消费不出协议面 → **duet 环

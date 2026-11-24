@@ -13,6 +13,8 @@
 3. 查 §8 里程碑表 —— **M3 已完成；当前任务 = M3 收尾（spike 关闭 + 带窗实机点按/压测）→ M4 tts row**；
 4. 动手前过一遍 §7 红线与 §9 待验证清单。
 
+**文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是追加式台账，只看**尾部最新条目**（头部说明 + 历史条目按需）；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本文 §0 快照与 §8 里程碑表，细节再下钻。
+
 **当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧；2026-11-24 M3.3 桌宠侧）**：上游源码已 clone（`vendor/`）、素材已定位、DSH 0.2.2-rc.5 已装且在用；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 语音两端完成（2026-11-23/24，D33 插件侧 + D34 桌宠侧 `v4.4.0-whale.4`）**：§17-23 duet 探针否决出局 → `stt.ts` 主备链（openai-chat-audio / whisper-transcriptions）+ `/pet/v1/stt` + `/voice`（D22 stt 闸门）+ 桌宠 `voice_input.py`（状态机/`QAudioSource` 录音/控制器）+ `send_voice` + **F9/F10/F11 裸 F 区热键**（`hotkey_spec` 放行 F1..F24）+ `voice_input` 功能门 + 录音期间 chime 静音；插件 98/98、vendor 受影响面 286 绿、活宿主 503 语义实测。**M3.4 Web 语音按钮完成（D35）**；**M3.3 凭据解析修正（D36，2026-11-24）**：`apiKeyEnv` → DSH 凭据文件兜底 + ESM 禁 `require`，活宿主 MiMo 由 401 变 **402 insufficient_balance**（key 已送达，账户无余额，§17-24）；**语音交互改版（D37/D38，whale.5）**：F9 录音中再按 = 取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、**录音上限可调（默认 60s，10–240s）且到上限整段取消丢弃**；Web 按钮录音中出 ✕ 取消、到上限同样整段取消。**当前任务 = M3 收尾（带窗实机麦克风/热键点按 + 四窗并行压测）→ M4 tts row**；真实麦克风/吞键实机点按随 M3 验收（§17-20）；MiMo 识别质量待用户充值（§17-24）。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**服务器形态甲（桌面版）/乙（web 服务化）复审裁定中（D14 复审注记/§17-17——desktop profile 被 Electron 独占已实锤，mobile UI 实测为甲的浏览器口；M0 补充实证：形态甲无浏览器 cookie 登录面，跨机浏览器路径走形态乙）**；部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.1）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。
 
 ---
@@ -50,8 +52,8 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 │                            + cordis.patch.yml + locale），web-tts row 的起骨架参考
 ├ prime-memory-pkg/        ← dsh-prime-memory 0.26.66 源码 + ENGINEERING-NOTES.md 踩坑手册
 │                            §9 待验证清单多条可在此就地核答案
-├ duet-pkg/                ← dsh-duet 源码（Apache 2.0，参考材料）：host 半的 realtime_v2
-│                            协议客户端是 SttProvider(duet) 的移植源（D19，§9-23 实测后定）
+├ duet-pkg/                ← dsh-duet 源码（Apache 2.0，参考材料）：**STT 移植源已否决（D19，
+│                            §17-23 实测无转写下行）**；保留作平台事实参考（#35/#37）
 ├ pet-probe/               ← M0 探针插件 dsh-pet-probe（package/=插件本体，test/=纯函数单测，
 │                            link-probe.cjs=Windows junction 兜底工具；实测记录在其 README）
 ├ pet-suite/               ← M1 core row dsh-pet-suite（package/=插件本体：src/*.ts + dist/，
@@ -126,7 +128,7 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 
 | row | 必装 | 职责 |
 |---|---|---|
-| `core` | ✅ | 会话/历史、人格作用域（每轮注入）、workspace 边界、记忆、附件层、视觉路由、多模态、语音识别（STT 链 duet→MiMo→本地，主形态 chat-audio，D17/D19）、**模型链可排序 + 档级绑定（D20）**、**Web 语音输入按钮（D25）**、状态事件、`/pet/v1` API |
+| `core` | ✅ | 会话/历史、人格作用域（每轮注入）、workspace 边界、记忆、附件层、视觉路由、多模态、语音识别（STT 链 MiMo chat-audio 主 → whisper 备，duet 已实测否决出局，D17/D19）、**模型链可排序 + 档级绑定（D20）**、**Web 语音输入按钮（D25）**、状态事件、`/pet/v1` API |
 | `tts` | — | 自研服务层 + 分层供应商（设计稿 D12：音色工坊桥接首选，edge-tts + openai-compat 内置兜底）、主备链、缓存、`/pet/v1/tts` |
 | `qq` | — | 官方 Bot + OneBot 11 双传输、闸门 + **群节流/忙线抑制（D23）**、silk 转码（出）、**QQ 语音输入转写（D21）** |
 | `live` | — | B 站弹幕 ws、谢礼/谢关注、抽样接话 |
@@ -148,7 +150,7 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 | GET | `/pet/v1/sessions/{id}/messages?before=&limit=` | 历史分页（倒序游标） |
 | POST | `/pet/v1/sessions/{id}/messages` | 发消息 `{text, client_msg_id}` → SSE 流式返回 |
 | POST | `/pet/v1/sessions/{id}/attachments` | multipart 上传 → `{attachment_id, ...}` |
-| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：multipart（WAV + 可选截图）→ core STT（转写链 duet→MiMo→本地、主形态 chat-audio，主备链降级，D19）→ 用户消息 → SSE 同 `messages`；STT 失败显式报错不入会话 |
+| POST | `/pet/v1/sessions/{id}/voice` | 语音输入（D17）：multipart（WAV + 可选截图）→ core STT（转写链 MiMo chat-audio 主 → whisper 备，主备链降级；duet 已实测否决，D19）→ 用户消息 → SSE 同 `messages`；STT 失败显式报错不入会话 |
 | POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`，幂等 |
 | GET | `/pet/v1/tts/{message_id}.mp3` | 音频（ETag） |
 
@@ -234,21 +236,21 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 14 | 单轮裁剪工具表 | ✅ **M2.2 修订实证（2026-11-23）**：同 #4（M1 版"未知工具名会 throw 已包显式日志"只防了崩溃没防裸奔——日志经 ctx.logger 不可见，红线 7 形同虚设；现在交集 + fail-closed + `/pet/v1/debug/bindings` 的 `appliedToolAllow` 观测面） | 同 #4 |
 | 15 | `reasoningEffort` 各适配器取值 | 🔗✅ 已佐证 | 本机 patch 层在用（§3.1）；仅剩"不支持时回退"待验 |
 | 16 | 图片/视频消息限制 | ⚠️ M5/M3 实测 | 官方 Bot 富媒体上限 |
-| 17 | WinServer 部署形态：主选桌面版（autologon+自启/RDP 断开影响）；备选 dsh web 服务化 | ⚠️ 部署期实测 | WinServer 实测（设计稿 §17-17） |
+| 17 | WinServer 部署形态：**甲（桌面版）/ 乙（dsh web 服务化）复审裁定中**（desktop profile 被 Electron 独占已实锤，§17-18；mobile UI 实测为甲的浏览器口） | ⚠️ 部署期实测 | WinServer 实测（设计稿 §17-17、D14 复审注记） |
 | 18 | webserver 绑定 LAN + token 分发 | ✅ **M0 实证完成（2026-11-22）**：`--host <LAN-IP> --trusted-host <LAN-IP>` 绑定成功（自带明文 HTTP 告警）；逐路由 `ctx.connection.requestRejection` 未认证 → 401（desktop 宿主与 standalone 一致）；`GET /?token=<启动令牌>` 303 发 HttpOnly cookie（`dsh-auth-*`）→ 带 cookie 全通；真实浏览器全链路 + **第二台设备（手机，家庭 LAN）实测通过**。health 设为免认证存活口。**发现：形态甲（桌面端）无浏览器登录面**——桌面宿主不暴露带 token 的启动 URL（launchToken 为 BrowserAuth 私有），浏览器口=mobile 插件设备密钥，与 D14 复审一致；跨机浏览器路径走形态乙（`dsh web`） | `pet-probe/package/README.md` 实测记录 |
 | 19 | WinServer + 组网端到端 | ⚠️ 部署期实测 | DSH 装 WinServer（已确认）+ Tailscale + 桌宠/手机全链路 |
 | 20 | 语音输入（D17）：QtMultimedia 打包收集、独占全屏下热键与麦克风 | ⚠️ M3 实测 | 打包实验 + 游戏实测（设计稿 §17-20） |
 | 21 | STT 供应商连通性/中文效果/延迟 | ⚠️ M3 实测 | Groq Whisper / SiliconFlow SenseVoice / Azure 免费层（设计稿 §17-21） |
 | 22 | STT 本地部署（VibeASR.cpp）：服务化形态/中文 CER/延迟/幻觉/内存 | ⚠️ M3 实测 | microsoft/VibeVoice-ASR-BitNet（MIT）+ VibeASR.cpp Windows x64（设计稿 §17-22） |
-| 23 | STT duet 转写（协议提取/授权门/喂录音/限流）——**先于 M3 语音实现** | ⚠️ M3 前实测 | `duet-pkg/` host 半（realtime_v2 客户端）+ duet 云端实测（设计稿 §17-23） |
+| 23 | STT duet 转写（协议提取/授权门/喂录音/限流）——**先于 M3 语音实现** | ✅ **M3.3 实测消解（2026-11-23，结论 = 否决）**：连接/授权/PCM 喂流/限流全通，但**用户转写文本永不下行** → duet 环出局，链改 MiMo 主备（事实 #40） | ~~`duet-pkg/`~~ + `tools/duet-stt-probe.mjs` + 设计稿 §17-23 |
 | 24 | STT MiMo 兜底环：现行型号（V2.5 已下线）/时长大小上限/价格/中文效果 | ⚠️ **M3 部分实测（2026-11-24）**：key 已存凭据层并全链打通（`ringApiKey` D36），端点受理 `mimo-v2.5-asr` 到计费层 → **402 insufficient_balance**（用户账户无余额）；中文效果/延迟/上限/价格口径待充值后补测 | 活宿主 `/pet/v1/stt` + 设计稿 §17-24 |
 | 25 | 档级模型绑定实现钩子（pre-step 覆盖模型/缓存相互作用） | ✅ **M1 实证（2026-11-23）**：`agent.model.select()` = append `model/selection` 会话事件（持久投影），**下一轮 request header 生效**；档绑模型 → header 换模型（SEQ146）；档无绑定 → 链首回退 chatChain[0]（SEQ159 selection + SEQ172 header 回 glm）；provider 侧模型不存在时显式 404 model_not_found 错误卡（红线 7） | pet-suite/package/src/agentbind.ts + 会话日志（§8 M1 平台事实 5/10） |
 | 26 | QQ 语音接收（NapCat 文件形态/官方 Bot 支持/时长上限） | ⚠️ M5 实测 | NapCat + 官方 Bot 文档实测（设计稿 §17-26） |
 | 27 | 档级开关/频次执行（工具裁剪/计数持久化/不可用提示） | ✅ **M1 部分实证（2026-11-23）**：`composeToolAllowlist(白名单∩档能力)` 纯函数单测覆盖（imagegen/videogen 随能力开关裁剪）；`agent.ctx.tools.restrict({allow})` 绑定时应用（scoped 层）；频次 gate（cooldown/dailyLimit/双 0=不限）纯函数单测覆盖。**live 频次实测随 M4**（TTS 才有真实用量） | pet-suite/test/model.test.mjs + slots.test.mjs（设计稿 §17-27） |
 | 28 | 群聊节流与忙线抑制（单群窗口/单群上限/指令丢弃） | ⚠️ M5 实测 | NapCat 实测（设计稿 §17-28） |
 | 29 | 窗口模型（直播三窗/桌宠三窗并行/私聊自动建会话/换绑切换） | ⚠️ M2/M5 实测 | 实现后按入口实测（设计稿 §17-29） |
-| 30 | 阿里 Qwen-ASR 同步系（compatible-mode 覆盖/端点官方性/效果与单价折算） | ⚠️ M3 实测 | 百炼官方文档 + 实测（设计稿 §17-30） |
-| 31 | Web 语音按钮（插槽名/填入机制/secure context/采集质量） | ⚠️ M3 实测 | `cordis_inspect_query` + duet 源码参照（设计稿 §17-31） |
+| 30 | 阿里 Qwen-ASR 同步系（compatible-mode 覆盖/端点官方性/效果与单价折算） | ⚠️ **未测（M3 未依赖，MiMo 顶上；保留候选池）** | 百炼官方文档 + 实测（设计稿 §17-30） |
+| 31 | Web 语音按钮（插槽名/填入机制/secure context/采集质量） | ✅ **M3.4 实证（2026-11-24，D35）**：插槽 `conversation.input.activity`；填入 `inputActions.insertText(text, captureInsertion())`；鉴权 `ctx.connection.requestRejection`；采集 `MediaRecorder→decodeAudioData→OfflineAudioContext 16k→WAV`；**真实麦克风采集质量待带窗实机** | pet-suite client 半 + 设计稿 §17-31 |
 | 32 | 远程采集面实测：手机端麦克风（duet 重写/Web 🎤）+ 朗读播放面确认；现状不深追 | ⚠️ M3 后实测（2026-11-22 裁定推迟） | 自家组件落地后手机实测（设计稿 §17-7 + §4 远程可达性纪律） |
 | 33 | 实时 token 流监听（M2.2 依赖） | ✅ **M2.2 实证（2026-11-23）**：`agent/assistant-stream` 在 **agent scope 发射**（`this: Scoped<Agent>`，dsh-agent dispatch.ts 经共享 bus 派发）——插件层监听**必须 `{global: true}`**（宿主 `SessionAssistantStreamsListener` 同款注册式；不带 global 收不到帧）；payload = `{agent, frame}`；frame 形状：`start` 带 `turn`，`chunk`/`end` **只带 `attemptId`（无 turn）**——归属判定 = start 帧 turn 匹配时登记 attemptId，chunk 按 attemptId 放行；`chunk.chunk.type==='text-delta'` 才是正文（reasoning/tool-call delta 不上屏） | pet-suite/package/src/chat.ts + docs/architecture.md + dsh-agent/src/dispatch.ts |
 | 34 | queue 模式会话事件序（M2.2 依赖） | ✅ **M2.2 实证（2026-11-23）**：`agent/inbox/spliced`（含 inserted[].source.rpcId）→ `turn/start` → … → `user/message`——**turn/start 先于 user/message 落日志**，SSE 落位信号必须用 inbox/spliced（user/message 兜底保留），否则 turn/start 仲裁时订阅尚未 landed、永远收不到流；session/event 全局监听（无需 global）实测可达 | 同上 + 会话日志 SEQ178-187 |
@@ -257,7 +259,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 37 | `workspaceController.archiveSession`（删档级联依赖） | ✅ **M2.3 实证（2026-11-23）**：rc.5 存在该方法且返回 `{archivedSessionIds}`（dsh-duet 同版本插件实跑路径 `plugin.mjs:1238`）；可选参 `stopActivity`（先停回合/子任务，host docs）；pet-suite 用法 = 可选链调用 + 异步尽力而为（失败显式 error 日志，不阻塞删档，红线 7），删档审计 note 记录归档条数 | pet-suite/package/src/core.ts + slots.ts + duet-pkg/src/host/plugin.mjs |
 | 38 | 附件写入/引用协议（M3 附件通道依赖） | ✅ **M3.1 探针实证（2026-11-23，pet-probe attach-explore 对活宿主）**：写 = `ctx.attachments.saveImage({data: Uint8Array, mediaType: 'image/png'\|'image/jpeg'\|'image/webp'\|'image/gif', name?}) → ImageAttachmentRef{attachmentId: 'sha256:…'（内容寻址）, mediaType, bytes, width, height, name?}`，`saveFile({data, name?}) → FileAttachmentRef{attachmentId, name, bytes}`（随包 d.ts 实签）；引用 = user 消息 content 直接带 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}`（llm ContentBlockMap，**当前适配器 text-only 输出 → 只有 user 消息可带图**；FileBlock 由请求组装投影为 handle 文本）；插件直通 `prompt({content:[…]})` 即可，**不必走 web 客户端的 fileUploads 暂存流**；端到端实测：saveImage 1×1 PNG → prompt → 模型回复准确报出附件名/尺寸/sha256 前缀；**带图 user 行投影形状（M3.1 发现、M3.2 修复）**：user/message 的 content 直挂 `data.content`（与 assistant 的 message 包装不对称），修复前桌宠历史 user 行全空；宿主注入行（source.kind=time-context 等）投影需跳过 | pet-probe/package/index.js（attach-explore）+ dsh-attachment/dsh-attachment-local/dsh-llm 随包 d.ts + pet-suite wire.ts |
 | 39 | webServer prefix 分发 = 单胜者（多插件共存纪律） | ✅ **M3.1 实测（2026-11-23，两个方向都踩到）**：`webServer.register({kind:'prefix'})` 同前缀多注册时**只有一个 handler 拿到分发权**（先装载者赢），后者整段路由 404/405——probe 与 pet-suite 同挂 `/pet/v1` 互相遮蔽；共存插件必须用不相交前缀（probe 的 M3.1 debug 面改挂 `/pet-probe/debug`，配置 `legacyRoute:false` 关旧面） | pet-probe/package/index.js + .dsh/profiles/pet-probe/cordis.patch.yml |
-| 40 | duet realtime_v2 无用户转写下行（STT 用途否决） | ✅ **M3.3 §17-23 探针实证（2026-11-23）**：fork 客户端直连活路由（`wss://duet-router-acc.router.dsh-duet.com/ws?protocol=realtime_v2`，Authorization 头带 `publicServiceAuthorization`）连接面全通——握手/授权门放行、Int16LE 16k mono 80ms 分片喂 PCM 无限流；**但协议面没有任何用户语音的转写文本下行**：`response.output_text.delta` 是 avatar 的回复文本、`audio_text_delta_v1` 是口型对齐文本，用户语音的 ASR 结果云端内部消费不外吐 → 协议形状与 STT 用途根本不符，duet 环否决（D19 预案「实测失败自动跳过」生效，chat-audio 主形态顶上）；探针脚本 `.tmp-m33/duet-stt-probe.mjs` | duet-stt-probe.mjs + duet-pkg/src/host 协议源码对照 |
+| 40 | duet realtime_v2 无用户转写下行（STT 用途否决） | ✅ **M3.3 §17-23 探针实证（2026-11-23）**：fork 客户端直连活路由（`wss://duet-router-acc.router.dsh-duet.com/ws?protocol=realtime_v2`，Authorization 头带 `publicServiceAuthorization`）连接面全通——握手/授权门放行、Int16LE 16k mono 80ms 分片喂 PCM 无限流；**但协议面没有任何用户语音的转写文本下行**：`response.output_text.delta` 是 avatar 的回复文本、`audio_text_delta_v1` 是口型对齐文本，用户语音的 ASR 结果云端内部消费不外吐 → 协议形状与 STT 用途根本不符，duet 环否决（D19 预案「实测失败自动跳过」生效，chat-audio 主形态顶上）；探针脚本 `tools/duet-stt-probe.mjs` | duet-stt-probe.mjs + duet-pkg/src/host 协议源码对照 |
 | 41 | DSH 凭据全局层 `~/.dsh/.credentials.yaml`（宿主自行加载） | ✅ **M3.3 实证（2026-11-23 / 2026-11-24 补全）**：provider key（如 `APILING_API_KEY`）存 `~/.dsh/.credentials.yaml`，宿主启动自行加载——**起 host 不需要在 shell 传环境变量**（此前 `APILING_API_KEY=<key> npx …` 的写法是对"key 在 Windows 用户环境变量"的过时记载，已修 §2）。**文件形状（2026-11-24 实测）**：顶层 `version/records/refs` 三段，**插件可用的 `KEY: value` 明文在 `refs:` 段下缩进两格**；`XIAOMI_API_KEY` 已按此存入。**关键事实：宿主加载凭据 ≠ 导出进程环境变量**——插件只配 `apiKeyEnv` 时 `process.env[NAME]` 仍为空（首轮 401 的直接原因）；dsh-pet-suite 的 `ringApiKey()` 因此补了凭据文件兜底（D36） | `~/.dsh/.credentials.yaml` + pet-suite/package/src/stt.ts + DEVELOPMENT.md §2 修订 |
 | 42 | 插件模块系统 = ESM（`type: module`）→ 禁 `require()` | ✅ **M3.3 实证（2026-11-24，D36）**：`package.json` 带 `"type":"module"`，`tsc` 产物是 ESM；**在 ESM 模块里 `require` 未定义**，若被 `try/catch` 包住会**静默降级**（stt.ts 凭据读取就因此空表 → STT 一直 401，掩盖两轮）。纪律：插件源码一律 `import * as x from 'node:…'` / `import.meta.url`，禁止 `require`；catch 里不要吞掉 ReferenceError 类结构错误（至少留日志或窄化捕获） | pet-suite/package/src/stt.ts（D36）+ package.json |
 
