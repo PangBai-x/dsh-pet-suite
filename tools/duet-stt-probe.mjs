@@ -1,6 +1,6 @@
 /**
  * §17-23 duet STT 前置实测探针（②授权门 ③录音喂流 ④限流观测）。
- * 直连 duet 云端路由（realtime_v2），复刻 duet-pkg host 中继的握手形状：
+ * 直连 duet 云端路由（realtime_v2），复刻 dsh-duet host 中继的握手形状：
  *   Authorization 头 = PUBLIC_TRIAL_AUTHORIZATION（仅公测试验端点）
  *   session.update（direct 模式，io_mode=online，PCM 16k 输入声明）
  *   session.created 后按 80ms 节奏喂 2560 字节 Int16 帧并记录全部下行事件。
