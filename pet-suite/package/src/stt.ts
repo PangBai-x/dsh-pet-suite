@@ -2,18 +2,22 @@
  * SttProvider 链（M3.3，设计稿 §11.3 / D17 / D19）。归属 core row（红线 8）：
  * 桌宠只录音 + 上传，识别全在插件侧。
  *
- * 链序（D19 三次修订定稿 + §17-23 探针 2026-11-23 + 2026-11-24 Qwen 加入）：
- *   1. openai-chat-audio（主形态）：OpenAI Chat 兼容端点的 input_audio 内联
- *      （wav 直进）；MiMo ASR 为首发适配（api.xiaomimimo.com，官方文档
+ * 协议（2026-11-25 改为可配置，不再写死供应商）：
+ *   1. openai-chat（主形态）：OpenAI Chat 兼容端点的 input_audio 内联（wav 直进）。
+ *      MiMo ASR 是首发适配（api.xiaomimimo.com，官方文档
  *      quick-start/usage-guide/audio/Speech-Recognition；§17-24 活测待余额）。
- *   2. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
- *      （Groq 需代理 / SiliconFlow 国内直连）。
- *   3. dashscope-multimodal（可选）：DashScope 多模态同步端点，Qwen-Audio-3.1-ASR
+ *      同一形状也覆盖 Qwen 的 OpenAI 兼容面与各类聚合站。
+ *   2. qwen-chat：Qwen OpenAI 兼容面 `/compatible-mode/v1/chat/completions`
+ *      （与 openai-chat 同形状；`asr_options.language` 同样可用）。qwen3-asr-flash
+ *      官方同时支持 OpenAI 兼容与 DashScope 同步两种调用。
+ *   3. dashscope-multimodal：DashScope 多模态同步端点，Qwen-Audio-3.0/3.1-ASR
  *      （千问AI平台；input_audio.data 送 data URL，响应取 output.sentence.text /
- *      output.text；3.1 页面示例仅示公网 URL，同族 Qwen3-ASR 文档已明确 data URL，
- *      §17-30 活测确认）。
- *   duet realtime_v2 环已实测否决（§17-23：协议无用户转写下行——语音进/avatar
- *   出，ASR 文本云端内部消费；链序预案"实测失败自动跳过"生效）。
+ *      output.text；3.0 页面与 3.1 协议一致，示例只示公网 URL，同族 Qwen3-ASR
+ *      文档已明确 data URL，§17-30 活测确认）。
+ *   4. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
+ *      （Groq 需代理 / SiliconFlow 国内直连）。
+ *   旧 id `openai-chat-audio` 仍接受，归一化为 `openai-chat`（存量配置不破）。
+ *   duet realtime_v2 环已实测否决（§17-23：协议无用户转写下行）。
  *
  * 失败语义（红线 7）：按序降级；全链失败 = 聚合显式错误，绝不静默；
  * 单轮纯转写纪律：不带历史、一条 user 消息、只取正文——防模型润色污染人格管线。
@@ -28,8 +32,17 @@ export const MAX_STT_BYTES = 8 * 1024 * 1024
  *  Qwen 3.1 页面未列大小上限，按同族 10MB 同一口径保护。 */
 export const MAX_AUDIO_BASE64_BYTES = 10 * 1000 * 1000
 
-/** 配置面/错误提示用的形态清单（顺序不表示链序；链序由 sttChain 数组决定）。 */
-export const STT_FORM_HINT = 'openai-chat-audio / whisper-transcriptions / dashscope-multimodal'
+/** 配置面/错误提示用的协议清单（顺序不表示链序；链序由 sttChain 数组决定）。 */
+export const STT_PROTOCOLS = ['openai-chat', 'qwen-chat', 'dashscope-multimodal', 'whisper-transcriptions'] as const
+export type SttProtocol = (typeof STT_PROTOCOLS)[number]
+export const STT_FORM_HINT = STT_PROTOCOLS.join(' / ')
+
+/** 旧 id 兼容：M3.3 首版把 openai 协议写作 openai-chat-audio。 */
+export function canonicalSttProtocol(id: unknown): string {
+  const value = typeof id === 'string' ? id.trim() : ''
+  if (value === 'openai-chat-audio') return 'openai-chat'
+  return value
+}
 
 export interface SttAudio {
   bytes: Uint8Array
@@ -38,7 +51,7 @@ export interface SttAudio {
 }
 
 export interface SttRingConfig {
-  /** 形态 id：'openai-chat-audio' | 'whisper-transcriptions' | 'dashscope-multimodal'。 */
+  /** 协议 id：见 STT_PROTOCOLS；旧值 openai-chat-audio 由 canonicalSttProtocol 归一。 */
   id: string
   baseUrl: string
   apiKey: string
@@ -141,15 +154,17 @@ function stripBody(json: unknown): string {
   return typeof content === 'string' ? content.trim() : ''
 }
 
-/** openai-chat-audio 主形态：chat/completions + input_audio base64 内联（wav 直进）。
- *  对齐 MiMo 官方文档（2026-11-24）：content 只放 input_audio（ASR 专用模型不需要
- *  文字指令），音频走 data URL，`asr_options.language` 默认 auto；单轮纪律不变。 */
+/** openai-chat / qwen-chat 主形态：chat/completions + input_audio base64 内联。
+ *  对齐 MiMo 官方文档与 Qwen OpenAI 兼容面（2026-11-24/25）：content 只放
+ *  input_audio（ASR 专用模型不需要文字指令），音频走 data URL，
+ *  `asr_options.language` 默认 auto；单轮纪律不变。 */
 export async function transcribeChatAudio(
   ring: SttRingConfig,
   audio: SttAudio,
   fetchImpl: SttFetchLike,
 ): Promise<{ text: string }> {
-  assertBase64WithinLimit(audio, 'openai-chat-audio')
+  const label = canonicalSttProtocol(ring.id) || 'openai-chat'
+  assertBase64WithinLimit(audio, label)
   const key = ringApiKey(ring)
   const url = `${ring.baseUrl.replace(/\/+$/, '')}/chat/completions`
   const response = await fetchImpl(url, {
@@ -172,7 +187,7 @@ export async function transcribeChatAudio(
     }),
   })
   if (!response.ok) {
-    throw new Error(`STT ${response.status}（openai-chat-audio）：${(await response.text()).slice(0, 200)}`)
+    throw new Error(`STT ${response.status}（${label}）：${(await response.text()).slice(0, 200)}`)
   }
   const json = (await response.json()) as unknown
   return { text: stripBody(json) }
@@ -220,9 +235,10 @@ export async function transcribeWhisper(
   return { text: typeof json?.text === 'string' ? json.text.trim() : '' }
 }
 
-/** dashscope-multimodal（可选）：Qwen-Audio-3.1-ASR（千问AI平台同步端点）。
- *  3.1 页面示例的 input_audio.data 是公网 URL；DashScope 同族 Qwen3-ASR 文档明确
- *  支持 Base64 Data URL，这里按 data URL 发送（§17-30 活测确认）。响应文本在
+/** dashscope-multimodal（可选）：Qwen-Audio-3.0/3.1-ASR（千问AI平台同步端点）。
+ *  3.0 与 3.1 页面协议一致（同一 endpoint / input_audio / parameters）；示例的
+ *  input_audio.data 是公网 URL，DashScope 同族 Qwen3-ASR 文档明确支持 Base64
+ *  Data URL，这里按 data URL 发送（§17-30 活测确认）。响应文本在
  *  output.sentence.text / output.text。 */
 export async function transcribeDashscopeMultimodal(
   ring: SttRingConfig,
@@ -286,7 +302,9 @@ function stripDashscopeBody(json: unknown): string {
 }
 
 const FORMS: Record<string, (ring: SttRingConfig, audio: SttAudio, fetchImpl: SttFetchLike) => Promise<{ text: string }>> = {
-  'openai-chat-audio': transcribeChatAudio,
+  'openai-chat': transcribeChatAudio,
+  // Qwen OpenAI 兼容面与 openai-chat 同形状（baseUrl 含 /compatible-mode/v1）
+  'qwen-chat': transcribeChatAudio,
   'whisper-transcriptions': transcribeWhisper,
   'dashscope-multimodal': transcribeDashscopeMultimodal,
 }
@@ -305,9 +323,10 @@ export class SttChain {
     }
     const failures: string[] = []
     for (const ring of this.rings) {
-      const form = FORMS[ring.id]
+      const protocol = canonicalSttProtocol(ring.id)
+      const form = FORMS[protocol]
       if (!form) {
-        failures.push(`${ring.id || '(空 id)'}: 未知形态`)
+        failures.push(`${ring.id || '(空 id)'}: 未知协议`)
         continue
       }
       try {

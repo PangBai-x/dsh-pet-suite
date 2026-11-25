@@ -309,6 +309,201 @@ window.__ModuleLoader__.load({
       ctx.slots.inject('conversation.input.activity', () => ctx.slots.register({
         name: 'conversation.input.activity',
       }, VoiceInputButton))
+
+      // ── 插件配置页：语音识别（STT）─────────────────────────────────────
+      // 2026-11-25 用户口径：API 地址用输入框，协议用下拉（OpenAI / Qwen /
+      // DashScope 兼容），不再把供应商写死。页面注册到 Plugins 页的行配置槽
+      // `plugins.row.config`，键 = <包名>#<row id>。
+      const PROTOCOLS = [
+        {
+          id: 'openai-chat',
+          label: 'OpenAI 兼容（/v1/chat/completions）',
+          base: 'https://api.xiaomimimo.com/v1',
+          model: 'mimo-v2.5-asr',
+        },
+        {
+          id: 'qwen-chat',
+          label: 'Qwen 兼容（/compatible-mode/v1/chat/completions）',
+          base: 'https://<workspace>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+          model: 'qwen3-asr-flash',
+        },
+        {
+          id: 'dashscope-multimodal',
+          label: 'DashScope 兼容（/services/aigc/multimodal-generation/generation）',
+          base: 'https://cn-beijing.maas.qianwenaiapi.com/api/v1',
+          model: 'qwen-audio-3.0-asr-flash',
+        },
+        {
+          id: 'whisper-transcriptions',
+          label: 'OpenAI 转写（/v1/audio/transcriptions）',
+          base: 'https://api.siliconflow.cn/v1',
+          model: 'FunAudioLLM/SenseVoiceSmall',
+        },
+      ]
+      const EMPTY_RING = { id: 'openai-chat', baseUrl: '', model: '', apiKeyEnv: '', apiKey: '' }
+      const inputStyle = {
+        height: 32, padding: '0 8px', borderRadius: 8, boxSizing: 'border-box',
+        border: '1px solid var(--border, rgba(127,127,127,.35))',
+        background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, width: '100%',
+      }
+      const fieldStyle = { display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 160 }
+      const labelStyle = { fontSize: 12, opacity: 0.75 }
+      const buttonStyle = {
+        height: 30, padding: '0 10px', borderRadius: 8, font: 'inherit', fontSize: 12,
+        border: '1px solid var(--border, rgba(127,127,127,.35))',
+        background: 'transparent', color: 'inherit', cursor: 'pointer',
+      }
+
+      function normalizeRing(ring) {
+        const raw = ring && typeof ring === 'object' ? ring : {}
+        return {
+          id: raw.id === 'openai-chat-audio' ? 'openai-chat' : (raw.id || 'openai-chat'),
+          baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
+          model: typeof raw.model === 'string' ? raw.model : '',
+          apiKeyEnv: typeof raw.apiKeyEnv === 'string' ? raw.apiKeyEnv : '',
+          apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+        }
+      }
+
+      function protocolOf(id) {
+        return PROTOCOLS.find((p) => p.id === id) || PROTOCOLS[0]
+      }
+
+      function SttConfigPage({ view, form }) {
+        const snapshot = form?.state
+        const saved = Array.isArray(snapshot?.value?.sttChain) ? snapshot.value.sttChain : []
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const [saving, setSaving] = useState(false)
+        if (view === 'summary') {
+          return h('span', null, '语音识别：API 地址 + 协议（OpenAI / Qwen / DashScope 兼容），可配主备链')
+        }
+        const rings = draft ?? saved.map(normalizeRing)
+        const writable = Boolean(snapshot?.writable) && !saving
+        const update = (index, patch) => {
+          setStatus('')
+          setDraft(rings.map((ring, i) => (i === index ? { ...ring, ...patch } : ring)))
+        }
+        const move = (index, delta) => {
+          const target = index + delta
+          if (target < 0 || target >= rings.length) return
+          const next = rings.slice()
+          const [item] = next.splice(index, 1)
+          next.splice(target, 0, item)
+          setStatus('')
+          setDraft(next)
+        }
+        const remove = (index) => {
+          setStatus('')
+          setDraft(rings.filter((_, i) => i !== index))
+        }
+        const add = () => {
+          setStatus('')
+          setDraft([...rings, { ...EMPTY_RING }])
+        }
+        const save = async () => {
+          if (!form || !writable) return
+          const clean = rings
+            .map((ring) => ({
+              id: normalizeRing(ring).id,
+              baseUrl: String(ring.baseUrl || '').trim(),
+              model: String(ring.model || '').trim(),
+              apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
+              apiKey: String(ring.apiKey || '').trim(),
+            }))
+            .filter((ring) => ring.baseUrl || ring.model)
+          setSaving(true)
+          setStatus('保存中…')
+          try {
+            const ok = await form.mutate([{ op: 'set', path: ['sttChain'], value: clean }], snapshot?.revision)
+            if (ok) {
+              setDraft(null)
+              setStatus('已保存（下一次语音识别生效）')
+            } else {
+              setStatus('保存失败：宿主拒绝了这次配置（请检查字段）')
+            }
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          } finally {
+            setSaving(false)
+          }
+        }
+
+        const cards = rings.map((ring, index) => {
+          const protocol = protocolOf(ring.id)
+          return h('div', {
+            key: index,
+            style: {
+              border: '1px solid var(--border, rgba(127,127,127,.35))',
+              borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（主）' : ''}`),
+            h('span', { style: { flex: 1 } }),
+            h('button', { type: 'button', style: buttonStyle, disabled: index === 0, onClick: () => move(index, -1), title: '上移' }, '↑'),
+            h('button', { type: 'button', style: buttonStyle, disabled: index === rings.length - 1, onClick: () => move(index, 1), title: '下移' }, '↓'),
+            h('button', { type: 'button', style: buttonStyle, onClick: () => remove(index), title: '删除这个供应商' }, '删除')),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, 'API 地址（Base URL）'),
+            h('input', {
+              style: inputStyle, value: ring.baseUrl, disabled: !writable,
+              placeholder: protocol.base, spellCheck: false,
+              onChange: (event) => update(index, { baseUrl: event.target.value }),
+            })),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '协议'),
+            h('select', {
+              style: inputStyle, value: protocol.id, disabled: !writable,
+              onChange: (event) => update(index, { id: event.target.value }),
+            }, PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id }, p.label)))),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '模型'),
+            h('input', {
+              style: inputStyle, value: ring.model, disabled: !writable,
+              placeholder: protocol.model, spellCheck: false,
+              onChange: (event) => update(index, { model: event.target.value }),
+            })),
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            h('label', { style: fieldStyle },
+              h('span', { style: labelStyle }, '凭据名（DSH 凭据层）'),
+              h('input', {
+                style: inputStyle, value: ring.apiKeyEnv, disabled: !writable,
+                placeholder: '如 XIAOMI_API_KEY / DASHSCOPE_API_KEY', spellCheck: false,
+                onChange: (event) => update(index, { apiKeyEnv: event.target.value }),
+              })),
+            h('label', { style: fieldStyle },
+              h('span', { style: labelStyle }, 'API Key（可选，留空则用凭据名）'),
+              h('input', {
+                style: inputStyle, type: 'password', value: ring.apiKey, disabled: !writable,
+                autoComplete: 'off',
+                onChange: (event) => update(index, { apiKey: event.target.value }),
+              }))))
+        })
+
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
+          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '语音识别（STT）'),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+            '按顺序尝试；主供应商失败自动降级到下一个。协议决定请求路径：OpenAI/Qwen 兼容走 chat/completions，DashScope 走 multimodal-generation，Whisper 走 audio/transcriptions。'),
+          cards.length === 0
+            ? h('p', { style: { margin: 0, fontSize: 13, opacity: 0.7 } }, '还没有配置识别供应商。')
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } }, cards),
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: buttonStyle, disabled: !writable, onClick: add }, '＋ 添加供应商'),
+            h('button', {
+              type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable || rings.length === 0, onClick: save,
+            }, saving ? '保存中…' : '保存'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          snapshot && !snapshot.writable
+            ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
+            : null)
+      }
+
+      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+        name: 'plugins.row.config',
+        // keyed 槽位用 `key`（不是 id）：<包名>#<row id>
+        key: 'dsh-pet-suite#pet-suite-core',
+      }, SttConfigPage))
     }
 
     async function apply(ctx) {

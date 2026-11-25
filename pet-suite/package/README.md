@@ -22,6 +22,18 @@
 （出厂 memory/attachment/todo，红线 5）、`chatChain`（D20 链首 = 回退默认）、`sttChain`（M3）、
 `channelDefaults`（§9.4 矩阵，M5 消费）、`localToken`（D14 token 门，空 = 同机开放）。
 
+**全部字段 `.volatile()`（2026-11-25）**：DSH 设置面只把 volatile 字段暴露成可写表单，也是
+Plugins 行配置页拿到 `form` 的前提；保存写 profile patch 的 user 段，经 `loader/volatile-update`
+热更新（不重挂 fiber、不重启），`/pet/v1/health.revision` 可观察 +1。
+
+**STT 配置页（2026-11-25，D43）**：Plugins → dsh-pet-suite → `pet-suite-core` → 配置，每个环 =
+**API 地址输入框 + 协议下拉** + 模型 id + 凭据名（或明文 Key），链可增删/上下移。协议：
+`openai-chat`（OpenAI 兼容 `/chat/completions`）、`qwen-chat`（Qwen OpenAI 兼容
+`/compatible-mode/v1/chat/completions`）、`dashscope-multimodal`（DashScope
+`/services/aigc/multimodal-generation/generation`，Qwen-Audio-3.0/3.1 同协议）、
+`whisper-transcriptions`（`/audio/transcriptions` multipart）。旧 id `openai-chat-audio`
+自动归一为 `openai-chat`（存量配置不破）。
+
 ## 管理命令（DSH 命令名只收小写 ASCII，中文 UX 走子命令——设计稿 §9.3 修订）
 
 ```
@@ -75,7 +87,8 @@ SSE 事件：`token` `{text}` / `tool` `{phase:call|result, name?, callId, argum
 
 ## 已知限制（M1）
 
-- L2/L3 记忆只读（蒸馏写入 = M1.5）；设置页 UI 未做（M1.5，当前命令 + debug API 可配）
+- L2/L3 记忆只读（蒸馏写入 = M1.5）；设置页 UI 部分落地（2026-11-25：STT 链配置页已做，
+  D43；其余键仍靠 profile patch + 命令 + debug API，随 M1.5 补齐）
 - TTS 绑定（D20 数据面已就位）live 验测随 M4（tts row 落地才有真实链路）
 - 删档清映射/频次/绑定/档记忆；**DSH 会话日志暂保留在工作区**（会话清理随 M2 接入）
 - 工具白名单与宿主工具名取交集（M2.2 修复）：探针 profile 下交集为空 = **显式零工具**；

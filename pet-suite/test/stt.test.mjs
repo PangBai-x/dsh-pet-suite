@@ -1,15 +1,18 @@
 /**
  * dsh-pet-suite stt.ts 单测（M3.3，设计稿 §11.3 / D17 / D19）：
- * WAV 解包、openai-chat-audio 形态适配器（单轮纯转写纪律）、whisper-transcriptions
- * 备形态（multipart）、链式主备降级与全链失败显式报错。
+ * WAV 解包、openai-chat 形态适配器（单轮纯转写纪律）、qwen-chat 同形状分发、
+ * whisper-transcriptions 备形态（multipart）、dashscope-multimodal、
+ * 链式主备降级与全链失败显式报错、协议 id 归一化。
  * §17-23 探针实证（2026-11-23）：duet realtime_v2 无用户转写下行（协议形状不符
- * STT 用途）→ 链首落 openai-chat-audio（D19 三次修订的主形态）。
+ * STT 用途）→ 链首落 openai-chat（D19 三次修订的主形态）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   MAX_AUDIO_BASE64_BYTES,
   MAX_STT_BYTES,
+  STT_PROTOCOLS,
+  canonicalSttProtocol,
   parseWavHeader,
   transcribeChatAudio,
   transcribeDashscopeMultimodal,
@@ -55,9 +58,9 @@ test('parseWavHeader：非 WAV / 截断返回 null', () => {
   assert.equal(parseWavHeader(new Uint8Array(Buffer.from('RIFF####OOPS'))), null)
 })
 
-// ── openai-chat-audio 形态 ──────────────────────────────────────────────────
+// ── openai-chat 形态 ────────────────────────────────────────────────────────
 
-const RING = { id: 'openai-chat-audio', baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'sk-test', model: 'mimo-v2.5-asr' }
+const RING = { id: 'openai-chat', baseUrl: 'https://api.xiaomimimo.com/v1', apiKey: 'sk-test', model: 'mimo-v2.5-asr' }
 
 function fakeFetch(responseBody, status = 200, capture = {}) {
   return async (url, options) => {
@@ -120,6 +123,47 @@ test('transcribeChatAudio：非 200 → 带状态码的显式错误', async () =
   )
 })
 
+// ── 协议 id / 分发 ──────────────────────────────────────────────────────────
+
+test('canonicalSttProtocol：旧 openai-chat-audio 归一化为 openai-chat，其余原样', () => {
+  assert.equal(canonicalSttProtocol('openai-chat-audio'), 'openai-chat')
+  assert.equal(canonicalSttProtocol(' openai-chat-audio '), 'openai-chat')
+  assert.equal(canonicalSttProtocol('qwen-chat'), 'qwen-chat')
+  assert.equal(canonicalSttProtocol(''), '')
+  assert.equal(canonicalSttProtocol(undefined), '')
+  assert.deepEqual([...STT_PROTOCOLS], ['openai-chat', 'qwen-chat', 'dashscope-multimodal', 'whisper-transcriptions'])
+})
+
+test('SttChain：qwen-chat 走 OpenAI 兼容 /chat/completions（baseUrl 含 compatible-mode）', async () => {
+  const capture = {}
+  const fetchImpl = fakeFetch({ choices: [{ message: { content: '千问兼容面' } }] }, 200, capture)
+  const chain = new SttChain(
+    [
+      {
+        id: 'qwen-chat',
+        baseUrl: 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+        apiKey: 'sk-qwen',
+        model: 'qwen3-asr-flash',
+      },
+    ],
+    fetchImpl,
+  )
+  const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
+  assert.equal(result.text, '千问兼容面')
+  assert.equal(capture.url, 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions')
+  assert.equal(capture.body.messages[0].content[0].type, 'input_audio')
+  assert.deepEqual(capture.body.asr_options, { language: 'auto' })
+})
+
+test('SttChain：旧 id openai-chat-audio 仍按 openai-chat 分发（存量配置不破）', async () => {
+  const capture = {}
+  const fetchImpl = fakeFetch({ choices: [{ message: { content: '旧配置' } }] }, 200, capture)
+  const chain = new SttChain([{ ...RING, id: 'openai-chat-audio' }], fetchImpl)
+  const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
+  assert.equal(result.text, '旧配置')
+  assert.ok(capture.url.endsWith('/chat/completions'))
+})
+
 // ── whisper-transcriptions 备形态 ───────────────────────────────────────────
 
 test('transcribeWhisper：multipart 上传 + 取 text 字段', async () => {
@@ -143,13 +187,13 @@ test('transcribeWhisper：multipart 上传 + 取 text 字段', async () => {
   assert.ok(capture.bodyText.includes('name="model"'))
 })
 
-// ── dashscope-multimodal（Qwen-Audio-3.1-ASR）────────────────────────────────
+// ── dashscope-multimodal（Qwen-Audio-3.0-ASR）────────────────────────────────
 
 const QWEN_RING = {
   id: 'dashscope-multimodal',
   baseUrl: 'https://cn-beijing.maas.qianwenaiapi.com/api/v1',
   apiKey: 'sk-qwen',
-  model: 'qwen-audio-3.1-asr-flash',
+  model: 'qwen-audio-3.0-asr-flash',
 }
 
 test('transcribeDashscopeMultimodal：DashScope 同步请求形状 + output.sentence.text', async () => {
@@ -167,7 +211,7 @@ test('transcribeDashscopeMultimodal：DashScope 同步请求形状 + output.sent
   )
   assert.equal(capture.options.headers.Authorization, 'Bearer sk-qwen')
   assert.equal(capture.options.headers['X-DashScope-SSE'], 'disable')
-  assert.equal(capture.body.model, 'qwen-audio-3.1-asr-flash')
+  assert.equal(capture.body.model, 'qwen-audio-3.0-asr-flash')
   const block = capture.body.input.messages[0].content[0]
   assert.equal(block.type, 'input_audio')
   assert.ok(block.input_audio.data.startsWith('data:audio/wav;base64,'))
@@ -243,12 +287,26 @@ test('SttChain：空链 → 显式配置错误', async () => {
 
 // ── 配置面 ──────────────────────────────────────────────────────────────────
 
-test('normalizeConfig：sttChain 新形状（对象环）+ 旧形状（字符串环）容忍', () => {
-  const modern = normalizeConfig({ sttChain: [{ id: 'openai-chat-audio', baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }] })
+test('normalizeConfig：sttChain 新形状（对象环）+ 旧 id 归一 + 旧形状（字符串环）容忍', () => {
+  const modern = normalizeConfig({ sttChain: [{ id: 'openai-chat', baseUrl: 'https://x/v1', apiKey: 'k', model: 'm' }] })
   assert.equal(modern.sttChain.length, 1)
-  assert.equal(modern.sttChain[0].id, 'openai-chat-audio')
+  assert.equal(modern.sttChain[0].id, 'openai-chat')
+  const aliased = normalizeConfig({ sttChain: [{ id: 'openai-chat-audio', baseUrl: 'https://x/v1' }] })
+  assert.equal(aliased.sttChain[0].id, 'openai-chat') // 存量配置归一，不破
   const legacy = normalizeConfig({ sttChain: ['duet', 'openai-compat'] })
   assert.equal(legacy.sttChain.length, 0) // 旧形状当未配置处理（无可用环参数）→ 空环列表
+})
+
+test('normalizeConfig：volatile 字段（{ get() } 引用）也能解包（设置页热更新路径）', () => {
+  const cfg = normalizeConfig({
+    workspacePath: { get: () => '/w' },
+    sttChain: { get: () => [{ id: 'qwen-chat', baseUrl: 'https://x/v1', model: 'qwen3-asr-flash' }] },
+    localToken: { get: () => 't' },
+  })
+  assert.equal(cfg.workspacePath, '/w')
+  assert.equal(cfg.localToken, 't')
+  assert.equal(cfg.sttChain.length, 1)
+  assert.equal(cfg.sttChain[0].id, 'qwen-chat')
 })
 
 test('MAX_STT_BYTES 上限合理（60s 16k wav ≈ 1.9MB，上限 ≥ 其 2 倍）', () => {

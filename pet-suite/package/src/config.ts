@@ -8,6 +8,7 @@
 
 import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
+import { canonicalSttProtocol } from './stt.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
@@ -18,8 +19,10 @@ export interface ChannelKnobs {
 }
 
 export interface SttRingBinding {
-  /** 形态 id（§11.3）：'openai-chat-audio' | 'whisper-transcriptions' | 'dashscope-multimodal'。 */
+  /** 协议 id（§11.3）：openai-chat | qwen-chat | dashscope-multimodal |
+   *  whisper-transcriptions；旧 openai-chat-audio 归一化为 openai-chat。 */
   id: string
+  /** API 地址（Base URL，不含协议路径）；适配器按 id 追加对应 endpoint。 */
   baseUrl: string
   apiKey: string
   /** 凭据走宿主环境变量（DSH 凭据层）：apiKey 为空时生效。 */
@@ -36,11 +39,9 @@ export interface CoreConfig {
   toolWhitelist: string[]
   /** D20：聊天 provider 链（有序，链首 = 默认）。元素 = {provider, model}。 */
   chatChain: ModelBinding[]
-  /** D20：STT 供应商链（有序，不随档）。M3.3 接实现：openai-chat-audio 主形态
-   *  （MiMo ASR 首发，§17-24 活测待余额）；duet realtime_v2 已实测否决（§17-23：
-   *  无用户转写下行）。2026-11-24 增 dashscope-multimodal（Qwen-Audio-3.1-ASR，
-   *  千问AI平台；§17-30 活测待 key）。apiKey 是凭据，明文存插件配置（与
-   *  chatChain 同信任边界）。 */
+  /** D20：STT 供应商链（有序，不随档）。2026-11-25 起协议与地址全部可配：
+   *  openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions；
+   *  apiKey 是凭据，明文存插件配置（与 chatChain 同信任边界）。 */
   sttChain: SttRingBinding[]
   /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。 */
   channelDefaults: Record<string, ChannelKnobs>
@@ -49,9 +50,12 @@ export interface CoreConfig {
 }
 
 export const ConfigSchema = z.object({
-  workspacePath: z.string().default(''),
-  agentPreset: z.string().default(''),
-  toolWhitelist: z.array(z.string()).default(['memory', 'attachment', 'todo']),
+  // 全部字段 volatile（2026-11-25）：DSH 设置面只把 volatile 字段暴露成可写表单
+  // （dsh-settings volatileForm），也是 Plugins 行配置页拿到 `form` 的前提；
+  // 改字段走 loader/volatile-update 热更新，不重挂 fiber（core.ts 已有监听）。
+  workspacePath: z.string().default('').volatile(),
+  agentPreset: z.string().default('').volatile(),
+  toolWhitelist: z.array(z.string()).default(['memory', 'attachment', 'todo']).volatile(),
   chatChain: z
     .array(
       z.object({
@@ -60,49 +64,73 @@ export const ConfigSchema = z.object({
         reasoningEffort: z.union(REASONING_EFFORTS).default('default'),
       }),
     )
-    .default([]),
+    .default([])
+    .volatile(),
   sttChain: z
     .array(
       z.object({
-        id: z.string(),
-        baseUrl: z.string().default(''),
-        apiKey: z.string().default(''),
-        apiKeyEnv: z.string().default(''),
-        model: z.string().default(''),
+        id: z
+          .string()
+          .default('openai-chat')
+          .description('识别协议：openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions'),
+        baseUrl: z.string().default('').description('API 地址（Base URL，不含 /chat/completions 等协议路径）'),
+        apiKey: z.string().default('').description('API Key（可选；留空则读下面的凭据名）'),
+        apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据层，如 XIAOMI_API_KEY / DASHSCOPE_API_KEY）'),
+        model: z.string().default('').description('模型 id（如 mimo-v2.5-asr / qwen-audio-3.0-asr-flash）'),
       }),
     )
-    .default([]),
-  channelDefaults: z.object({
-    pet: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
-    web: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
-    'qq-official': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
-    'qq-onebot': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
-    live: z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
-  }),
-  localToken: z.string().default(''),
+    .default([])
+    .volatile(),
+  channelDefaults: z
+    .object({
+      pet: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
+      web: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
+      'qq-official': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
+      'qq-onebot': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
+      live: z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
+    })
+    .volatile(),
+  localToken: z.string().default('').volatile(),
 })
+
+/** 读一个配置字段：volatile 字段是 cordis 的 `{ get() }` 引用，普通配置是原值。
+ *  apply() 拿到的是引用（schemastery `.volatile()`），热更新时同一引用返回新值。 */
+function valueOf<T>(input: unknown): T | undefined {
+  if (input !== null && typeof input === 'object' && typeof (input as { get?: unknown }).get === 'function') {
+    return (input as { get: () => T }).get()
+  }
+  return input as T | undefined
+}
 
 /** 防御归一（无 schemastery 校验路径时的兜底；测试注入用）。 */
 export function normalizeConfig(raw: unknown): CoreConfig {
-  const cfg = raw && typeof raw === 'object' ? (raw as Partial<CoreConfig>) : {}
+  const source = valueOf<Record<string, unknown>>(raw)
+  const cfg = source && typeof source === 'object' ? source : {}
+  const workspacePath = valueOf<unknown>(cfg.workspacePath)
+  const agentPreset = valueOf<unknown>(cfg.agentPreset)
+  const toolWhitelist = valueOf<unknown>(cfg.toolWhitelist)
+  const chatChain = valueOf<unknown>(cfg.chatChain)
+  const sttChain = valueOf<unknown>(cfg.sttChain)
+  const channelDefaults = valueOf<unknown>(cfg.channelDefaults)
+  const localToken = valueOf<unknown>(cfg.localToken)
   return {
-    workspacePath: typeof cfg.workspacePath === 'string' ? cfg.workspacePath : '',
-    agentPreset: typeof cfg.agentPreset === 'string' ? cfg.agentPreset : '',
-    toolWhitelist: Array.isArray(cfg.toolWhitelist) ? cfg.toolWhitelist.map(String) : ['memory', 'attachment', 'todo'],
-    chatChain: Array.isArray(cfg.chatChain)
-      ? cfg.chatChain
+    workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
+    agentPreset: typeof agentPreset === 'string' ? agentPreset : '',
+    toolWhitelist: Array.isArray(toolWhitelist) ? toolWhitelist.map(String) : ['memory', 'attachment', 'todo'],
+    chatChain: Array.isArray(chatChain)
+      ? (chatChain as Array<Partial<ModelBinding>>)
           .filter((c) => c && typeof c === 'object' && typeof c.provider === 'string' && typeof c.model === 'string')
-          .map((c) => ({ provider: c.provider, model: c.model, ...(c.reasoningEffort ? { reasoningEffort: c.reasoningEffort } : {}) }))
+          .map((c) => ({ provider: c.provider!, model: c.model!, ...(c.reasoningEffort ? { reasoningEffort: c.reasoningEffort } : {}) }))
       : [],
     // sttChain：M3.3 新形状 = 环对象；M1 占位遗留的字符串环当未配置处理（无环参数不可用）
-    sttChain: Array.isArray(cfg.sttChain)
-      ? cfg.sttChain
+    sttChain: Array.isArray(sttChain)
+      ? (sttChain as unknown[])
           .filter(
             (r): r is SttRingBinding =>
               r != null && typeof r === 'object' && typeof (r as SttRingBinding).id === 'string',
           )
           .map((r) => ({
-            id: r.id,
+            id: canonicalSttProtocol(r.id),
             baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : '',
             apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
             apiKeyEnv: typeof r.apiKeyEnv === 'string' ? r.apiKeyEnv : '',
@@ -110,7 +138,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
           }))
       : [],
     channelDefaults:
-      cfg.channelDefaults && typeof cfg.channelDefaults === 'object' ? (cfg.channelDefaults as Record<string, ChannelKnobs>) : {},
-    localToken: typeof cfg.localToken === 'string' ? cfg.localToken : '',
+      channelDefaults && typeof channelDefaults === 'object' ? (channelDefaults as Record<string, ChannelKnobs>) : {},
+    localToken: typeof localToken === 'string' ? localToken : '',
   }
 }

@@ -140,6 +140,9 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         coreReady: true,
         rows: ['core'],
         auth: { mode: cfg.localToken ? 'token' : 'local-open' },
+        // 配置 revision（store.version + volatileBump）：设置页改 volatile 字段后
+        // 不重启即可观察到 +1（2026-11-25 STT 配置页实机验证面，非敏感）
+        revision: deps.revision(),
         time: Date.now(),
       })
     }
