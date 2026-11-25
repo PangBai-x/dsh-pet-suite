@@ -417,13 +417,14 @@ window.__ModuleLoader__.load({
           },
         },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
-          h('strong', { style: { fontSize: 13 } }, '本地 FunASR 模型（SenseVoiceSmall int8）'),
+          h('strong', { style: { fontSize: 13 } }, '本地 FunASR 模型（SenseVoiceSmall int8，默认安装）'),
           h('span', { style: { flex: 1 } }),
           h('span', {
             style: { fontSize: 12, color: data.installed ? '#2e9e5b' : 'inherit', opacity: data.installed ? 1 : 0.7 },
           }, data.installed ? '已安装' : '未安装')),
         h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65, lineHeight: 1.6 } },
-          `约 ${Math.round((data.total || 0) / 1048576)} MB；首次下载后识别完全在本机完成（不出网、零费用）。`),
+          `约 ${Math.round((data.total || 0) / 1048576)} MB；插件启动时自动安装，识别完全在本机完成（不出网、零费用）。`
+          + '装好不等于启用：本地环要不要进链、排第几，由下面的供应商顺序决定。'),
         percent === null
           ? null
           : h('div', { style: { fontSize: 12 } },
@@ -444,7 +445,7 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         if (view === 'summary') {
-          return h('span', null, '语音识别：API 地址 + 协议（OpenAI 兼容 / DashScope / Whisper），可配主备链')
+          return h('span', null, '语音识别：供应商链（本地 FunASR / OpenAI 兼容 / DashScope / Whisper），按顺序兜底')
         }
         const rings = draft ?? saved.map(normalizeRing)
         const writable = Boolean(snapshot?.writable) && !saving
@@ -567,7 +568,7 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
           h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '语音识别（STT）'),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '按顺序尝试（上面第一个 = 首选）。本地 FunASR 在本机推理、不出网、零费用，建议放链首；它没装好或失败时自动降级到下面的云端环。云端协议：OpenAI 兼容走 chat/completions（Qwen 兼容面也用这一项 + compatible-mode 地址），DashScope 走 multimodal-generation，OpenAI 转写 / Whisper 类走 audio/transcriptions（multipart，适合只提供 Whisper 类端点的服务）。'),
+            '识别按下面的供应商顺序逐个尝试，前一个失败自动换下一个（最后一个 = 兜底）。本地 FunASR 默认装好但**不进链**——需要时加一环，摆在哪就按那个顺序参与（放最后 = 兜底，放最前 = 首选）。云端协议：OpenAI 兼容走 chat/completions（Qwen 兼容面也用这一项 + compatible-mode 地址），DashScope 走 multimodal-generation，OpenAI 转写 / Whisper 类走 audio/transcriptions（multipart，适合只提供 Whisper 类端点的服务）。'),
           h(LocalModelCard),
           cards.length === 0
             ? h('p', { style: { margin: 0, fontSize: 13, opacity: 0.7 } }, '还没有配置识别供应商。')

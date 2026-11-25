@@ -336,3 +336,21 @@ export function sharedLocalStt(): LocalStt {
   shared ??= new LocalStt()
   return shared
 }
+
+/** 默认安装（用户口径 2026-11-26）：模型随插件自动拉取，但**不进识别链**——
+ *  链序完全由用户在 sttChain 里排（"按供应商排序做兜底"）。每进程只尝试一次，
+ *  失败只记日志（红线 7），不阻塞宿主启动。 */
+let autoInstallTried = false
+export function autoInstallModel(log?: (message: string) => void): void {
+  if (autoInstallTried) return
+  autoInstallTried = true
+  if (modelStatus().installed) return
+  log?.('[pet-suite] 本地识别模型未安装，开始后台下载（约 228MB，来源 ModelScope / HuggingFace）')
+  downloadModel()
+    .then((status) => {
+      log?.(status.installed ? '[pet-suite] 本地识别模型已安装（未启用：需要时在 sttChain 里加 funasr-local 环）' : '[pet-suite] 本地识别模型下载未完成')
+    })
+    .catch((error) => {
+      log?.(`[pet-suite] 本地识别模型下载失败（识别链不受影响，仍按云端环兜底）：${error instanceof Error ? error.message : String(error)}`)
+    })
+}

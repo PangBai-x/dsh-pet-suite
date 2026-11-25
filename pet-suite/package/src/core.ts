@@ -19,6 +19,7 @@ import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { setPetCore } from './coreregistry.js'
+import { autoInstallModel } from './localstt.js'
 import type { PetAgentLike, HostContext } from './hostservices.js'
 
 // ── petCore 服务（子行依赖面；cordis Service 类形态，教程 03） ───────────────
@@ -263,6 +264,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       disposeAllBindings()
     }
   }, 'dsh-pet-suite: lifecycle')
+
+  // D46：本地识别模型默认安装（后台），但**不进链**——链序由用户在 sttChain 里排。
+  autoInstallModel((message) => logger?.info?.(message))
 
   logger?.info?.(
     `[pet-suite] core row 就绪（revision=${revision()}，档=${Object.keys(store.get().slots).length}，卡=${Object.keys(store.get().cards).length}，入口绑定=${Object.keys(store.get().bindings).length}）`,
