@@ -145,6 +145,12 @@ export interface HostContext extends Context {
   connection?: ConnectionLike
   sessionQuery?: unknown
   attachments?: AttachmentsServiceLike
+  /** cordis 注入子上下文（D44：settings.configure 声明自定义设置页）。 */
+  inject?(deps: readonly string[], fn: (child: HostContext) => void): unknown
+  fiber?: unknown
+  settings?: { configure?(options: { auto: boolean }, fiber?: unknown): void }
+  /** Loader 入口树（只读）：设置页组件状态用；不可用时 undefined。 */
+  loader?: { entries?(): readonly { options?: { id?: string; name?: string; disabled?: boolean | null } }[] }
 }
 
 /** 宽容服务读取：缺失返回 undefined（prime-memory 同款；强依赖才进 inject）。 */

@@ -8,6 +8,7 @@
   "main": "dist/core.js",
   "exports": {
     ".": "./dist/core.js",
+    "./pet": "./dist/pet.js",
     "./tts": "./dist/tts.js",
     "./qq": "./dist/qq.js",
     "./live": "./dist/live.js",
@@ -34,7 +35,8 @@
     "client": {
       "inject": [
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-conversation"
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings"
       ],
       "platform": "web"
     }

@@ -15,5 +15,6 @@ export function apply(ctx: HostContext): void {
     ctx.logger?.warn?.('[pet-suite:qq] core row 未装载 —— 本行拒绝挂载（缺 core 硬依赖，D8）')
     throw new Error('dsh-pet-suite-qq: core row 未装载（缺 petCore）')
   }
-  throw new Error('dsh-pet-suite-qq: qq row 属于 M4/M5/M6 里程碑，尚未实现（当前为占位行）')
+  ctx.logger?.warn?.('[pet-suite:qq] 组件尚未实现（M4/M5/M6 占位行）——已启用但保持惰性，不提供任何能力')
+  return
 }

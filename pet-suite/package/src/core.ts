@@ -33,9 +33,13 @@ export interface PetCoreService {
   /** D22 频次闸门：调用方成功后 commit。 */
   checkSlotFrequency(slotId: string, capability: keyof import('./model.js').Slot['capabilities'], now?: number): { allowed: boolean; reason?: string }
   commitSlotFrequency(slotId: string, capability: keyof import('./model.js').Slot['capabilities'], now?: number): void
+  /** 桌宠在线状态（D44）：任意 /pet/v1 请求按 x-pet-client-id 记 lastSeen。 */
+  touchClient(id: string, version?: string, now?: number): void
+  clients(ttlSec: number, now?: number): Array<{ id: string; lastSeen: number; version?: string }>
 }
 
 class PetCoreServiceImpl {
+  private readonly seen = new Map<string, { lastSeen: number; version?: string }>()
   constructor(
     public readonly store: PetStore,
     public readonly memory: MemoryStore,
@@ -51,6 +55,22 @@ class PetCoreServiceImpl {
 
   revision(): number {
     return this.rev()
+  }
+
+  touchClient(id: string, version?: string, now = Date.now()): void {
+    const key = String(id ?? '').trim()
+    if (!key) return
+    this.seen.set(key, { lastSeen: now, ...(version ? { version } : {}) })
+  }
+
+  clients(ttlSec: number, now = Date.now()): Array<{ id: string; lastSeen: number; version?: string }> {
+    const ttl = Math.max(0, ttlSec) * 1000
+    const out: Array<{ id: string; lastSeen: number; version?: string }> = []
+    for (const [id, state] of this.seen) {
+      if (ttl > 0 && now - state.lastSeen > ttl) continue
+      out.push({ id, lastSeen: state.lastSeen, ...(state.version ? { version: state.version } : {}) })
+    }
+    return out.sort((a, b) => b.lastSeen - a.lastSeen)
   }
 
   checkSlotFrequency(slotId: string, capability: 'stt' | 'imagegen' | 'videogen' | 'tts', now = Date.now()) {
@@ -137,6 +157,12 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   const service = new PetCoreServiceImpl(store, memory, slots, sessions, cfgRef, revision)
   setPetCore(service)
 
+  // 设置面声明：本行有自定义页面（设置 → 鲸鱼娘），不要让宿主再自动生成一份
+  // （D44；autoGenerate 本版本客户端不消费，仅语义声明，与官方插件同款写法）。
+  ctx.inject?.(['settings'], (child: HostContext) => {
+    child.effect?.(() => child.settings?.configure?.({ auto: false }, ctx.fiber), 'dsh-pet-suite: settings page')
+  })
+
   // 聊天流式管道（M2.2）：全局 session/event 监听 → hub 分发 → SSE 订阅；
   // agent/assistant-stream 走 agent 作用域（agentbind 内注册，全局层收不到）
   const chat = new ChatHub()
@@ -215,6 +241,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       // M3.3 /voice：D22 stt 频次闸门按入口所属档计（识别成功才 commit，失败不计次）
       sttGate: (slotId) => service.checkSlotFrequency(slotId, 'stt'),
       sttCommit: (slotId) => service.commitSlotFrequency(slotId, 'stt'),
+      // D44 桌宠在线状态
+      touchClient: (id, version) => service.touchClient(id, version),
     }) as unknown as () => void,
   )
 

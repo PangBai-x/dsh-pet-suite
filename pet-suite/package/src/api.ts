@@ -47,6 +47,8 @@ import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
 import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, WebServerLike } from './hostservices.js'
+import { getPetSurface } from './coreregistry.js'
+import { PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
 const QUERY_TIMEOUT_MS = 15_000
@@ -64,6 +66,78 @@ export interface ApiDeps {
   sttGate?(slotId: string): { allowed: boolean; reason?: string }
   /** D22：语音识别成功后 commit 频次。 */
   sttCommit?(slotId: string): void
+  /** D44 桌宠在线状态：任意 /pet/v1 请求按 x-pet-client-id 记 lastSeen。 */
+  touchClient?(id: string, version?: string): void
+}
+
+/** D44 档与入口只读总览（设置 → 鲸鱼娘）：档、绑定、档内对话、组件状态。 */
+export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, unknown> {
+  const data = deps.store.get()
+  const slots = Object.values(data.slots).map((slot) => {
+    const entries = Object.entries(data.bindings)
+      .filter(([, binding]) => binding.slotId === slot.id)
+      .map(([entry, binding]) => ({
+        entry,
+        cardId: binding.cardId,
+        temporary: Boolean(binding.restoredFrom),
+        ...(binding.restoredFrom ? { restoredFrom: binding.restoredFrom.slotId } : {}),
+      }))
+    const sessions = Object.entries(data.sessionMap)
+      .filter(([key]) => key.endsWith(`|${slot.id}`))
+      .map(([key, record]) => ({
+        entry: key.slice(0, key.lastIndexOf('|')),
+        sessionId: record.sessionId,
+        createdAt: record.createdAt,
+        cardId: record.cardId,
+      }))
+    return {
+      id: slot.id,
+      name: slot.name,
+      mainCardId: slot.mainCardId,
+      chatModel: slot.chatModel ?? null,
+      ttsBinding: slot.ttsBinding ?? null,
+      capabilities: slot.capabilities,
+      factory: Boolean(slot.factory),
+      entries,
+      sessions,
+    }
+  })
+  const components = (() => {
+    // 可选组件出厂 disabled：禁用行未必出现在 loader.entries() 里，所以先用
+    // 已知清单打底，再用实测行覆盖启用状态（否则设置页只能看到 core 一行）。
+    const known: Array<{ id: string; module: string; enabled: boolean; optional: boolean }> = [
+      { id: 'pet-suite-core', module: 'dsh-pet-suite', enabled: true, optional: false },
+      { id: 'pet-suite-pet', module: 'dsh-pet-suite/pet', enabled: false, optional: true },
+      { id: 'pet-suite-tts', module: 'dsh-pet-suite/tts', enabled: false, optional: true },
+      { id: 'pet-suite-qq', module: 'dsh-pet-suite/qq', enabled: false, optional: true },
+      { id: 'pet-suite-live', module: 'dsh-pet-suite/live', enabled: false, optional: true },
+    ]
+    try {
+      const rows = (ctx.loader?.entries?.() ?? []).filter((entry) => String(entry.options?.name ?? '').startsWith('dsh-pet-suite'))
+      for (const row of rows) {
+        const id = String(row.options?.id ?? '')
+        if (!id) continue
+        const enabled = !row.options?.disabled
+        const hit = known.find((item) => item.id === id)
+        if (hit) hit.enabled = enabled
+        else known.push({ id, module: String(row.options?.name ?? ''), enabled, optional: id !== 'pet-suite-core' })
+      }
+    } catch {
+      /* loader 不可读：保留已知清单的默认状态 */
+    }
+    return known
+  })()
+  return {
+    slots,
+    components,
+    bindings: data.bindings,
+    knownEntries: [...PET_ENTRIES, 'qq-private'],
+    counts: {
+      slots: Object.keys(data.slots).length,
+      cards: Object.keys(data.cards).length,
+      sessions: Object.keys(data.sessionMap).length,
+    },
+  }
 }
 
 function sendJson(res: import('node:http').ServerResponse, status: number, body: unknown, extra?: Record<string, string>): void {
@@ -99,11 +173,18 @@ async function sessionQueryOf(ctx: HostContext): Promise<{ listSessions: unknown
 
 /** token 门：config.localToken 非空时校验 Bearer；同源浏览器请求走 connection
  *  栅栏（M3.4：Web GUI 里的麦克风按钮没有本地 token，但带 DSH 登录 cookie）。 */
-function authorized(req: import('node:http').IncomingMessage, cfg: CoreConfig, ctx: HostContext): boolean {
+function authorized(
+  req: import('node:http').IncomingMessage,
+  cfg: CoreConfig,
+  ctx: HostContext,
+  extraTokens: readonly string[] = [],
+): boolean {
   const token = cfg.localToken.trim()
-  if (!token) return true // 同机开发默认开放（D14：组网/公网场景必须配 token + TLS）
+  const extra = extraTokens.map((t) => t.trim()).filter(Boolean)
+  if (!token && extra.length === 0) return true // 同机开发默认开放（D14：组网/公网场景必须配 token + TLS）
   const header = String(req.headers.authorization ?? '')
-  if (header === `Bearer ${token}`) return true
+  if (token && header === `Bearer ${token}`) return true
+  if (extra.some((t) => header === `Bearer ${t}`)) return true
   // 浏览器路径（D14 原文：connection.requestRejection 保留给浏览器路径）
   try {
     const connection = getService(ctx, 'connection') as ConnectionLike | undefined
@@ -147,15 +228,35 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       })
     }
 
-    if (!authorized(req, cfg, ctx)) {
+    const surface = getPetSurface()
+    if (!authorized(req, cfg, ctx, surface ? [surface.token()] : [])) {
       return sendError(res, 401, 'unauthorized', '需要管理级 token（D14：每客户端独立 token，设置页分发）')
     }
 
     const clientId = query.get('client_id') ?? String(req.headers['x-pet-client-id'] ?? '')
     const echo = clientId ? { 'x-pet-client-id': clientId } : undefined
+    // D44 在线状态：任何 /pet/v1 请求都记一次 lastSeen（桌宠组件 status 数据源）
+    if (clientId) {
+      deps.touchClient?.(String(clientId), String(req.headers['x-pet-client-version'] ?? '') || undefined)
+    }
 
     if (req.method !== 'GET' && req.method !== 'POST') {
       return sendError(res, 405, 'method-not-allowed', `${req.method} 不支持`)
+    }
+
+    // ── D44 桌宠服务端组件（pet row）：连接/配对/在线状态 ─────────────────
+    // 组件未启用 = 无 surface；显式 404（不静默），但不影响任何入口绑定。
+    if (req.method === 'GET' && (normalized === '/pet/v1/pet/connection' || normalized === '/pet/v1/pet/status')) {
+      if (!surface) return sendError(res, 404, 'pet-component-disabled', '桌宠服务端组件未启用（Plugins → dsh-pet-suite → 启用 pet）')
+      if (normalized === '/pet/v1/pet/connection') {
+        return sendJson(res, 200, { ok: true, ...surface.connection(), origin: webServer.getOrigin?.() ?? '' })
+      }
+      return sendJson(res, 200, { ok: true, ...surface.status(), time: Date.now() })
+    }
+
+    // ── D44 档与入口只读总览（设置 → 鲸鱼娘）──────────────────────────────
+    if (req.method === 'GET' && normalized === '/pet/v1/admin/overview') {
+      return sendJson(res, 200, { ok: true, ...buildOverview(ctx, deps), time: Date.now() })
     }
 
     // POST /pet/v1/sessions —— (入口,档) 映射；D22：未绑定档显式不可用

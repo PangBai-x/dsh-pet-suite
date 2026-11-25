@@ -1,8 +1,10 @@
-# dsh-pet-suite 组合包（设计稿 v1.0 §3）。M1 只挂 core row；tts/qq/live 行随
-# M4/M5/M6 里程碑以子路径导出（name: dsh-pet-suite/tts 等）逐个 insert。
+# dsh-pet-suite 组合包（设计稿 v1.0 §3 / D44）。core = 硬要求，始终启用；
+# 其余为可选组件，出厂 disabled:true —— 用户在 Plugins → dsh-pet-suite 的
+# 「包含的组件」逐个启用/停用（状态写 profile patch，重启保留）。
+# 组件 ≠ 档：组件是能力面，档/入口是数据面；组件开关不闸门任何入口。
 #
-# config 键 = src/config.ts 的 ConfigSchema（键必须精确对齐，多键会导致装载失败）；
-# 此处只放出厂默认，用户层（profile cordis.patch.yml）按行 id pet-suite-core 覆盖。
+# config 键 = 各 row 的 Config schema（键必须精确对齐，多键会导致装载失败）；
+# 此处只放出厂默认，用户层（profile cordis.patch.yml）按行 id 覆盖。
 # 入口绑定/档/卡不进 config —— 唯一真源是 store（$DSH_HOME/pet-suite/pet-data.json）。
 - insert:
     - id: pet-suite-core
@@ -24,3 +26,19 @@
           qq-official: { search: "off", reasoning: low }
           qq-onebot: { search: "off", reasoning: low }
           live: { search: "off", reasoning: low }
+    # 桌宠服务端组件（D44）：连接/配对/在线状态；无浏览器半，不闸门 pet 入口
+    - id: pet-suite-pet
+      name: dsh-pet-suite/pet
+      disabled: true
+      config:
+        clientToken: ""
+        presenceTtlSec: 60
+    - id: pet-suite-tts
+      name: dsh-pet-suite/tts
+      disabled: true
+    - id: pet-suite-qq
+      name: dsh-pet-suite/qq
+      disabled: true
+    - id: pet-suite-live
+      name: dsh-pet-suite/live
+      disabled: true

@@ -20,7 +20,7 @@ window.__ModuleLoader__.load({
     const exports = module.exports
     Object.defineProperty(exports, Symbol.toStringTag, { value: 'Module' })
 
-    const inject = ['slots', 'conversation']
+    const inject = ['slots', 'conversation', 'configForms']
     const MAX_SECONDS = 60
     const MAX_BYTES = 8 * 1024 * 1024
 
@@ -500,6 +500,314 @@ window.__ModuleLoader__.load({
         // keyed 槽位用 `key`（不是 id）：<包名>#<row id>
         key: 'dsh-pet-suite#pet-suite-core',
       }, SttConfigPage))
+
+      // ── 设置 → 鲸鱼娘（D44）────────────────────────────────────────────
+      // 四段：必备配置 / 档与入口（只读）/ 可选组件 / 桌宠连接。
+      // 组件启用/停用仍在 Plugins 页的「包含的组件」开关（DSH 原生语义）。
+      const CHANNELS = [
+        { id: 'pet', label: '桌宠' },
+        { id: 'web', label: 'Web' },
+        { id: 'qq-official', label: 'QQ 官方 Bot' },
+        { id: 'qq-onebot', label: 'QQ OneBot' },
+        { id: 'live', label: '直播' },
+      ]
+      const SEARCH_MODES = ['off', 'auto', 'always']
+      const REASONING_MODES = ['default', 'low', 'medium', 'high']
+
+      function card(title, children) {
+        return h('section', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))',
+            borderRadius: 12, padding: 14, display: 'flex', flexDirection: 'column', gap: 10,
+          },
+        },
+        title ? h('h3', { style: { margin: 0, fontSize: 14, fontWeight: 600 } }, title) : null,
+        children)
+      }
+
+      function field(label, control) {
+        return h('label', { style: fieldStyle }, h('span', { style: labelStyle }, label), control)
+      }
+
+      function textInput(value, onChange, opts = {}) {
+        return h('input', {
+          style: inputStyle, value: value ?? '', spellCheck: false,
+          type: opts.password ? 'password' : 'text',
+          autoComplete: opts.password ? 'off' : undefined,
+          placeholder: opts.placeholder || '',
+          disabled: opts.disabled,
+          onChange: (event) => onChange(event.target.value),
+        })
+      }
+
+      function selectInput(value, options, onChange, disabled) {
+        return h('select', {
+          style: inputStyle, value, disabled,
+          onChange: (event) => onChange(event.target.value),
+        }, options.map((o) => h('option', { key: o, value: o }, o)))
+      }
+
+      // 红线 7：这一段出任何异常都要在页面上显式可见 —— 否则宿主插槽边界
+      // 会把它吞成一块空白（2026-11-26 实测：TDZ ReferenceError 就表现为空白）。
+      function CoreFields(props) {
+        try {
+          return CoreFieldsInner(props)
+        } catch (error) {
+          return h('pre', { style: { margin: 0, padding: 10, fontSize: 11, whiteSpace: 'pre-wrap', color: 'var(--destructive, #d9534f)' } },
+            `必备配置渲染失败：${String(error?.stack || error)}`)
+        }
+      }
+
+      function CoreFieldsInner({ snapshot, mutate }) {
+        const value = snapshot?.value || {}
+        const writable = Boolean(snapshot?.writable)
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const base = draft ?? {
+          workspacePath: value.workspacePath || '',
+          agentPreset: value.agentPreset || '',
+          toolWhitelist: Array.isArray(value.toolWhitelist) ? value.toolWhitelist.join(', ') : '',
+          chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
+          channelDefaults: value.channelDefaults && typeof value.channelDefaults === 'object' ? value.channelDefaults : {},
+          localToken: value.localToken || '',
+        }
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const save = async () => {
+          if (!writable) return
+          setStatus('保存中…')
+          try {
+            const ops = [
+              { op: 'set', path: ['workspacePath'], value: String(base.workspacePath || '').trim() },
+              { op: 'set', path: ['agentPreset'], value: String(base.agentPreset || '').trim() },
+              { op: 'set', path: ['toolWhitelist'], value: String(base.toolWhitelist || '').split(',').map((s) => s.trim()).filter(Boolean) },
+              { op: 'set', path: ['chatChain'], value: base.chatChain },
+              { op: 'set', path: ['channelDefaults'], value: base.channelDefaults },
+              { op: 'set', path: ['localToken'], value: String(base.localToken || '').trim() },
+            ]
+            const ok = await mutate(ops, snapshot?.revision)
+            if (ok) { setDraft(null); setStatus('已保存（下一轮生效）') }
+            else setStatus('保存失败：宿主拒绝了这次配置')
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          }
+        }
+        const source = base.chatChain
+        const chain = source.map((item, index) => h('div', {
+          key: index, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
+        },
+        h('span', { style: { fontSize: 12, opacity: 0.7, width: 34 } }, index === 0 ? '链首' : `#${index + 1}`),
+        h('div', { style: { flex: 1, minWidth: 140 } }, textInput(item.provider, (v) => {
+          const next = chain.slice(); next[index] = { ...item, provider: v }; patch({ chatChain: next })
+        }, { placeholder: 'provider', disabled: !writable })),
+        h('div', { style: { flex: 1, minWidth: 160 } }, textInput(item.model, (v) => {
+          const next = chain.slice(); next[index] = { ...item, model: v }; patch({ chatChain: next })
+        }, { placeholder: 'model', disabled: !writable })),
+        h('div', { style: { width: 120 } }, selectInput(item.reasoningEffort || 'default', REASONING_MODES, (v) => {
+          const next = chain.slice(); next[index] = { ...item, reasoningEffort: v }; patch({ chatChain: next })
+        }, !writable)),
+        h('button', {
+          type: 'button', style: buttonStyle, disabled: !writable || index === 0,
+          onClick: () => { const next = chain.slice(); const [x] = next.splice(index, 1); next.splice(index - 1, 0, x); patch({ chatChain: next }) },
+        }, '↑'),
+        h('button', {
+          type: 'button', style: buttonStyle, disabled: !writable || index === source.length - 1,
+          onClick: () => { const next = chain.slice(); const [x] = next.splice(index, 1); next.splice(index + 1, 0, x); patch({ chatChain: next }) },
+        }, '↓'),
+        h('button', {
+          type: 'button', style: buttonStyle, disabled: !writable,
+          onClick: () => patch({ chatChain: chain.filter((_, i) => i !== index) }),
+        }, '删除')))
+
+        const channels = CHANNELS.map((channel) => {
+          const knob = base.channelDefaults?.[channel.id] || { search: 'auto', reasoning: 'default' }
+          return h('div', { key: channel.id, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('span', { style: { fontSize: 12, width: 110 } }, channel.label),
+            h('div', { style: { width: 110 } }, selectInput(knob.search || 'off', SEARCH_MODES, (v) => {
+              patch({ channelDefaults: { ...base.channelDefaults, [channel.id]: { ...knob, search: v } } })
+            }, !writable)),
+            h('div', { style: { width: 130 } }, selectInput(knob.reasoning || 'default', REASONING_MODES, (v) => {
+              patch({ channelDefaults: { ...base.channelDefaults, [channel.id]: { ...knob, reasoning: v } } })
+            }, !writable)),
+            h('span', { style: { fontSize: 11, opacity: 0.55 } }, '搜索 / 推理'))
+        })
+
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: { flex: 1, minWidth: 260 } }, field('workspace 路径（会话归属 + 沙箱边界）',
+              textInput(base.workspacePath, (v) => patch({ workspacePath: v }), { placeholder: '如 C:/Users/you/Documents/whale-workspace', disabled: !writable }))),
+            h('div', { style: { flex: 1, minWidth: 180 } }, field('agent preset（空 = 部署默认）',
+              textInput(base.agentPreset, (v) => patch({ agentPreset: v }), { placeholder: 'pet-chat', disabled: !writable })))),
+          field('工具白名单（逗号分隔；出厂 memory, attachment, todo）',
+            textInput(base.toolWhitelist, (v) => patch({ toolWhitelist: v }), { placeholder: 'memory, attachment, todo', disabled: !writable })),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('span', { style: labelStyle }, '聊天模型链（链首 = 档未绑定时的回退；含深度思考等级）'),
+            chain.length === 0 ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未配置') : chain,
+            h('button', {
+              type: 'button', style: buttonStyle, disabled: !writable,
+              onClick: () => patch({ chatChain: [...chain, { provider: '', model: '', reasoningEffort: 'default' }] }),
+            }, '＋ 添加模型环')),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            h('span', { style: labelStyle }, '通道默认（联网搜索 / 推理等级）'),
+            channels),
+          field('管理级 token（空 = 同机开放；组网/公网必配）',
+            textInput(base.localToken, (v) => patch({ localToken: v }), { password: true, placeholder: '与桌宠/QQ 客户端连接口令一致', disabled: !writable })),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存必备配置'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
+      }
+
+      function SlotsOverview() {
+        const [state, setState] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/overview')
+            .then(async (res) => {
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) setState({ status: 'error', message: body?.error?.message || `HTTP ${res.status}` })
+              else setState({ status: 'ready', data: body })
+            })
+            .catch((error) => { if (alive) setState({ status: 'error', message: error?.message || '网络错误' }) })
+          return () => { alive = false }
+        }, [])
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
+        if (state.status === 'error') return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`)
+        const slots = state.data?.slots || []
+        if (slots.length === 0) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有档。')
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } }, slots.map((slot) => h('div', {
+          key: slot.id,
+          style: { border: '1px solid var(--border, rgba(127,127,127,.25))', borderRadius: 10, padding: 10, display: 'flex', flexDirection: 'column', gap: 6 },
+        },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('strong', { style: { fontSize: 13 } }, slot.name || slot.id),
+          h('code', { style: { fontSize: 11, opacity: 0.7 } }, slot.id),
+          slot.factory ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, '出厂预置') : null,
+          h('span', { style: { flex: 1 } }),
+          h('span', { style: { fontSize: 11, opacity: 0.6 } },
+            `${slot.entries.length} 入口 · ${slot.sessions.length} 对话 · 卡 ${slot.mainCardId || '—'}${slot.chatModel ? ` · ${slot.chatModel.provider}/${slot.chatModel.model}` : ''}`)),
+        h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          slot.entries.length === 0
+            ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未绑定入口')
+            : slot.entries.map((entry) => h('span', {
+              key: entry.entry,
+              style: { fontSize: 11, padding: '2px 6px', borderRadius: 6, background: 'rgba(127,127,127,.12)' },
+            }, `${entry.entry}${entry.temporary ? '（临时）' : ''}`))),
+        slot.sessions.length > 0
+          ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2 } }, slot.sessions.map((s) => h('span', {
+            key: s.sessionId, style: { fontSize: 11, opacity: 0.7 },
+          }, `${s.entry} → ${s.sessionId}`)))
+          : null)))
+      }
+
+      function ComponentsOverview({ data }) {
+        const components = data?.components || []
+        if (components.length === 0) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '未读取到组件状态。')
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          components.map((c) => h('div', { key: c.id, style: { display: 'flex', gap: 8, alignItems: 'center' } },
+            h('span', { style: { fontSize: 12, width: 150 } }, c.id),
+            h('span', { style: { fontSize: 11, opacity: 0.7 } }, c.module),
+            h('span', { style: { flex: 1 } }),
+            h('span', { style: { fontSize: 12, color: c.enabled ? '#2e9e5b' : 'inherit', opacity: c.enabled ? 1 : 0.6 } }, c.enabled ? '已启用' : '未启用'))),
+          h('p', { style: { margin: 0, fontSize: 11, opacity: 0.6 } },
+            '启用/停用在 Plugins → dsh-pet-suite → 包含的组件 里操作；组件是能力开关，不影响档与入口绑定。'))
+      }
+
+      function PetConnection({ enabled }) {
+        const [state, setState] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          Promise.all([
+            fetch('/pet/v1/pet/connection').then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => null) })),
+            fetch('/pet/v1/pet/status').then(async (r) => ({ ok: r.ok, status: r.status, body: await r.json().catch(() => null) })),
+          ]).then(([conn, status]) => { if (alive) setState({ status: 'ready', conn, status }) })
+            .catch((error) => { if (alive) setState({ status: 'error', message: error?.message || '网络错误' }) })
+          return () => { alive = false }
+        }, [enabled])
+        if (!enabled) {
+          return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+            '桌宠服务端组件未启用。在 Plugins → dsh-pet-suite → 包含的组件 启用 pet 后，这里显示连接信息与在线状态。')
+        }
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
+        if (state.status === 'error') return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`)
+        const conn = state.conn.ok ? state.conn.body : null
+        const status = state.status.ok ? state.status.body : null
+        if (!conn) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '桌宠组件未启用或不可用。')
+        const origin = conn.origin || (typeof location !== 'undefined' ? location.origin : '')
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+          h('div', { style: { fontSize: 12 } },
+            '连接地址：', h('code', null, origin), '　入口：', h('code', null, conn.entry)),
+          h('div', { style: { fontSize: 12 } },
+            '令牌：', conn.tokenConfigured ? `已配置（来源 ${conn.tokenSource}）` : '未配置（同机开放）'),
+          h('div', { style: { fontSize: 12 } },
+            '在线客户端：', status && status.clients && status.clients.length > 0
+              ? status.clients.map((c) => `${c.id}${c.version ? `@${c.version}` : ''}`).join('、')
+              : '无（60s 内有请求才算在线）'),
+          h('div', { style: { display: 'flex', gap: 8 } },
+            h('button', {
+              type: 'button', style: buttonStyle,
+              onClick: () => { if (navigator.clipboard) navigator.clipboard.writeText(origin).catch(() => {}) },
+            }, '复制连接地址')))
+      }
+
+      function PetSuiteSettings() {
+        let form
+        let formError = ''
+        try {
+          form = ctx.configForms?.get?.('pet-suite-core')
+        } catch (error) {
+          formError = String(error?.message || error)
+        }
+        if (formError) {
+          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 12 } },
+            h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
+            h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `配置表单读取失败：${formError}`))
+        }
+        if (!form) {
+          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, padding: 12 } },
+            h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
+            h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } },
+              '配置表单未就绪：ctx.configForms.get("pet-suite-core") 返回空。请确认 core row 已启用且已装载。'))
+        }
+        const [snapshot, setSnapshot] = useState(form.getSnapshot())
+        const [overview, setOverview] = useState(null)
+        useEffect(() => {
+          const unsubscribe = form.subscribe(() => setSnapshot(form.getSnapshot()))
+          return () => { if (typeof unsubscribe === 'function') unsubscribe() }
+        }, [])
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/overview')
+            .then((res) => res.json().catch(() => null))
+            .then((body) => { if (alive && body?.ok) setOverview(body) })
+            .catch(() => {})
+          return () => { alive = false }
+        }, [snapshot?.revision])
+        const petEnabled = Boolean((overview?.components || []).find((c) => c.id === 'pet-suite-pet' && c.enabled))
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860 } },
+          h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+            '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选的组件（默认未启用，在插件页开启）。'),
+          card('必备配置（core）', h(CoreFields, { snapshot, mutate: (ops, rev) => form.mutate(ops, rev) })),
+          // SttConfigPage 自带标题与容器：这里不套 card 标题，避免重复
+          card(null, h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate: (ops, rev) => form.mutate(ops, rev) } })),
+          card('档与入口（只读总览）', h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+              '档 = 项目 = 记忆单位；一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换绑用 /pet 档位 命令，写审计与留痕。'),
+            h(SlotsOverview))),
+          card('可选组件', h(ComponentsOverview, { data: overview })),
+          card('桌宠连接', h(PetConnection, { enabled: petEnabled })))
+      }
+
+      // 分区 id 不能叫 'pet-suite'：宿主按插件名（dsh-pet-suite → pet-suite）
+      // 预占同名 section 行且不带组件，撞 id 会让本页渲染成 data-slot-error
+      // （2026-11-26 实测，平台事实 #47）。
+      ctx.slots.inject('settings.section', () => ctx.slots.register({
+        name: 'settings.section',
+        id: 'pet-suite-settings',
+        order: 30,
+        label: '鲸鱼娘',
+      }, PetSuiteSettings))
     }
 
     async function apply(ctx) {
