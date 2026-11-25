@@ -696,4 +696,26 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **保留的取舍（待用户裁定，不阻塞）**：① 本地 `ProviderConfig`/`OpenAICompatibleProvider` 骨架还在（视觉本地例外要用；`dsh.enabled=false` 时聊天走它做过渡，但已无 UI 入口，空 key 会显式报错）——要不要把 `dsh.enabled` 恒置 True/直接删本地聊天回退；② `ChatSession.system_prompt` 字段留着只为旧文件兼容；③ 会话目录里的旧 `memory.json` 继续跳过（不删不改名，避免被当成损坏会话重命名）。
 
+### D46 · STT 本地优先：FunASR/SenseVoice（2026-11-26，pet-suite 插件侧，不涉 vendor）
+
+**用户口径**：把 `Pal-AI-Lab/Coopanion` 的 FunASR 做法参考过来——**本地 FunASR 作首选，云端 STT 配置作兜底**（用户实测其性能消耗很低）。
+
+**参考 clone**：`refs/Coopanion`（`--depth 1`，已 gitignore，不参与构建）。关键实现：`packages/cortico-world-desktop-pet/src/asr/sherpa.ts` —— **进程内** `sherpa-onnx-node`（N-API）跑 `OfflineRecognizer.createAsync({ senseVoice:{model, language, useInverseTextNormalization:1}, tokens, numThreads:2 })`，int8 模型，边说边出字靠每 500ms 重解码（我们整句提交，不需要）；模型清单/哈希见其 `runtime/store.ts`。
+
+**改动（`pet-suite/package/`）**：
+- `src/localstt.ts`（新）：模型规格（`model.int8.onnx` 239,233,841B + `tokens.txt` 315,894B，sha256 与 Coopanion 同源）+ ModelScope/HF 双源下载（`.part` → sha256 校验 → 改名，单飞任务 + 进度状态）+ `modelStatus()` + `LocalStt`（懒加载、语言/线程变更才重建、**进程级单例** `sharedLocalStt()`）+ `decodeWavPcm16()`（按块遍历 WAV）。
+- `src/stt.ts`：`STT_PROTOCOLS` 增 `funasr-local` 并排第一；`SttChain` 命中本地环时走 `LocalStt`，其余走原 HTTP 适配器；全链失败聚合各环原因。
+- `src/config.ts`：环字段增 `language`（仅本地环）；协议描述同步。
+- `src/api.ts`：`GET /pet/v1/stt/local`（状态/进度）、`POST /pet/v1/stt/local/download`（202 + 幂等单飞）。
+- `src/core.ts`：`ApiDeps.log` 接 logger（下载失败不许静默）。
+- `client/voice.mjs`：STT 页新增「本地 FunASR 模型」卡片（已装/未装/下载进度/路径）+ 协议下拉首项「本地 FunASR（SenseVoice，不出网 / 零费用）」+ 本地环只显示「识别语言」。
+- `package.json`：新增依赖 `sherpa-onnx-node@1.13.8`（按平台装 optional 包）。
+- 本机 whale profile `sttChain` 链首插入 `funasr-local`（language: zh），MiMo / Qwen 保留为 2/3 环。
+
+**实测（本机，2026-11-26）**：spike 直连 addon —— 模型载入 1105ms、6.6s 中文句解码 265–278ms（2 线程）、RSS 380MB；活宿主 `/pet/v1/stt` 端到端 **0.32s/句**（首句 1.5s 含载入），识别结果「你好，金鱼娘，今天天气不错，我们一起去海边玩吧。」（"鲸"→"金" 是同音，属 TTS 合成音频的发音问题）。
+
+**两个坑（已记 DEVELOPMENT §9 #49）**：① `SttChain` 每请求新建 → 在里面 `new LocalStt()` 会每请求重载 239MB 模型（首版实测每次 1.5s），必须用模块单例；② Windows SAPI 写出的 WAV 带 `fact`/`LIST` 块，44 字节定长头解析会 `offset out of range`，改按块遍历 + 长度截断。
+
+**测试**：`node --test pet-suite/test/` **121/121 绿**（新增本地环 5 条：语言映射/16k 校验、未装显式报错、本地命中不走网络、本地失败降级云端、全链失败聚合）；`tsc` 通过。
+
 ### （待续）

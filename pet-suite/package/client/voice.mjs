@@ -318,6 +318,12 @@ window.__ModuleLoader__.load({
       // （请求形状完全相同，用户 2026-11-25 裁定删除冗余项）。
       const PROTOCOLS = [
         {
+          id: 'funasr-local',
+          label: '本地 FunASR（SenseVoice，不出网 / 零费用）',
+          base: '',
+          model: '',
+        },
+        {
           id: 'openai-chat',
           label: 'OpenAI 兼容（/v1/chat/completions）',
           base: 'https://api.xiaomimimo.com/v1',
@@ -337,6 +343,8 @@ window.__ModuleLoader__.load({
         },
       ]
       const EMPTY_RING = { id: 'openai-chat', baseUrl: '', model: '', apiKeyEnv: '', apiKey: '' }
+      const LOCAL_PROTOCOL = 'funasr-local'
+      const LOCAL_LANGUAGES = ['', 'zh', 'en', 'ja', 'ko', 'yue']
       const inputStyle = {
         height: 32, padding: '0 8px', borderRadius: 8, boxSizing: 'border-box',
         border: '1px solid var(--border, rgba(127,127,127,.35))',
@@ -363,11 +371,70 @@ window.__ModuleLoader__.load({
           model: typeof raw.model === 'string' ? raw.model : '',
           apiKeyEnv: typeof raw.apiKeyEnv === 'string' ? raw.apiKeyEnv : '',
           apiKey: typeof raw.apiKey === 'string' ? raw.apiKey : '',
+          language: typeof raw.language === 'string' ? raw.language : '',
         }
       }
 
       function protocolOf(id) {
         return PROTOCOLS.find((p) => p.id === id) || PROTOCOLS[0]
+      }
+
+      /** 本地 FunASR 模型卡片（D46）：状态 + 一键下载 + 进度轮询。 */
+      function LocalModelCard() {
+        const [state, setState] = useState({ status: 'loading' })
+        const load = () => fetch('/pet/v1/stt/local')
+          .then((res) => res.json())
+          .then((body) => setState({ status: 'ready', data: body }))
+          .catch((error) => setState({ status: 'error', message: error?.message || '网络错误' }))
+        useEffect(() => { load() }, [])
+        const downloading = Boolean(state.data?.downloading)
+        useEffect(() => {
+          if (!downloading) return undefined
+          const timer = setInterval(load, 1000)
+          return () => clearInterval(timer)
+        }, [downloading])
+        const startDownload = async () => {
+          try {
+            await fetch('/pet/v1/stt/local/download', { method: 'POST' })
+          } catch (error) {
+            setState({ status: 'error', message: error?.message || '网络错误' })
+            return
+          }
+          load()
+        }
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '本地模型状态读取中…')
+        if (state.status === 'error') {
+          return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `本地模型状态读取失败：${state.message}`)
+        }
+        const data = state.data || {}
+        const percent = data.downloading && data.downloading.total
+          ? Math.floor((data.downloading.done / data.downloading.total) * 100)
+          : null
+        return h('div', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 10, padding: 12,
+            display: 'flex', flexDirection: 'column', gap: 8,
+          },
+        },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('strong', { style: { fontSize: 13 } }, '本地 FunASR 模型（SenseVoiceSmall int8）'),
+          h('span', { style: { flex: 1 } }),
+          h('span', {
+            style: { fontSize: 12, color: data.installed ? '#2e9e5b' : 'inherit', opacity: data.installed ? 1 : 0.7 },
+          }, data.installed ? '已安装' : '未安装')),
+        h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65, lineHeight: 1.6 } },
+          `约 ${Math.round((data.total || 0) / 1048576)} MB；首次下载后识别完全在本机完成（不出网、零费用）。`),
+        percent === null
+          ? null
+          : h('div', { style: { fontSize: 12 } },
+            `下载中 ${percent}%（${data.downloading.file}，${Math.round(data.downloading.done / 1048576)} / ${Math.round(data.downloading.total / 1048576)} MB）`),
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button', style: { ...buttonStyle, fontWeight: 600 },
+            disabled: downloading || data.installed,
+            onClick: startDownload,
+          }, data.installed ? '已安装' : downloading ? '下载中…' : '下载模型'),
+          data.dir ? h('code', { style: { fontSize: 11, opacity: 0.55, wordBreak: 'break-all' } }, data.dir) : null))
       }
 
       function SttConfigPage({ view, form }) {
@@ -405,14 +472,19 @@ window.__ModuleLoader__.load({
         const save = async () => {
           if (!form || !writable) return
           const clean = rings
-            .map((ring) => ({
-              id: normalizeRing(ring).id,
-              baseUrl: String(ring.baseUrl || '').trim(),
-              model: String(ring.model || '').trim(),
-              apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
-              apiKey: String(ring.apiKey || '').trim(),
-            }))
-            .filter((ring) => ring.baseUrl || ring.model)
+            .map((ring) => {
+              const normalized = normalizeRing(ring)
+              return {
+                id: normalized.id,
+                baseUrl: String(ring.baseUrl || '').trim(),
+                model: String(ring.model || '').trim(),
+                apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
+                apiKey: String(ring.apiKey || '').trim(),
+                ...(normalized.id === LOCAL_PROTOCOL ? { language: normalized.language || '' } : {}),
+              }
+            })
+            // 本地环不需要 baseUrl/model，不能被当成空环过滤掉
+            .filter((ring) => ring.id === LOCAL_PROTOCOL || ring.baseUrl || ring.model)
           setSaving(true)
           setStatus('保存中…')
           try {
@@ -446,46 +518,57 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: buttonStyle, disabled: index === rings.length - 1, onClick: () => move(index, 1), title: '下移' }, '↓'),
             h('button', { type: 'button', style: buttonStyle, onClick: () => remove(index), title: '删除这个供应商' }, '删除')),
           h('label', { style: fieldStyle },
-            h('span', { style: labelStyle }, 'API 地址（Base URL）'),
-            h('input', {
-              style: inputStyle, value: ring.baseUrl, disabled: !writable,
-              placeholder: protocol.base, spellCheck: false,
-              onChange: (event) => update(index, { baseUrl: event.target.value }),
-            })),
-          h('label', { style: fieldStyle },
             h('span', { style: labelStyle }, '协议'),
             h('select', {
               style: inputStyle, value: protocol.id, disabled: !writable,
               onChange: (event) => update(index, { id: event.target.value }),
             }, PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label)))),
-          h('label', { style: fieldStyle },
-            h('span', { style: labelStyle }, '模型'),
-            h('input', {
-              style: inputStyle, value: ring.model, disabled: !writable,
-              placeholder: protocol.model, spellCheck: false,
-              onChange: (event) => update(index, { model: event.target.value }),
-            })),
-          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            h('label', { style: fieldStyle },
-              h('span', { style: labelStyle }, '凭据名（DSH 凭据层）'),
-              h('input', {
-                style: inputStyle, value: ring.apiKeyEnv, disabled: !writable,
-                placeholder: '如 XIAOMI_API_KEY / DASHSCOPE_API_KEY', spellCheck: false,
-                onChange: (event) => update(index, { apiKeyEnv: event.target.value }),
-              })),
-            h('label', { style: fieldStyle },
-              h('span', { style: labelStyle }, 'API Key（可选，留空则用凭据名）'),
-              h('input', {
-                style: inputStyle, type: 'password', value: ring.apiKey, disabled: !writable,
-                autoComplete: 'off',
-                onChange: (event) => update(index, { apiKey: event.target.value }),
-              }))))
+          // 本地环：没有地址/模型/凭据，只有识别语言（模型走下面的下载卡片）
+          protocol.id === LOCAL_PROTOCOL
+            ? h('label', { style: fieldStyle },
+              h('span', { style: labelStyle }, '识别语言（空 = 自动判断）'),
+              h('select', {
+                style: inputStyle, value: ring.language || '', disabled: !writable,
+                onChange: (event) => update(index, { language: event.target.value }),
+              }, LOCAL_LANGUAGES.map((code) => h('option', { key: code || 'auto', value: code, style: optionStyle },
+                code === '' ? '自动' : code))))
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              h('label', { style: fieldStyle },
+                h('span', { style: labelStyle }, 'API 地址（Base URL）'),
+                h('input', {
+                  style: inputStyle, value: ring.baseUrl, disabled: !writable,
+                  placeholder: protocol.base, spellCheck: false,
+                  onChange: (event) => update(index, { baseUrl: event.target.value }),
+                })),
+              h('label', { style: fieldStyle },
+                h('span', { style: labelStyle }, '模型'),
+                h('input', {
+                  style: inputStyle, value: ring.model, disabled: !writable,
+                  placeholder: protocol.model, spellCheck: false,
+                  onChange: (event) => update(index, { model: event.target.value }),
+                })),
+              h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                h('label', { style: fieldStyle },
+                  h('span', { style: labelStyle }, '凭据名（DSH 凭据层）'),
+                  h('input', {
+                    style: inputStyle, value: ring.apiKeyEnv, disabled: !writable,
+                    placeholder: '如 XIAOMI_API_KEY / DASHSCOPE_API_KEY', spellCheck: false,
+                    onChange: (event) => update(index, { apiKeyEnv: event.target.value }),
+                  })),
+                h('label', { style: fieldStyle },
+                  h('span', { style: labelStyle }, 'API Key（可选，留空则用凭据名）'),
+                  h('input', {
+                    style: inputStyle, type: 'password', value: ring.apiKey, disabled: !writable,
+                    autoComplete: 'off',
+                    onChange: (event) => update(index, { apiKey: event.target.value }),
+                  })))))
         })
 
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
           h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '语音识别（STT）'),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '按顺序尝试；主供应商失败自动降级到下一个。协议决定请求路径：OpenAI 兼容走 chat/completions（Qwen 兼容面也用这一项 + compatible-mode 地址），DashScope 走 multimodal-generation；OpenAI 转写 / Whisper 类走 audio/transcriptions（multipart 上传，适合只提供 Whisper 类转写端点的服务，如 SiliconFlow SenseVoice、Groq Whisper）。'),
+            '按顺序尝试（上面第一个 = 首选）。本地 FunASR 在本机推理、不出网、零费用，建议放链首；它没装好或失败时自动降级到下面的云端环。云端协议：OpenAI 兼容走 chat/completions（Qwen 兼容面也用这一项 + compatible-mode 地址），DashScope 走 multimodal-generation，OpenAI 转写 / Whisper 类走 audio/transcriptions（multipart，适合只提供 Whisper 类端点的服务）。'),
+          h(LocalModelCard),
           cards.length === 0
             ? h('p', { style: { margin: 0, fontSize: 13, opacity: 0.7 } }, '还没有配置识别供应商。')
             : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } }, cards),

@@ -31,8 +31,12 @@ test('optionStyle 用系统色 Canvas/CanvasText（跟随 color-scheme，明暗�
   assert.match(decl[1], /color:\s*'CanvasText'/)
 })
 
-test('没有绕过 selectInput 手搓的 <select>（新下拉一律走同一套配色）', () => {
-  // 允许的两处：STT 协议下拉（自定义选项标签）+ selectInput 本身。
-  const selects = source.match(/h\('select',\s*\{/g) ?? []
-  assert.equal(selects.length, 2, `新增下拉请走 selectInput；实际 h('select') 有 ${selects.length} 处`)
+test('每个 <select> 都用 inputStyle（同一套明暗配色，不另起一套）', () => {
+  // 手搓 <select> 可以（如 STT 协议/语言下拉要自定义选项标签），但必须共用 inputStyle，
+  // 否则会再出现「深色主题下控件不可读」这类问题（§9 #48）。
+  const tags = source.match(/h\('select',\s*\{[^}]*\}/g) ?? []
+  assert.ok(tags.length >= 2, `应至少有 2 处 select，实际 ${tags.length}`)
+  for (const tag of tags) {
+    assert.match(tag, /style:\s*inputStyle/, `select 未共用 inputStyle —— ${tag.replace(/\s+/g, ' ')}`)
+  }
 })

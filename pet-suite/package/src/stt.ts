@@ -14,6 +14,9 @@
  *      文档已明确 data URL，§17-30 活测确认）。
  *   3. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
  *      （Groq 需代理 / SiliconFlow 国内直连）。
+ *   0. funasr-local（**链首首选**，2026-11-26）：进程内 sherpa-onnx 跑 FunASR SenseVoiceSmall，
+ *      不出网、零费用（参考 Pal-AI-Lab/Coopanion 的 asr/sherpa.ts；本机 6.6s 句 ~270ms）。
+ *      模型 239MB 由设置页下载，未装/加载失败时按链降级到下面的云端环。
  *   旧 id `openai-chat-audio` 仍接受，归一化为 `openai-chat`（存量配置不破）。
  *   注：曾设过独立 `qwen-chat` 协议，与 openai-chat 请求形状完全相同（纯重复项），
  *   2026-11-25 按用户口径删除——Qwen 兼容面直接用 openai-chat + compatible-mode 地址。
@@ -26,6 +29,7 @@
 import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { LOCAL_STT_PROTOCOL, LocalStt, decodeWavPcm16, sharedLocalStt } from './localstt.js'
 
 export const MAX_STT_BYTES = 8 * 1024 * 1024
 /** MiMo 官方文档：Base64 编码后的音频字符串上限 10 MB（十进制）；
@@ -33,7 +37,7 @@ export const MAX_STT_BYTES = 8 * 1024 * 1024
 export const MAX_AUDIO_BASE64_BYTES = 10 * 1000 * 1000
 
 /** 配置面/错误提示用的协议清单（顺序不表示链序；链序由 sttChain 数组决定）。 */
-export const STT_PROTOCOLS = ['openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'] as const
+export const STT_PROTOCOLS = ['funasr-local', 'openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'] as const
 export type SttProtocol = (typeof STT_PROTOCOLS)[number]
 export const STT_FORM_HINT = STT_PROTOCOLS.join(' / ')
 
@@ -58,6 +62,8 @@ export interface SttRingConfig {
   /** 凭据走宿主环境变量（DSH 凭据层，如 XIAOMI_API_KEY）：apiKey 为空时生效。 */
   apiKeyEnv?: string
   model: string
+  /** 仅本地环（funasr-local）用：识别语言 zh/en/ja/ko/yue，空或 auto = 让模型自己判。 */
+  language?: string
 }
 
 /** DSH 凭据层文件（宿主同款位置）里的 `KEY: value` 行取值（按 home 一次性缓存）。 */
@@ -313,7 +319,16 @@ export class SttChain {
   constructor(
     private readonly rings: SttRingConfig[],
     private readonly fetchImpl: SttFetchLike = globalThis.fetch as unknown as SttFetchLike,
+    /** 本地环（funasr-local）的推理实现；缺省用进程级单例（模型只载一次）。 */
+    private readonly local: LocalStt = sharedLocalStt(),
   ) {}
+
+  /** 本地环：WAV（16k 单声道 PCM16）→ Int16Array → sherpa 推理。
+   *  WAV 按块解析（SAPI 等外部工具会插 fact/LIST 块，44 字节定长头会读越界）。 */
+  private async transcribeLocal(ring: SttRingConfig, audio: SttAudio): Promise<{ text: string }> {
+    const { pcm, sampleRate } = decodeWavPcm16(audio.bytes)
+    return this.local.transcribePcm(pcm, sampleRate, ring.language)
+  }
 
   async transcribe(audio: SttAudio): Promise<{ text: string }> {
     if (this.rings.length === 0) {
@@ -322,14 +337,16 @@ export class SttChain {
     const failures: string[] = []
     for (const ring of this.rings) {
       const protocol = canonicalSttProtocol(ring.id)
-      const form = FORMS[protocol]
-      if (!form) {
-        failures.push(`${ring.id || '(空 id)'}: 未知协议`)
-        continue
-      }
       try {
-        const result = await form(ring, audio, this.fetchImpl)
-        return result
+        if (protocol === LOCAL_STT_PROTOCOL) {
+          return await this.transcribeLocal(ring, audio)
+        }
+        const form = FORMS[protocol]
+        if (!form) {
+          failures.push(`${ring.id || '(空 id)'}: 未知协议`)
+          continue
+        }
+        return await form(ring, audio, this.fetchImpl)
       } catch (error) {
         failures.push(`${ring.id || '(空 id)'}: ${error instanceof Error ? error.message : String(error)}`)
       }

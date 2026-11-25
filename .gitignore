@@ -3,6 +3,8 @@
 # 独立仓库（各自有自己的 git 历史，嵌套进来只会得到一个空 gitlink）
 vendor/
 duet-pkg/
+# 第三方参考 clone（只读参考，随时可重 clone；不参与本项目构建）
+refs/
 
 # 第三方参考包（npm 可随时取回；prime-memory-pkg 计划 M1.5 后删除）
 prime-memory-pkg/

@@ -36,6 +36,7 @@ import {
   validateAttachmentUpload,
 } from './model.js'
 import { MAX_STT_BYTES, STT_FORM_HINT, SttChain, parseWavHeader } from './stt.js'
+import { LOCAL_STT_PROTOCOL, SENSEVOICE_ID, downloadModel, modelStatus } from './localstt.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -68,6 +69,8 @@ export interface ApiDeps {
   sttCommit?(slotId: string): void
   /** D44 桌宠在线状态：任意 /pet/v1 请求按 x-pet-client-id 记 lastSeen。 */
   touchClient?(id: string, version?: string): void
+  /** 后台任务日志（如本地模型下载失败，红线 7：不许静默）。 */
+  log?(message: string): void
 }
 
 /** D44 档与入口只读总览（设置 → 鲸鱼娘）：档、绑定、档内对话、组件状态。 */
@@ -414,6 +417,19 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         return sendError(res, 500, 'client-asset-missing', error instanceof Error ? error.message : String(error))
       }
       return
+    }
+
+    // GET /pet/v1/stt/local —— 本地 FunASR 模型状态（2026-11-26，D46）：
+    // installed / bytes / missing / downloading{进度}。未装不算错误：链会降级到云端环。
+    if (req.method === 'GET' && normalized === '/pet/v1/stt/local') {
+      return sendJson(res, 200, { ok: true, protocol: LOCAL_STT_PROTOCOL, model: SENSEVOICE_ID, ...modelStatus() }, echo)
+    }
+    // POST /pet/v1/stt/local/download —— 拉取模型（幂等，单飞）：立刻 202，进度轮询上面的 GET
+    if (req.method === 'POST' && normalized === '/pet/v1/stt/local/download') {
+      downloadModel().catch((error) => {
+        deps.log?.(`[pet-suite] 本地识别模型下载失败：${error instanceof Error ? error.message : String(error)}`)
+      })
+      return sendJson(res, 202, { ok: true, started: true, model: SENSEVOICE_ID, ...modelStatus() }, echo)
     }
 
     // POST /pet/v1/stt —— 纯转写（M3.3，D25）：{audio:<base64 wav>, session_id?}

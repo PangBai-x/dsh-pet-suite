@@ -243,6 +243,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       sttCommit: (slotId) => service.commitSlotFrequency(slotId, 'stt'),
       // D44 桌宠在线状态
       touchClient: (id, version) => service.touchClient(id, version),
+      // D46 本地识别模型下载等后台任务日志（红线 7）
+      log: (message) => logger?.warn?.(message),
     }) as unknown as () => void,
   )
 

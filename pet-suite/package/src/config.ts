@@ -19,15 +19,17 @@ export interface ChannelKnobs {
 }
 
 export interface SttRingBinding {
-  /** 协议 id（§11.3）：openai-chat | dashscope-multimodal |
-   *  whisper-transcriptions；旧 openai-chat-audio 归一化为 openai-chat。 */
+  /** 协议 id（§11.3）：funasr-local（本地，链首首选）| openai-chat |
+   *  dashscope-multimodal | whisper-transcriptions；旧 openai-chat-audio 归一化为 openai-chat。 */
   id: string
-  /** API 地址（Base URL，不含协议路径）；适配器按 id 追加对应 endpoint。 */
+  /** API 地址（Base URL，不含协议路径）；适配器按 id 追加对应 endpoint。本地环忽略。 */
   baseUrl: string
   apiKey: string
   /** 凭据走宿主环境变量（DSH 凭据层）：apiKey 为空时生效。 */
   apiKeyEnv: string
   model: string
+  /** 仅本地环（funasr-local）：识别语言 zh/en/ja/ko/yue，空 = 自动。 */
+  language?: string
 }
 
 export interface CoreConfig {
@@ -72,11 +74,16 @@ export const ConfigSchema = z.object({
         id: z
           .string()
           .default('openai-chat')
-          .description('识别协议：openai-chat / dashscope-multimodal / whisper-transcriptions'),
+          .description('识别协议：funasr-local（本地 FunASR，链首首选）/ openai-chat / dashscope-multimodal / whisper-transcriptions'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /chat/completions 等协议路径）'),
         apiKey: z.string().default('').description('API Key（可选；留空则读下面的凭据名）'),
         apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据层，如 XIAOMI_API_KEY / DASHSCOPE_API_KEY）'),
-        model: z.string().default('').description('模型 id（如 mimo-v2.5-asr / qwen-audio-3.0-asr-flash）'),
+        model: z.string().default('').description('模型 id（如 mimo-v2.5-asr / qwen-audio-3.0-asr-flash；funasr-local 环忽略）'),
+        language: z
+          .string()
+          .default('')
+          .description('仅本地环：识别语言 zh / en / ja / ko / yue，空 = 自动'),
+
       }),
     )
     .default([])
@@ -135,6 +142,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
             apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
             apiKeyEnv: typeof r.apiKeyEnv === 'string' ? r.apiKeyEnv : '',
             model: typeof r.model === 'string' ? r.model : '',
+            ...(typeof r.language === 'string' && r.language ? { language: r.language } : {}),
           }))
       : [],
     channelDefaults:

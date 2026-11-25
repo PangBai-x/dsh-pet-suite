@@ -20,6 +20,7 @@ import {
   SttChain,
 } from '../package/dist/stt.js'
 import { normalizeConfig } from '../package/dist/config.js'
+import { LocalStt, modelStatus } from '../package/dist/localstt.js'
 
 /** 最小合法 WAV（RIFF 44 字节头 + 4 字节 PCM）。 */
 function tinyWav(sampleRate = 16000) {
@@ -132,7 +133,8 @@ test('canonicalSttProtocol：旧 openai-chat-audio 归一化为 openai-chat，�
   assert.equal(canonicalSttProtocol(''), '')
   assert.equal(canonicalSttProtocol(undefined), '')
   // qwen-chat 已按用户口径删除（与 openai-chat 形状重复）；Qwen 兼容面用 openai-chat
-  assert.deepEqual([...STT_PROTOCOLS], ['openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'])
+  // 2026-11-26（D46）：本地 FunASR 进协议清单且排第一（链首首选），云端环做兜底
+  assert.deepEqual([...STT_PROTOCOLS], ['funasr-local', 'openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'])
   assert.equal(canonicalSttProtocol('qwen-chat'), 'qwen-chat') // 归一函数不臆造别名
 })
 
@@ -374,4 +376,96 @@ test('ringApiKey：apiKeyEnv 未导出到进程环境时回退读 DSH 凭据文�
     else process.env.DSH_HOME = prev
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+
+// ── D46 本地 FunASR 环（2026-11-26） ────────────────────────────────────────
+
+test('LocalStt：语言映射（zh/en/ja/ko/yue 透传，其余 auto）与 16k 校验', async () => {
+  const calls = []
+  const waves = []
+  const fakeSherpa = {
+    OfflineRecognizer: {
+      createAsync: async (config) => {
+        calls.push(config)
+        return {
+          createStream: () => ({ acceptWaveform: (w) => waves.push(w) }),
+          decodeAsync: async () => ({ text: ' 你好 ' }),
+        }
+      },
+    },
+  }
+  const local = new LocalStt({ dir: () => '/models', load: () => fakeSherpa, installed: () => true })
+  const pcm = new Int16Array([0, 1, -1, 2])
+  assert.deepEqual(await local.transcribePcm(pcm, 16000, 'zh'), { text: '你好' })
+  assert.equal(calls[0].modelConfig.senseVoice.language, 'zh')
+  assert.equal(calls[0].modelConfig.numThreads, 2)
+  // 路径由 path.join 拼（Windows 上是反斜杠），只断言文件名
+  assert.match(calls[0].modelConfig.senseVoice.model, /model\.int8\.onnx$/)
+  assert.match(calls[0].modelConfig.tokens, /tokens\.txt$/)
+  assert.equal(calls[0].featConfig.sampleRate, 16000)
+  // 未在 SenseVoice 语言表里的 → auto（不让模型因未知代码报错）
+  await local.transcribePcm(pcm, 16000, 'fr')
+  assert.equal(calls[1].modelConfig.senseVoice.language, 'auto')
+  // 语言没变 = 复用识别器（不重复载入 239MB 模型）
+  await local.transcribePcm(pcm, 16000, 'fr')
+  assert.equal(calls.length, 2)
+  await assert.rejects(() => local.transcribePcm(pcm, 44100, 'zh'), /16kHz/)
+})
+
+test('LocalStt：模型未装 → 显式报错（链据此降级，不静默）', async () => {
+  const local = new LocalStt({ dir: () => '/models', load: () => ({ OfflineRecognizer: { createAsync: async () => { throw new Error('不应载入') } } }), installed: () => false })
+  await assert.rejects(() => local.transcribePcm(new Int16Array(4), 16000, 'zh'), /未安装/)
+})
+
+test('SttChain：本地环在链首 → 本地命中时不走网络', async () => {
+  let fetched = 0
+  const local = new LocalStt({
+    dir: () => '/models',
+    installed: () => true,
+    load: () => ({
+      OfflineRecognizer: {
+        createAsync: async () => ({
+          createStream: () => ({ acceptWaveform: () => {} }),
+          decodeAsync: async () => ({ text: '本地识别' }),
+        }),
+      },
+    }),
+  })
+  const chain = new SttChain(
+    [
+      { id: 'funasr-local', baseUrl: '', apiKey: '', model: '', language: 'zh' },
+      { ...RING, id: 'openai-chat' },
+    ],
+    async () => { fetched += 1; throw new Error('不应走网络') },
+    local,
+  )
+  const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
+  assert.equal(result.text, '本地识别')
+  assert.equal(fetched, 0)
+})
+
+test('SttChain：本地环失败 → 降级到云端环（兜底语义）', async () => {
+  const local = new LocalStt({ installed: () => false, dir: () => '/models' })
+  const fetchImpl = fakeFetch({ choices: [{ message: { content: '云端兜底' } }] }, 200, {})
+  const chain = new SttChain(
+    [{ id: 'funasr-local', baseUrl: '', apiKey: '', model: '' }, { ...RING, id: 'openai-chat' }],
+    fetchImpl,
+    local,
+  )
+  const result = await chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 })
+  assert.equal(result.text, '云端兜底')
+})
+
+test('SttChain：全链失败时把本地环原因也聚合进错误（红线 7）', async () => {
+  const local = new LocalStt({ installed: () => false, dir: () => '/models' })
+  const chain = new SttChain(
+    [{ id: 'funasr-local', baseUrl: '', apiKey: '', model: '' }],
+    async () => { throw new Error('网络断了') },
+    local,
+  )
+  await assert.rejects(
+    () => chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 }),
+    /STT 全链失败.*未安装/,
+  )
 })
