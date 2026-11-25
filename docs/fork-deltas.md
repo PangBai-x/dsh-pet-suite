@@ -761,4 +761,32 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **测试**：新增 `test/models.test.mjs` 5 条（目录正常/缺 llm/单供应商失败/目录抛异常/忽略存量 effort）；`client-ui.test.mjs` 增 1 条静态护栏（必须拉 `/pet/v1/admin/models`、环里不得再出现 `item.reasoningEffort`、聊天块至少两个带 `optionStyle` 的下拉）。**128/128 绿**。
 
+**补充（2026-11-26 用户口径「删除不在 dsh 目录里的供应商」）**：
+- `client/voice.mjs` 保存时过滤：`providers.length === 0 || known.has(item.provider)`——**目录读到且该供应商不在里面**才删，目录没读到（网络失败/llm 缺失）时原样保留，不能因为一次读取失败清空用户配置；界面上红字先列出将被移除的供应商名（不是静默删）。
+- 本机 whale profile patch 的 `chatChain` 置空（`apiling` 未在 DSH 注册，已移除），链首为空 = 回退 DSH 默认模型。
+- `client-ui.test.mjs` 再增 1 条护栏（必须有 `known.has(item.provider)` 过滤、必须有 `providers.length === 0 ||` 的「目录空不删」分支、必须有红字告知）。**插件 129/129 绿**。
+
+### D50 · 光标隐藏自动穿透退役 + 隐藏优先于穿透（2026-11-26，vendor `v4.4.0-whale.10`）
+
+**用户口径**：①「删除桌宠光标隐藏时自动穿透的功能」；②「隐藏桌宠优先级高于鼠标穿透」（推翻 D48 的「穿透优先」）。
+
+**删除面（上游 `cursor_hidden_passthrough` 全套）**：
+- `pet/config.py`：出厂默认键、reload 白名单、`_bool_or_default` 归一三处移除；改为 `self.data.pop("cursor_hidden_passthrough", None)`——存量配置键读取即丢弃（不做迁移，功能不存在了）。
+- `pet/overlay_peripherals.py`：**整体重写**为只剩全屏一半的 `FullscreenWatcher`（原 `FullscreenCursorWatcher`）——删 20Hz 光标探测表、0.2s 去抖状态机、`OverlayVisibilityGate`（它只为光标表服务）、模块级 `visible_overlay_count`。
+- `pet/multi_window_shared.py`：`SharedFullscreenWatcher` 删 `cursor_visibility_changed` 信号、`_any_cursor_wants()`、光标轮询节拍与 `vision_mod` 依赖。
+- `pet/overlay_shell.py`：删 `_auto_cursor_hidden` / `_cursor_restore_pending` / `_converge_pending`、watcher 光标接线、`set_cursor_enabled` 调用、`_cursor_transition_blocked` / `_converge_auto_cursor_hidden` / `_on_cursor_visibility_changed` 三个方法、grab 收尾的光标冲刷。
+- `pet/overlay_window.py`：删 `_shown_cb` 回调与 `note_overlay_visibility` 登记（import 一并消失）。
+- `pet/window.py`：删 `cursor_visibility_changed` 信号、`_auto_cursor_hidden` / `_cursor_visibility` / `_cursor_hidden_since` / `_cursor_restore_pending` 字段与信号接线、四段兼容委托、`refresh_pet_settings` 里那段、`_apply_effective_mouse_through` 里的自动项。
+- `pet/window_screen.py`：删 `cursor_hidden_passthrough_enabled` / `cursor_transition_blocked` / `on_cursor_visibility_changed` / `set_cursor_hidden_passthrough`；`fs_watch_loop` 退回 1Hz 纯全屏探测（不再兼职光标）。
+- `pet/app.py`：删 `_on_shared_cursor` 薄回调。
+- 设置面：`settings_pet_controls.py`（`OVERLAY_WINDOW_SCOPE_IDS` 与 `cursor_hidden_passthrough_check`）、`modern_settings_dialog.py`（SettingRow + claim + 写回）三处移除。
+
+**隐藏优先（D48 修正）**：
+- `pet/window_screen.py::on_fullscreen_changed`：命中全屏时先看 `fullscreen_passthrough and not auto_hide_fullscreen` —— 仅隐藏档关着才走穿透；否则照旧隐藏（且进入穿透档时主动 `show()` 回来，避免上一档留下的隐藏态把穿透吞掉）。
+- `pet/overlay_shell.py::_on_fullscreen_changed`：穿透分支补 `and not self._auto_hide_fullscreen`；`_apply_window_capabilities` 运行期置位同口径。
+
+**测试**：删 `tests/test_cursor_visibility.py`；`test_overlay_peripherals.py` 裁掉 O2 闸门四例、`test_overlay_hidden_polling.py` 裁掉光标探测两例并去掉闸门 fixture、`test_overlay_window_capabilities.py` 裁掉 10 条自动穿透/收敛回归（`_end_drag` 协议两例保留但去掉光标前置）、`test_overlay_hosts_multiscreen.py` 拔屏会话用例去掉光标前置、`test_background_service_gates.py` 桩去掉 `_cursor_hidden_passthrough_enabled`；快照四处更新（`test_config_schema.py` 键表、`test_settings_compat_layering.py` 行集合 6→5、`test_settings_ia_first_cut.py` 末两行、`test_settings_overlay_copy.py` scope 键表）；`test_menu_layout.py` / `test_requested_regressions.py` 的「非 Windows 无游离开关」改钉 `fullscreen_passthrough_check` / `hide_from_capture_check`；`MODERN_SETTINGS_DIALOG_PY_LINE_BUDGET` 2647→2639（实测，带日期）。
+
+**全量**：`ruff` 干净（改动文件）、`pytest` 全量 **8411 passed / 16 skipped**（0 失败；比 whale.9 基线 8438 少 27 条 = 随功能一起删掉的光标用例）、插件侧无关（129/129 不动）。
+
 ### （待续）

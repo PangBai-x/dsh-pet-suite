@@ -739,9 +739,14 @@ window.__ModuleLoader__.load({
           if (!writable) return
           setStatus('保存中…')
           try {
+            // 2026-11-26 用户口径：不在 DSH 目录里的供应商保存时移除（界面上已
+            // 显式列出名字，不是静默删）。目录没读到时不删——不能因为一次读取
+            // 失败就把用户配置清掉。
+            const known = new Set(providers.map((provider) => provider.id))
             const clean = base.chatChain
               .map((item) => ({ provider: String(item.provider || '').trim(), model: String(item.model || '').trim() }))
               .filter((item) => item.provider && item.model)
+              .filter((item) => providers.length === 0 || known.has(item.provider))
             const ops = [
               { op: 'set', path: ['chatChain'], value: clean },
               { op: 'set', path: ['channelDefaults'], value: base.channelDefaults },
@@ -755,6 +760,11 @@ window.__ModuleLoader__.load({
         }
         const providers = catalog.providers || []
         const providerOf = (id) => providers.find((item) => item.id === id)
+        const unknownProviders = providers.length === 0
+          ? []
+          : [...new Set(base.chatChain
+            .map((item) => String(item.provider || '').trim())
+            .filter((id) => id && !providers.some((provider) => provider.id === id)))]
         const source = base.chatChain
         const chain = source.map((item, index) => {
           const entry = providerOf(item.provider)
@@ -854,6 +864,10 @@ window.__ModuleLoader__.load({
             : null,
           catalog.status === 'ready' && providers.length === 0 && !catalog.reason
             ? h('span', { style: { fontSize: 12, opacity: 0.7 } }, 'DSH 还没有配置任何模型供应商（去「设置 → 模型」添加）。')
+            : null,
+          unknownProviders.length > 0
+            ? h('span', { style: { fontSize: 12, color: 'var(--destructive, #d9534f)' } },
+              `以下供应商不在 DSH 目录里，保存时会被移除：${unknownProviders.join('、')}`)
             : null,
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
             chain.length === 0 ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未配置（回退到 DSH 的默认模型）') : chain,

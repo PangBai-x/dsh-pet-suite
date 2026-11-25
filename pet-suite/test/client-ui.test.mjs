@@ -60,3 +60,12 @@ test('聊天模型环的增删改排序必须从数据（source）派生，不�
   assert.doesNotMatch(chat, /\[\.\.\.chain/, '禁止把 VNode 数组 chain 展开进配置')
   assert.match(chat, /source\.slice\(\)/, '排序必须从 source 派生')
 })
+
+test('聊天模型保存：不在 DSH 目录里的供应商会被移除（目录读不到时不删）', () => {
+  // 用户口径（2026-11-26）：环里只留 DSH 已配置的供应商。目录读取失败
+  // （providers 为空）时必须原样保留——不能因为一次网络失败清空用户配置。
+  const chat = source.slice(source.indexOf('function ChatModelFieldsInner'), source.indexOf('function TtsFields'))
+  assert.match(chat, /known\.has\(item\.provider\)/, '保存时必须过滤不在目录里的供应商')
+  assert.match(chat, /providers\.length === 0 \|\|/, '目录为空（未读到）时不得删除任何环')
+  assert.match(chat, /不在 DSH 目录里，保存时会被移除/, '界面必须显式列出将被移除的供应商')
+})
