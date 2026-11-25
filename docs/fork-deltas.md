@@ -675,4 +675,25 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **实机证据（whale home `dsh web`，真浏览器）**：设置 → 鲸鱼娘四段全渲染；可选组件 4 项默认「未启用」；插件页「包含的组件 共 5 个 · 1 运行中 · 4 已停用」，开 `pet` → `overview.components` 翻 true、`/pet/v1/pet/connection` 200（`{entry:'pet',tokenSource:'none'}`）、`/pet/v1/pet/status` 200、设置页「桌宠连接」显示地址/令牌/在线状态；关回默认。插件测试 **113/113 绿**、`tsc` 通过、`node --check client/voice.mjs` 通过。
 
+### D45 · 桌宠本地 LLM 面清理 + 连接区修复（2026-11-26，v4.4.0-whale.8）
+
+**背景**：D44 定了「DSH = 唯一大脑，桌宠 = 壳」。桌宠里所有本地 LLM 配置/记忆/扮演/联网搜索都要删掉；DSH 连接、通知、朗读、外观、TTS、文件解读、**视觉（本地例外）**、harness 保留。
+
+**改动（`vendor/dsh-pet-indesktop/`，66 文件 +371/−8395）**：
+- **删除模块**：`pet/chat/memory.py`（1104）、`memory_extract.py`（306）、`memory_recall.py`（531）、`web_search.py`（225）、`settings_dialog.py`（451，旧 `ChatSettingsDialog`）。
+- **删除符号/配置键**：`ChatMemory`/`memory_payload`/`parse_remember_command`、`schedule_extraction`、`WebSearchSettings`、`ProviderConfig.web_search`、`ChatSettings.default_system_prompt|web_search|attach_runtime`、`ROLEPLAY_*`/`roleplay_context`；键 `roleplay_enabled|scene|cast`、`chat_memory_enabled|auto_extract|extract_interval`、`chat_system_prompt`（旧键读入即丢弃）、`chat.web_search`。
+- **删除 UI/入口**：AI 设置页六组（API 列表/模型与连接/深度思考与联网/生成参数/记忆/场景扮演）→ 只剩 **DSH 连接 / 系统通知 / 助手回复朗读 / 视觉能力 / 外观**；托盘与右键「AI 设置」、认证失败回调打开旧对话框、气泡「钉为记忆」。
+- **提示词**：`prompt.py` 删扮演段与记忆段（人格/场景全由 DSH 注入）；`ChatSession.system_prompt` 字段保留（旧会话文件兼容），新会话写 `""`，无 UI。
+- **测试**：删 6 个整文件（memory/extract/recall/roleplay/thinking_web_search/api_provider_list），其余 20+ 文件按新行为改写（未整文件 skip）。
+
+**顺手修复**：
+1. `chat.dsh.token` → 系统钥匙串（ref `dsh/token`），`_redacted_data()` 剔除 `chat.dsh.token`，旧明文加载时一次性迁移；清空口令走 `SecretStore.delete`。
+2. `DshProvider` 每请求带 `x-pet-client-id: pet` + `x-pet-client-version: 4.4.0-whale.8`（服务端 `/pet/v1/pet/status` 据此记在线）。
+3. 设置页保存 DSH 连接后 `refresh_settings()` **重建 provider**（ChatService 只在开窗时构造一次），地址/口令/开关即时生效（在飞 worker 持旧引用不受影响）。
+4. `harness_launcher.DEFAULT_PORT` 38080 → **3080**（与 `DshSettings.base_url` 默认一致；`DSH_PORT` 可覆盖），`agent_link/dsh_state.py` 探测 3080 优先、38080 兼容。
+
+**验证**：`ruff check pet` 全绿；全量 `pytest -q`（offscreen）**8424 passed / 16 skipped / 0 failed**；我自己复跑 `ruff check pet` 全绿 + 受影响面 **1120 passed / 1 skipped**（`test_chat_* / test_config* / test_settings_* / test_tray_* / test_menu_layout`）。
+
+**保留的取舍（待用户裁定，不阻塞）**：① 本地 `ProviderConfig`/`OpenAICompatibleProvider` 骨架还在（视觉本地例外要用；`dsh.enabled=false` 时聊天走它做过渡，但已无 UI 入口，空 key 会显式报错）——要不要把 `dsh.enabled` 恒置 True/直接删本地聊天回退；② `ChatSession.system_prompt` 字段留着只为旧文件兼容；③ 会话目录里的旧 `memory.json` 继续跳过（不删不改名，避免被当成损坏会话重命名）。
+
 ### （待续）
