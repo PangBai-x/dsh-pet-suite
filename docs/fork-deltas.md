@@ -667,7 +667,7 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 - `src/coreregistry.ts`：新增 `PetSurface` / `setPetSurface` / `getPetSurface`（API 单前缀 #39 下，pet 路由由 core 转发）。
 - `src/core.ts`：`PetCoreServiceImpl.touchClient/clients`（任意 `/pet/v1` 请求按 `x-pet-client-id`/`-version` 记 lastSeen，TTL 过滤）；`settings.configure({auto:false})` 声明本行有自定义页。
 - `src/api.ts`：鉴权接受 pet token；`GET /pet/v1/pet/connection`、`GET /pet/v1/pet/status`（无 surface → 404 `pet-component-disabled`）；`GET /pet/v1/admin/overview`（档 + 入口绑定 + 档内会话 + 组件启用状态；组件清单「已知 5 行打底 + `loader.entries()` 覆盖」）。
-- `client/voice.mjs`：注册 `settings.section`（**id `pet-suite-settings`**，见下坑）；四段：必备配置（workspacePath/agentPreset/工具白名单/chatChain 含 reasoningEffort/channelDefaults/localToken）、STT（复用 D43 编辑器）、档与入口只读总览、可选组件状态、桌宠连接（地址/令牌来源/在线客户端/复制）。
+- `client/voice.mjs`：注册 `settings.section`（**id `pet-suite-settings`**，见下坑）；**入口做成按钮**（2026-11-26 用户口径「各功能设置成按钮，不要都挤在同一页」）——首屏 5 张功能卡（必备配置 / 语音识别 / 档与入口 / 可选组件 / 桌宠连接），点进去只渲染一块内容 + 「← 返回」，不再是一整页长滚动。内容：必备配置（workspacePath/agentPreset/工具白名单/chatChain 含 reasoningEffort/channelDefaults/localToken）、STT（复用 D43 编辑器）、档与入口只读总览、可选组件状态、桌宠连接（地址/令牌来源/在线客户端/复制）。
 - `package.json`：`exports` 加 `./pet`；`dsh.client.inject` 加 `@deepseek-ai/dsh-client-ui-settings`。
 - `test/pet.test.mjs`（新 6 条）：surface 注册/token 优先级/无 token/缺 core 拒绝/Config volatile/overview 汇总。
 

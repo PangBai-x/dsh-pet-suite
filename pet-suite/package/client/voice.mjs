@@ -784,19 +784,88 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [snapshot?.revision])
         const petEnabled = Boolean((overview?.components || []).find((c) => c.id === 'pet-suite-pet' && c.enabled))
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860 } },
-          h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
-          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选的组件（默认未启用，在插件页开启）。'),
-          card('必备配置（core）', h(CoreFields, { snapshot, mutate: (ops, rev) => form.mutate(ops, rev) })),
-          // SttConfigPage 自带标题与容器：这里不套 card 标题，避免重复
-          card(null, h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate: (ops, rev) => form.mutate(ops, rev) } })),
-          card('档与入口（只读总览）', h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-              '档 = 项目 = 记忆单位；一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换绑用 /pet 档位 命令，写审计与留痕。'),
-            h(SlotsOverview))),
-          card('可选组件', h(ComponentsOverview, { data: overview })),
-          card('桌宠连接', h(PetConnection, { enabled: petEnabled })))
+        // 功能入口 = 按钮（2026-11-26 用户口径）：一页只显示一块内容，避免长页面全挤在一起。
+        const [active, setActive] = useState(null)
+        const mutate = (ops, rev) => form.mutate(ops, rev)
+        const overviewOf = () => overview
+        const sections = [
+          {
+            id: 'core',
+            title: '必备配置',
+            desc: 'workspace、agent preset、工具白名单、聊天模型链（含深度思考）、通道默认、管理口令',
+          },
+          {
+            id: 'stt',
+            title: '语音识别（STT）',
+            desc: 'API 地址 + 协议 + 模型 + 凭据；主备链可增删、上下移',
+          },
+          {
+            id: 'slots',
+            title: '档与入口',
+            desc: '档 = 项目 = 记忆单位；各档绑定的入口与档内对话（只读）',
+          },
+          {
+            id: 'components',
+            title: '可选组件',
+            desc: '桌宠 / TTS / QQ / 直播：默认关闭，按需启用',
+          },
+          {
+            id: 'pet',
+            title: '桌宠连接',
+            desc: '连接地址、令牌来源、在线客户端',
+          },
+        ]
+        const header = (title, desc, onBack) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
+            onBack
+              ? h('button', {
+                type: 'button',
+                style: { ...buttonStyle, padding: '4px 10px', fontSize: 12 },
+                onClick: onBack,
+              }, '← 返回')
+              : null,
+            h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, title)),
+          desc ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, desc) : null)
+
+        if (active === null) {
+          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860 } },
+            header('鲸鱼娘', '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选组件（默认未启用，在插件页开启）。'),
+            h('div', {
+              style: {
+                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10,
+              },
+            }, sections.map((section) => h('button', {
+              key: section.id,
+              type: 'button',
+              onClick: () => setActive(section.id),
+              style: {
+                textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit',
+                border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 12,
+                background: 'transparent', padding: '12px 14px',
+                display: 'flex', flexDirection: 'column', gap: 4,
+              },
+            },
+            h('span', { style: { fontSize: 14, fontWeight: 600 } }, section.title),
+            h('span', { style: { fontSize: 11.5, opacity: 0.65, lineHeight: 1.5 } }, section.desc)))) )
+        }
+
+        const current = sections.find((section) => section.id === active) || sections[0]
+        const panel = (() => {
+          if (active === 'core') return h(CoreFields, { snapshot, mutate })
+          if (active === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
+          if (active === 'slots') {
+            // 说明已由 header 的 desc 承担；这里只补「换绑怎么做」这一句可执行指引
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+                '一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换绑用 /pet 档位 命令，写审计与留痕。'),
+              h(SlotsOverview))
+          }
+          if (active === 'components') return h(ComponentsOverview, { data: overviewOf() })
+          return h(PetConnection, { enabled: petEnabled })
+        })()
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860 } },
+          header(current.title, current.desc, () => setActive(null)),
+          card(null, panel))
       }
 
       // 分区 id 不能叫 'pet-suite'：宿主按插件名（dsh-pet-suite → pet-suite）
