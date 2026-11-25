@@ -47,5 +47,5 @@ QQ 官方 Bot + OneBot(SnowLuma) + B 站直播 = DSH 通道插件（组合包 ds
 ## 改动纪律
 
 - **改桌宠源码（vendor/）**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律（`feature_activation` 门控、测试先行、交付三份证据、ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`）；每改一处记一条到 `docs/fork-deltas.md`；版本号 `v4.4.0-whale.N`；保留上游 LICENSE（MIT）。
-- **改插件（pet-suite/）**：TypeScript + cordis；测试优先（`node --test pet-suite/test/`，纯函数单测）；长任务走 job；每 row 异常自行捕获；**先读 DEVELOPMENT.md §8 平台事实（M1 段 8 条 + §9 实证表编号至 #42）**（命令 input.hint、agent.ctx 服务访问、ctx.logger 不可见、ESM 禁 require 等实测坑）。
+- **改插件（pet-suite/）**：TypeScript + cordis；测试优先（`node --test pet-suite/test/`，纯函数单测）；长任务走 job；每 row 异常自行捕获；**先读 DEVELOPMENT.md §8 平台事实（M1 段 8 条 + §9 实证表编号至 #48）**（命令 input.hint、agent.ctx 服务访问、ctx.logger 不可见、ESM 禁 require 等实测坑）；**客户端 UI**：原生 `<select>` 的 `<option>` 必须显式带系统色（`Canvas`/`CanvasText`），只靠 `color: inherit` + 透明底会在深色主题下变成「浅底白字」看不见（§9 #48）。
 - **文档**：设计稿没覆盖的新需求，先改设计稿再写代码；新文档互相链接并登记进 DEVELOPMENT.md §2。

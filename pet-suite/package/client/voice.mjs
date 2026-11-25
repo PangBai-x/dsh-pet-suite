@@ -342,6 +342,11 @@ window.__ModuleLoader__.load({
         border: '1px solid var(--border, rgba(127,127,127,.35))',
         background: 'transparent', color: 'inherit', font: 'inherit', fontSize: 13, width: '100%',
       }
+      // 原生下拉弹层（<option>）不继承 <select> 的透明背景：深色主题下弹层是浅底、
+      // 文字却是继承来的近白色 → 选项看不见（2026-11-26 实测）。统一用系统色
+      // Canvas / CanvasText，它跟随页面 color-scheme（DSH 在 <html> 上设置），
+      // 明暗两套主题都自适应，且主题切换不需要重渲染。**新增下拉必须带这个 style。**
+      const optionStyle = { background: 'Canvas', color: 'CanvasText' }
       const fieldStyle = { display: 'flex', flexDirection: 'column', gap: 4, flex: 1, minWidth: 160 }
       const labelStyle = { fontSize: 12, opacity: 0.75 }
       const buttonStyle = {
@@ -452,7 +457,7 @@ window.__ModuleLoader__.load({
             h('select', {
               style: inputStyle, value: protocol.id, disabled: !writable,
               onChange: (event) => update(index, { id: event.target.value }),
-            }, PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id }, p.label)))),
+            }, PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label)))),
           h('label', { style: fieldStyle },
             h('span', { style: labelStyle }, '模型'),
             h('input', {
@@ -544,7 +549,7 @@ window.__ModuleLoader__.load({
         return h('select', {
           style: inputStyle, value, disabled,
           onChange: (event) => onChange(event.target.value),
-        }, options.map((o) => h('option', { key: o, value: o }, o)))
+        }, options.map((o) => h('option', { key: o, value: o, style: optionStyle }, o)))
       }
 
       // 红线 7：这一段出任何异常都要在页面上显式可见 —— 否则宿主插槽边界
