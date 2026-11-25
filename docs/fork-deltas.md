@@ -628,4 +628,17 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
   失败为本机 `http_proxy` 污染，另 1 条漏改菜单断言已同步）；受影响面逐组见
   `docs/PR-REPORT-DESKTOP-REMOVAL-2026-11-24.md`。
 
+### D42 · 音乐残留文案收口（2026-11-25，v4.4.0-whale.7）
+
+> **vendor commit**：见 vendor 仓库 main（whale.7 提交）；纯文案/注释改动（vendor AGENTS.md「豁免」条款：不改变运行行为）。
+
+**背景**：D27 摘除音乐模块后，设置页「声音」分组描述仍向用户承诺「跟着音乐唱歌、显示歌词」——功能已不存在，属用户可见的陈旧文案（2026-11-25 残留审计发现）。
+
+**改动**：
+- `pet/settings_page_guide.py`：`SECTION_GUIDE["声音"]` = 「语音报时、台词朗读。」（删去音乐承诺）。
+- `pet/settings_search.py`：别名说明注释「唱歌/歌词」条改为「音乐功能已按 D27 整体摘除（无对应设置行），无需别名」。
+- `pet/__init__.py`：`4.4.0-whale.6` → `4.4.0-whale.7`。
+
+**测试**：受影响面 156 passed（`test_settings_page_guide` / `test_settings_search_aliases` / `test_chat_roleplay` / `test_architecture` / `test_update_feature` / `test_settings_compat_layering`，offscreen）；ruff 通过。
+
 ### （待续）

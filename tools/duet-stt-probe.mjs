@@ -1,4 +1,9 @@
 /**
+ * ⛔ 历史证据文件（2026-11-23 实测，duet 环已否决）——**禁止作为现行 STT 方案运行**。
+ *    结论见设计稿 §17-23 / DEVELOPMENT §9 #40：协议面没有用户转写下行，
+ *    现行 STT 链 = `pet-suite/package/src/stt.ts`（MiMo 主 + Qwen 备），与本脚本无关。
+ *    保留原因：复现"无转写下行"的否决证据；运行会向 duet 公测端点发音频。
+ *
  * §17-23 duet STT 前置实测探针（②授权门 ③录音喂流 ④限流观测）。
  * 直连 duet 云端路由（realtime_v2），复刻 dsh-duet host 中继的握手形状：
  *   Authorization 头 = PUBLIC_TRIAL_AUTHORIZATION（仅公测试验端点）

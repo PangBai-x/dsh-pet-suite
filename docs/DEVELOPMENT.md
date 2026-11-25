@@ -10,12 +10,12 @@
 
 1. 读本文 §1–§3 了解目标与环境；
 2. 读设计稿 §1–§3（架构与决策）、§9.2（scope 硬规则）、§14（桌宠改造清单）；
-3. 查 §8 里程碑表 —— **M3 已完成；当前任务 = M3 收尾（spike 关闭 + 带窗实机点按/压测）→ M4 tts row**；
+3. 查 §8 里程碑表 —— **M3 已完成；当前下一步 = M4 tts row**（M3 收尾补测：带窗实机麦克风/热键点按 + 四窗并行压测，列为 M4 前置）；
 4. 动手前过一遍 §7 红线与 §9 待验证清单。
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是追加式台账，只看**尾部最新条目**（头部说明 + 历史条目按需）；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本文 §0 快照与 §8 里程碑表，细节再下钻。
 
-**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧；2026-11-24 M3.3 桌宠侧 + D41 桌面端出局；2026-11-25 复核）**：上游源码已 clone（`vendor/`）、素材已定位；**宿主 = `dsh web`（web profile），DSH 桌面端不纳入本项目（D41）**——本机桌面版仅作个人使用、不入本项目链路；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 语音两端完成（2026-11-23/24，D33 插件侧 + D34 桌宠侧 `v4.4.0-whale.4`）**：§17-23 duet 探针否决出局 → `stt.ts` 主备链（openai-chat-audio / whisper-transcriptions）+ `/pet/v1/stt` + `/voice`（D22 stt 闸门）+ 桌宠 `voice_input.py`（状态机/`QAudioSource` 录音/控制器）+ `send_voice` + **F9/F10/F11 裸 F 区热键**（`hotkey_spec` 放行 F1..F24）+ `voice_input` 功能门 + 录音期间 chime 静音；插件 98/98、vendor 受影响面 286 绿、活宿主 503 语义实测。**M3.4 Web 语音按钮完成（D35）**；**M3.3 凭据解析修正（D36，2026-11-24）**：`apiKeyEnv` → DSH 凭据文件兜底 + ESM 禁 `require`，活宿主 MiMo 由 401 变 **402 insufficient_balance**（key 已送达，账户无余额，§17-24）；**语音交互改版（D37/D38，whale.5）**：F9 录音中再按 = 取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、**录音上限可调（默认 60s，10–240s）且到上限整段取消丢弃**；Web 按钮录音中出 ✕ 取消、到上限同样整段取消。**STT 供应商扩展（2026-11-24，D39）**：MiMo 官方文档对齐（`mimo-v2.5-asr`、请求只放 `input_audio` + `asr_options.language`、Base64 10MB 出网前拦截）+ 新增 `dashscope-multimodal` 可选环（Qwen-Audio-3.1-ASR，插件 102/102 绿；pet-probe `sttChain` 已加，待 `DASHSCOPE_API_KEY` 活测，§17-30）。**当前任务 = M3 收尾（web 宿主 pet-suite/🎤 验证 + 带窗实机麦克风/热键点按 + 四窗并行压测）→ M4 tts row**；真实麦克风/吞键实机点按随 M3 验收（§17-20）；MiMo 识别质量待用户充值（§17-24）。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**部署形态已定（D14/§17-17/D41，2026-11-24 最终）**：**Windows/Linux 统一 `dsh web`**（web profile + 常驻服务，Windows 可由桌宠拉起/任务计划），**桌面端不纳入**（不装 pet-suite、不探测其端口；本机 desktop profile 已恢复原状；vendor whale.6 已删除启动目标/探测/菜单/设置项，探活候选只剩 3080/38080）；手机/PC 浏览器同一会话（服务端会话）；~~开发/验收唯一宿主 = `pet-probe`~~（2026-11-25 双 home 后改为 whale home web profile，见下）。部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.3）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。**DSH_HOME 双 home 隔离（2026-11-25，用户裁定"完全独立、零会话共享"）**：鲸鱼娘整套系统切独立数据根 `DSH_HOME=%USERPROFILE%\.dsh-whale`（profiles/sessions/storages/pet-suite store/凭据全套独立，实测会话只落 whale home、旧 `~/.dsh` 零增长）；profile 固定 `web`（`dsh web` 默认 profile），pet-suite 配置在 `profiles/web/cordis.patch.yml`（workspacePath = `C:/Users/<用户名>/Documents/whale-workspace` + chatChain 链首 + sttChain 双环）；`pet-probe` 留在桌面侧 `~/.dsh`（用户裁定"给桌面版的 pet-probe"）；启动脚本 = [scripts/start-whale.cmd](../scripts/start-whale.cmd) / [.sh](../scripts/start-whale.sh)。实踩记录：patch 只对被加载 profile 生效（写错 profile 时 dump 看得见、运行时读不到，§9 #44）。
+**当前状态快照（2026-11-21；2026-11-22 增补 ×3；2026-11-23 M1+M2+M3.1/M3.2/M3.3插件侧；2026-11-24 M3.3 桌宠侧 + D41 桌面端出局；2026-11-25 复核）**：上游源码已 clone（`vendor/`）、素材已定位；**宿主 = `dsh web`（web profile），DSH 桌面端不纳入本项目（D41）**——本机桌面版仅作个人使用、不入本项目链路；**M0/M1/M2.1/M2.2/M2.3 全部完成验收**（证据见 §8 各行与 fork-deltas D27-D29）；**M3.1 附件通道完成（2026-11-23，D30 探针 + D31 插件侧 + D32 桌宠侧 `v4.4.0-whale.3`：截图/拖图/看屏全量切 DSH，调用方零改动）**；**M3.3 语音两端完成（2026-11-23/24，D33 插件侧 + D34 桌宠侧 `v4.4.0-whale.4`）**：§17-23 duet 探针否决出局 → `stt.ts` 主备链（openai-chat-audio / whisper-transcriptions）+ `/pet/v1/stt` + `/voice`（D22 stt 闸门）+ 桌宠 `voice_input.py`（状态机/`QAudioSource` 录音/控制器）+ `send_voice` + **F9/F10/F11 裸 F 区热键**（`hotkey_spec` 放行 F1..F24）+ `voice_input` 功能门 + 录音期间 chime 静音；插件 98/98、vendor 受影响面 286 绿、活宿主 503 语义实测。**M3.4 Web 语音按钮完成（D35）**；**M3.3 凭据解析修正（D36，2026-11-24）**：`apiKeyEnv` → DSH 凭据文件兜底 + ESM 禁 `require`，活宿主 MiMo 由 401 变 **402 insufficient_balance**（key 已送达，账户无余额，§17-24）；**语音交互改版（D37/D38，whale.5）**：F9 录音中再按 = 取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、**录音上限可调（默认 60s，10–240s）且到上限整段取消丢弃**；Web 按钮录音中出 ✕ 取消、到上限同样整段取消。**STT 供应商扩展（2026-11-24，D39）**：MiMo 官方文档对齐（`mimo-v2.5-asr`、请求只放 `input_audio` + `asr_options.language`、Base64 10MB 出网前拦截）+ 新增 `dashscope-multimodal` 可选环（Qwen-Audio-3.1-ASR，插件 102/102 绿；pet-probe `sttChain` 已加，待 `DASHSCOPE_API_KEY` 活测，§17-30）。**当前下一步 = M4 tts row**（M3 收尾补测：带窗实机麦克风/热键点按 + 四窗并行压测，列为 M4 前置）；真实麦克风/吞键实机点按（§17-20）；MiMo 识别质量待用户充值（§17-24）。**部署拓扑已定（设计稿 D14）**：桌宠=瘦客户端（个人电脑），DSH=常开机/WinServer；组网优先，禁止裸 HTTP 公网。**部署形态已定（D14/§17-17/D41，2026-11-24 最终）**：**Windows/Linux 统一 `dsh web`**（web profile + 常驻服务，Windows 可由桌宠拉起/任务计划），**桌面端不纳入**（不装 pet-suite、不探测其端口；本机 desktop profile 已恢复原状；vendor whale.6 已删除启动目标/探测/菜单/设置项，探活候选只剩 3080/38080）；手机/PC 浏览器同一会话（服务端会话）；~~开发/验收唯一宿主 = `pet-probe`~~（2026-11-25 双 home 后改为 whale home web profile，见下）。部署硬基线见 [服务器部署教程.md](服务器部署教程.md)（v0.4）。`dsh web` 独立启动验证已完成（设计稿 §17-18）。**DSH_HOME 双 home 隔离（2026-11-25，用户裁定"完全独立、零会话共享"）**：鲸鱼娘整套系统切独立数据根 `DSH_HOME=%USERPROFILE%\.dsh-whale`（profiles/sessions/storages/pet-suite store/凭据全套独立，实测会话只落 whale home、旧 `~/.dsh` 零增长）；profile 固定 `web`（`dsh web` 默认 profile），pet-suite 配置在 `profiles/web/cordis.patch.yml`（workspacePath = `C:/Users/<用户名>/Documents/whale-workspace` + chatChain 链首 + sttChain 双环）；`pet-probe` 留在桌面侧 `~/.dsh`（用户裁定"给桌面版的 pet-probe"）；启动脚本 = [scripts/start-whale.cmd](../scripts/start-whale.cmd) / [.sh](../scripts/start-whale.sh)。实踩记录：patch 只对被加载 profile 生效（写错 profile 时 dump 看得见、运行时读不到，§9 #44）。
 
 ---
 
@@ -45,7 +45,7 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 ├ docs/
 │  ├ DEVELOPMENT.md        ← 本文
 │  ├ DSH原生人格与多通道-设计稿-v1.0.md   ← 设计权威（v0.1 已删除，差异痕迹见设计稿 §18）
-│  └ 服务器部署教程.md      ← 部署硬基线 + 安装步骤（v0.3：Windows/Linux 统一 dsh web；§5 步骤待补实机命令）
+│  └ 服务器部署教程.md      ← 部署硬基线 + 安装步骤（v0.4：Windows/Linux 统一 dsh web + DSH_HOME 双 home；§5 步骤骨架，实机命令待部署期补齐）
 ├ vendor/dsh-pet-indesktop/ ← 上游桌宠源码（git clone，main = v4.4.0 + 1 个元数据提交）
 │                            remote 已改名 upstream；改桌宠必须遵守其 AGENTS.md
 ├ mimo-pkg/                ← dsh-mimo-tts 源码：最小 DSH 插件完整形态（host 半 + client 半
@@ -63,10 +63,12 @@ QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
 ```
 
 [fork-deltas.md](fork-deltas.md) 已建（2026-11-23 首条 = D27 音乐摘除；改 vendor/ 每笔必记）。
-实测 profile：**统一 web 宿主 = `~/.dsh/profiles/pet-probe/`**（bundles=[dsh-base, dsh-web-app, dsh-pet-suite]；Windows/Linux 部署同样走 web profile；desktop profile 不装 pet-suite）。
-启动：`npx -y @deepseek-ai/dsh --profile pet-probe --no-open`——provider key（`APILING_API_KEY`）在
-`~/.dsh/.credentials.yaml` 全局层，宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
-STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHSCOPE_API_KEY`（未存，§17-30）。
+宿主（2026-11-25 双 home 收尾）：**鲸鱼娘 = 独立 home `%USERPROFILE%\.dsh-whale` 的 `web` profile**
+（`profiles/web`：bundles=[dsh-base, dsh-web-app, dsh-pet-suite]，插件配置在 `cordis.patch.yml`）；
+启动 = `scripts/start-whale.cmd`（Windows）/ `scripts/start-whale.sh`（Linux），端口 **3080**（= `dsh web` 原生默认，也是桌宠默认 base_url 与探活候选，双方零配置互通）。
+**`pet-probe` 留在桌面侧 `~/.dsh`**（用户裁定「给桌面版的 pet-probe」），只作桌面侧协议验证/M0 历史证据，不再承载鲸鱼娘验收。
+provider key 在 `<DSH_HOME>/.credentials.yaml`（whale home 与桌面侧**各一份、不共享**——双 home 的代价，事实 44），宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
+STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（未存，§17-30 待 key 活测）——均已写入 whale home 凭据副本（双 home 前从 `~/.dsh` 拷贝）。
 
 > **Windows link: 安装坑（2026-11-22 实测）**：pnpm 对 `link:` 依赖建 symlink 会 `os error 5`（拒绝访问），且每次全新 install 都会重试。兜底 = 先手工建 junction/symlink（`pet-probe/link-probe.cjs`）再 `pnpm install`；lockfile 已就位时 pnpm 会接受现有链接。
 
@@ -81,8 +83,8 @@ STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHS
 | git | 2.56.0.windows.2 | PATH | fork 管理 |
 | Node.js | v26.13.0 | `D:\environment\nodejs` | 插件开发 |
 | npm / pnpm | 11.20.0 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
-| **DSH Host** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，常驻运行 | 插件宿主 |
-| DSH profile | `%USERPROFILE%\.dsh\profiles\desktop` | 在用（hub.log 有启动记录） | M0 的宿主 |
+| **DSH Host（桌面侧）** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，个人使用（2026-11-24 起**不纳入本项目**，D41） | 仅桌面版个人数据 |
+| 鲸鱼娘宿主 | 0.2.2-rc.5（start-whale 脚本钉死） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
 | 桌宠安装 | E:\Program Files\dsh-pet-standalone-webm-chat | PyInstaller onedir | M2 联调 |
 | **桌宠素材** | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`（1.5 GB，`2.0.0-base-640x360` + `frameseq`） | ✓ 完整 | M2 渲染 |
 | winget | 可用 | PATH | 补装 Python/ffmpeg |
@@ -104,7 +106,7 @@ STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHS
 | ~~Python 3.11 未安装~~ → **已装（2026-11-21）**：venv 在 **`F:\code\鲸鱼娘\.venv`**（3.11.9，依赖 `pip install -r vendor/dsh-pet-indesktop/requirements.txt` 装入其中） | — | **调用纪律**：本机另装有 Python 3.15 且它是 `py` 启动器与裸 `python`/`python3` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**。为什么钉 3.11：上游 CI 全平台钉 3.11（`.github/workflows/build-*.yml`）、安装包内嵌 python311.dll——fork 纪律 = 运行环境与上游完全一致；不追最新 CPython（编译型依赖与 PyInstaller 的 wheel 支持滞后数周~数月，且现有改造零新语法需求） |
 | ffmpeg 不在 PATH | 桌宠开发用 `imageio-ffmpeg` wheel 即可自足（安装版内嵌 0.6.0 实证）；TTS silk 转码才需要系统 ffmpeg | 可 `winget install Gyan.FFmpeg`（M4/M5 前补） |
 | `dsh` CLI 不在 PATH | 插件安装/管理命令 | 用 `npx -y @deepseek-ai/dsh <cmd>` 或 `pnpm dlx @deepseek-ai/dsh <cmd>` |
-| profile 是 `desktop` 不是设计稿示例的 `web` | 所有 `--profile web` 示例命令 | **本机一律用 `--profile desktop`**；如需隔离实验可另建 profile |
+| ~~profile 是 `desktop` 不是设计稿示例的 `web`~~ | **已作废（D41）** | 历史：本机曾一律 `--profile desktop`。**现行**：鲸鱼娘 = `DSH_HOME=%USERPROFILE%\.dsh-whale` + `scripts/start-whale.*`（`web` profile）；桌宠默认连 `127.0.0.1:3080`，脚本端口同为 3080 |
 
 ---
 
@@ -116,9 +118,11 @@ STT 备用凭据：MiMo = `XIAOMI_API_KEY`（已存）；Qwen 可选环 = `DASHS
 | 桌宠上游规范 | `vendor/dsh-pet-indesktop/AGENTS.md`（改桌宠时必读，与工作区根 AGENTS.md 同源） |
 | 素材包 | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen\`（manifest + `frameseq/`） |
 | 桌宠运行配置 | `%APPDATA%\dsh-pet-standalone-webm-chat\config.json` / `config-slot-*.json` |
-| DSH profile | `%USERPROFILE%\.dsh\profiles\desktop\`（`package.json` = bundles，`cordis.patch.yml` = patch 层） |
+| 鲸鱼娘 web profile（现行） | `%USERPROFILE%\.dsh-whale\profiles\web\`（`cordis.patch.yml` = pet-suite 配置：workspacePath/chatChain/sttChain） |
+| 鲸鱼娘启动脚本 | `scripts/start-whale.cmd`（Windows）/ `scripts/start-whale.sh`（Linux）——DSH_HOME 写死 `.dsh-whale`，端口 3080 |
+| 桌面侧 profile（个人，历史） | `%USERPROFILE%\.dsh\profiles\desktop\`（D41 起不纳入本项目；桌面侧 `pet-probe` 亦在此 home） |
 | bridge 源码（两处同物） | `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/index.js` ≈ `E:\...\_internal\integrations\dsh-pet-bridge\index.js` |
-| DSH 安装 | `D:\Program Files\DeepSeekHarness\`（Electron）；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜 |
+| DSH 安装 | 桌面侧 `D:\Program Files\DeepSeekHarness\`（Electron；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜）；CLI 侧走 `npx -y @deepseek-ai/dsh@0.2.2-rc.5`（npx 缓存 `%LOCALAPPDATA%\npm-cache\_npx`） |
 
 ---
 
@@ -205,9 +209,9 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 9. pre-step 感知变更用 **store.version 单一源**（mutate/putFrequency/audit 各 +1）+ volatile 配置 bump 之和；不要在 SlotManager 里散布 bump。
 10. API key 组与模型目录：桌面 profile 里列的模型（deepseek-v4.1-flash-1017）在 apiling 该 key 组下 404 `model_not_found`——**模型 ID 要按实际 key 的可用组核对**。
 
-**M0 实操要点**（本机）：
+**M0 实操要点（历史记录，2026-11-22 当时以桌面 profile 为宿主；D41 后现行命令见 §2 与 §4）**：
 - 目标 = 坐实设计稿 §17 第 1、3 条：插件能在 `ctx.webServer` 注册自定义路由 + 能读到会话历史；
-- 命令一律 `--profile desktop`（不是设计稿示例的 web）；
+- 历史命令 `--profile desktop`（当时本机唯一在用 profile——**已作废**，现行 `DSH_HOME=.dsh-whale` + `web` profile）；
 - 插件形态参考 `mimo-pkg`（package.json `dsh` 段 + `cordis.patch.yml` + host 半入口）；注意 `dsh.plugin.json`（prime-memory 式）与 package.json exports（mimo 式）两种清单风格都存在，M0 先跑通一种；
 - 只读不改：probe 不得写 profile 其它行，验收后即可整体禁用/删除。
 - 验收含**跨机**（设计稿 D14）：从另一台机器/组网客户端访问 `/pet/v1` 成功；顺手验证 `dsh web` 独立启动（host 生命周期，§17-17）。
@@ -221,7 +225,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | # | 待验证 | 状态 | 去哪核 |
 |---|---|---|---|
 | 1 | 插件在 `ctx.webServer` 注册路由 | ✅ **M0 实证（2026-11-22）**：`webServer.register({kind:'prefix', path:'/pet/v1', handler(req,res)})`，inject `['webServer','connection','sessionQuery']`，dsh-duet 同款 | `pet-probe/package/index.js`（写法）+ DSH docs `subsystems/web-server.zh.md`（正式 API） |
-| 2 | `attachment-local` 接口形状 | ⚠️ M3 前实测 | DSH 安装 docs + 最小上传实验 |
+| 2 | `attachment-local` 接口形状 | ✅ **M3.1 已实测（2026-11-23，D30；探针写通道已于 2026-11-25 审计删除）**：`ctx.attachments.saveImage/saveFile` + user content `{type:'image',attachment}` 引用形状（详见 #38）；M3.2 插件侧与 M3.3 桌宠侧均已完成 | `pet-suite/package/src/wire.ts` + §9 #38 + docs/fork-deltas.md D30-D32 |
 | 3 | 会话历史入口：`session-query-sqlite` vs `session` service | ✅ **M0 实证（2026-11-22）**：`ctx.sessionQuery`（dsh-base 内含 sqlite provider）= 正路：`listSessions` / `readSurface`（当前 model surface，聊天显示用）/ `readTitleSnapshots`（标题折叠）/ `readSession`（全量原始日志）；`sessionController` 是 Host 遥控面（duet 在用），读写两便 | `pet-probe/package/index.js` + DSH docs `subsystems/session-query.zh.md` |
 | 4 | preset 按白名单裁剪工具 | ✅ **M2.2 修订实证（2026-11-23）**：`ctx.tools.restrict({allow})`（scoped 层）——**M1 的"实证"是假阳性**：restrict 对 allow 里宿主未知的工具名会 **throw，整条 restriction 失效 → 全工具面裸奔**（默认白名单 memory/attachment/todo 在探针 profile 一个都不存在，pwsh 全套可见）；M2.2 修复 = 白名单先与 `tools.definitions()` 取交集（`intersectKnownTools` 纯函数），dropped 显式日志，交集为空 = 显式零工具（fail-closed）；生效证据 = request/header `config.tools` 字段缺席 + 模型不再见 pwsh | pet-suite/package/src/agentbind.ts + model.test.mjs + 会话日志 SEQ394 |
 | 5 | SILK 转码（设计稿 D13 顺序：协议端自带 → silk-wasm → Python sidecar） | ⚠️ M5 实测 | NapCat 语音实测，对比成功率与耗时 |
@@ -236,7 +240,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 14 | 单轮裁剪工具表 | ✅ **M2.2 修订实证（2026-11-23）**：同 #4（M1 版"未知工具名会 throw 已包显式日志"只防了崩溃没防裸奔——日志经 ctx.logger 不可见，红线 7 形同虚设；现在交集 + fail-closed + `/pet/v1/debug/bindings` 的 `appliedToolAllow` 观测面） | 同 #4 |
 | 15 | `reasoningEffort` 各适配器取值 | 🔗✅ 已佐证 | 本机 patch 层在用（§3.1）；仅剩"不支持时回退"待验 |
 | 16 | 图片/视频消息限制 | ⚠️ M5/M3 实测 | 官方 Bot 富媒体上限 |
-| 17 | 部署形态：**Windows/Linux 统一 `dsh web`（2026-11-24 最终裁定）** | ✅ **已裁定（D14/§17-17/D41）**：web profile + 常驻服务（Windows：NSSM/任务计划/桌宠拉起；Linux：systemd）；pet-suite 装进该 web profile（开发/验收宿主 = `pet-probe`）。**DSH 桌面端不纳入本项目**（不装插件、不探测端口、不拉起/终止；桌面端装了也不影响桌宠系统）。`dsh web` 不能服务 desktop profile（事实 18）→ 桌面端彻底出局；手机/PC 浏览器打开同一 Web GUI（服务端会话） | 设计稿 §17-17/D14/D41 + 服务器部署教程 v0.3 |
+| 17 | 部署形态：**Windows/Linux 统一 `dsh web`（2026-11-24 最终裁定）** | ✅ **已裁定（D14/§17-17/D41）**：web profile + 常驻服务（Windows：NSSM/任务计划/桌宠拉起；Linux：systemd）；pet-suite 装进该 web profile（**开发/验收宿主 = whale home 的 `web` profile**；`pet-probe` 留桌面侧，仅历史探针）。**DSH 桌面端不纳入本项目**（不装插件、不探测端口、不拉起/终止；桌面端装了也不影响桌宠系统）。`dsh web` 不能服务 desktop profile（事实 18）→ 桌面端彻底出局；手机/PC 浏览器打开同一 Web GUI（服务端会话） | 设计稿 §17-17/D14/D41 + 服务器部署教程 v0.4 |
 | 18 | webserver 绑定 LAN + token 分发 | ✅ **M0 实证完成（2026-11-22）**：`--host <LAN-IP> --trusted-host <LAN-IP>` 绑定成功（自带明文 HTTP 告警）；逐路由 `ctx.connection.requestRejection` 未认证 → 401（desktop 宿主与 standalone 一致）；`GET /?token=<启动令牌>` 303 发 HttpOnly cookie（`dsh-auth-*`）→ 带 cookie 全通；真实浏览器全链路 + **第二台设备（手机，家庭 LAN）实测通过**。health 设为免认证存活口。**发现：形态甲（桌面端）无浏览器登录面**——桌面宿主不暴露带 token 的启动 URL（launchToken 为 BrowserAuth 私有），浏览器口=mobile 插件设备密钥，与 D14 复审一致；跨机浏览器路径走形态乙（`dsh web`） | `pet-probe/package/README.md` 实测记录 |
 | 19 | WinServer + 组网端到端 | ⚠️ 部署期实测 | DSH 装 WinServer（已确认）+ Tailscale + 桌宠/手机全链路 |
 | 20 | 语音输入（D17）：QtMultimedia 打包收集、独占全屏下热键与麦克风 | ⚠️ M3 实测 | 打包实验 + 游戏实测（设计稿 §17-20） |
@@ -257,10 +261,10 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 35 | `sessionController.prompt` 调用契约 | ✅ **M2.2 实证（2026-11-23）**：`prompt({requestId, sessionId, mode:'queue', content:[{type:'text',text}]}, signal)`——**signal 必传**（宿主 `@Remote prompt` 首行 `signal.throwIfAborted()`，缺省 = TypeError）；requestId 持久化在 inbox 输入上，以 `source.rpcId` 出现在 user/message / inbox/spliced 事件（幂等兜底扫描的锚点）；返回 = 入队回执（非回合结果） | dsh-duet 0.3.2 实跑源码（参考 clone 已移除）+ dsh-api-session-controller/src/index.ts |
 | 36 | client_msg_id 幂等的持久兜底 | ✅ **M2.2 实证（2026-11-23）**：内存表防同进程重试；跨重启用 `sessionQuery.readSurface` 扫最近 500 事件找 `user/message` 的 `source.rpcId === pet-<client_msg_id>`（实测：上一 host 进程发出的 t4 在重启后正确识别为 duplicate）；readSurface 不可用时不阻塞发送（显式日志） | pet-suite/package/src/chat.ts + api.ts |
 | 37 | `workspaceController.archiveSession`（删档级联依赖） | ✅ **M2.3 实证（2026-11-23）**：rc.5 存在该方法且返回 `{archivedSessionIds}`（dsh-duet 同版本插件实跑路径 `plugin.mjs:1238`）；可选参 `stopActivity`（先停回合/子任务，host docs）；pet-suite 用法 = 可选链调用 + 异步尽力而为（失败显式 error 日志，不阻塞删档，红线 7），删档审计 note 记录归档条数 | pet-suite/package/src/core.ts + slots.ts + dsh-duet 0.3.2 实跑源码（参考 clone 已移除） |
-| 38 | 附件写入/引用协议（M3 附件通道依赖） | ✅ **M3.1 探针实证（2026-11-23，pet-probe attach-explore 对活宿主）**：写 = `ctx.attachments.saveImage({data: Uint8Array, mediaType: 'image/png'\|'image/jpeg'\|'image/webp'\|'image/gif', name?}) → ImageAttachmentRef{attachmentId: 'sha256:…'（内容寻址）, mediaType, bytes, width, height, name?}`，`saveFile({data, name?}) → FileAttachmentRef{attachmentId, name, bytes}`（随包 d.ts 实签）；引用 = user 消息 content 直接带 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}`（llm ContentBlockMap，**当前适配器 text-only 输出 → 只有 user 消息可带图**；FileBlock 由请求组装投影为 handle 文本）；插件直通 `prompt({content:[…]})` 即可，**不必走 web 客户端的 fileUploads 暂存流**；端到端实测：saveImage 1×1 PNG → prompt → 模型回复准确报出附件名/尺寸/sha256 前缀；**带图 user 行投影形状（M3.1 发现、M3.2 修复）**：user/message 的 content 直挂 `data.content`（与 assistant 的 message 包装不对称），修复前桌宠历史 user 行全空；宿主注入行（source.kind=time-context 等）投影需跳过 | pet-probe/package/index.js（attach-explore）+ dsh-attachment/dsh-attachment-local/dsh-llm 随包 d.ts + pet-suite wire.ts |
-| 39 | webServer prefix 分发 = 单胜者（多插件共存纪律） | ✅ **M3.1 实测（2026-11-23，两个方向都踩到）**：`webServer.register({kind:'prefix'})` 同前缀多注册时**只有一个 handler 拿到分发权**（先装载者赢），后者整段路由 404/405——probe 与 pet-suite 同挂 `/pet/v1` 互相遮蔽；共存插件必须用不相交前缀（probe 的 M3.1 debug 面改挂 `/pet-probe/debug`，配置 `legacyRoute:false` 关旧面） | pet-probe/package/index.js + .dsh/profiles/pet-probe/cordis.patch.yml |
+| 38 | 附件写入/引用协议（M3 附件通道依赖） | ✅ **M3.1 探针实证（2026-11-23，pet-probe attach-explore 对活宿主；该临时写通道已于 2026-11-25 审计删除，结论保留）**：写 = `ctx.attachments.saveImage({data: Uint8Array, mediaType: 'image/png'\|'image/jpeg'\|'image/webp'\|'image/gif', name?}) → ImageAttachmentRef{attachmentId: 'sha256:…'（内容寻址）, mediaType, bytes, width, height, name?}`，`saveFile({data, name?}) → FileAttachmentRef{attachmentId, name, bytes}`（随包 d.ts 实签）；引用 = user 消息 content 直接带 `{type:'image', attachment: ref}` / `{type:'file', attachment: ref}`（llm ContentBlockMap，**当前适配器 text-only 输出 → 只有 user 消息可带图**；FileBlock 由请求组装投影为 handle 文本）；插件直通 `prompt({content:[…]})` 即可，**不必走 web 客户端的 fileUploads 暂存流**；端到端实测：saveImage 1×1 PNG → prompt → 模型回复准确报出附件名/尺寸/sha256 前缀；**带图 user 行投影形状（M3.1 发现、M3.2 修复）**：user/message 的 content 直挂 `data.content`（与 assistant 的 message 包装不对称），修复前桌宠历史 user 行全空；宿主注入行（source.kind=time-context 等）投影需跳过 | 历史证据：pet-probe/package/index.js（attach-explore，已删）+ dsh-attachment/dsh-attachment-local/dsh-llm 随包 d.ts + pet-suite wire.ts |
+| 39 | webServer prefix 分发 = 单胜者（多插件共存纪律） | ✅ **M3.1 实测（2026-11-23，两个方向都踩到）**：`webServer.register({kind:'prefix'})` 同前缀多注册时**只有一个 handler 拿到分发权**（先装载者赢），后者整段路由 404/405——probe 与 pet-suite 同挂 `/pet/v1` 互相遮蔽；共存插件必须用不相交前缀（probe 的 M3.1 debug 面改挂 `/pet-probe/debug`，配置 `legacyRoute:false` 关旧面） | pet-probe/package/index.js + 桌面侧 `~/.dsh/profiles/pet-probe/cordis.patch.yml`（历史 M0 配置） |
 | 40 | duet realtime_v2 无用户转写下行（STT 用途否决） | ✅ **M3.3 §17-23 探针实证（2026-11-23）**：fork 客户端直连活路由（`wss://duet-router-acc.router.dsh-duet.com/ws?protocol=realtime_v2`，Authorization 头带 `publicServiceAuthorization`）连接面全通——握手/授权门放行、Int16LE 16k mono 80ms 分片喂 PCM 无限流；**但协议面没有任何用户语音的转写文本下行**：`response.output_text.delta` 是 avatar 的回复文本、`audio_text_delta_v1` 是口型对齐文本，用户语音的 ASR 结果云端内部消费不外吐 → 协议形状与 STT 用途根本不符，duet 环否决（D19 预案「实测失败自动跳过」生效，chat-audio 主形态顶上）；探针脚本 `tools/duet-stt-probe.mjs` | duet-stt-probe.mjs + dsh-duet 0.3.2 协议源码（clone 已移除；结论固化于此） |
-| 41 | DSH 凭据全局层 `~/.dsh/.credentials.yaml`（宿主自行加载） | ✅ **M3.3 实证（2026-11-23 / 2026-11-24 补全）**：provider key（如 `APILING_API_KEY`）存 `~/.dsh/.credentials.yaml`，宿主启动自行加载——**起 host 不需要在 shell 传环境变量**（此前 `APILING_API_KEY=<key> npx …` 的写法是对"key 在 Windows 用户环境变量"的过时记载，已修 §2）。**文件形状（2026-11-24 实测）**：顶层 `version/records/refs` 三段，**插件可用的 `KEY: value` 明文在 `refs:` 段下缩进两格**；`XIAOMI_API_KEY` 已按此存入。**关键事实：宿主加载凭据 ≠ 导出进程环境变量**——插件只配 `apiKeyEnv` 时 `process.env[NAME]` 仍为空（首轮 401 的直接原因）；dsh-pet-suite 的 `ringApiKey()` 因此补了凭据文件兜底（D36） | `~/.dsh/.credentials.yaml` + pet-suite/package/src/stt.ts + DEVELOPMENT.md §2 修订 |
+| 41 | DSH 凭据全局层 `<DSH_HOME>/.credentials.yaml`（宿主自行加载） | ✅ **M3.3 实证（2026-11-23 / 2026-11-24 补全；2026-11-25 双 home 收尾）**：provider key（如 `APILING_API_KEY`）存**该 home 的** `.credentials.yaml`，宿主启动自行加载——**起 host 不需要在 shell 传环境变量**（此前 `APILING_API_KEY=<key> npx …` 的写法是对"key 在 Windows 用户环境变量"的过时记载，已修 §2）。**双 home 后两个 home 各一份、互不共享**：鲸鱼娘 = `%USERPROFILE%\.dsh-whale\.credentials.yaml`；桌面侧 = `~/.dsh/.credentials.yaml`。**文件形状（2026-11-24 实测）**：顶层 `version/records/refs` 三段，**插件可用的 `KEY: value` 明文在 `refs:` 段下缩进两格**；`XIAOMI_API_KEY` 已按此存入。**关键事实：宿主加载凭据 ≠ 导出进程环境变量**——插件只配 `apiKeyEnv` 时 `process.env[NAME]` 仍为空（首轮 401 的直接原因）；dsh-pet-suite 的 `ringApiKey()` 因此补了凭据文件兜底（D36） | `~/.dsh-whale/.credentials.yaml`（鲸鱼娘）/ `~/.dsh/.credentials.yaml`（桌面侧）+ pet-suite/package/src/stt.ts + DEVELOPMENT.md §2 修订 |
 | 42 | 插件模块系统 = ESM（`type: module`）→ 禁 `require()` | ✅ **M3.3 实证（2026-11-24，D36）**：`package.json` 带 `"type":"module"`，`tsc` 产物是 ESM；**在 ESM 模块里 `require` 未定义**，若被 `try/catch` 包住会**静默降级**（stt.ts 凭据读取就因此空表 → STT 一直 401，掩盖两轮）。纪律：插件源码一律 `import * as x from 'node:…'` / `import.meta.url`，禁止 `require`；catch 里不要吞掉 ReferenceError 类结构错误（至少留日志或窄化捕获） | pet-suite/package/src/stt.ts（D36）+ package.json |
 | 43 | Qwen-Audio-3.1-ASR（DashScope 多模态同步端点） | ✅ **D39 实现（2026-11-24）**：`POST {baseUrl}/services/aigc/multimodal-generation/generation`，`Authorization: Bearer $DASHSCOPE_API_KEY`，`X-DashScope-SSE: disable`；请求 `input.messages[].content[].input_audio.data` + `parameters.format/sample_rate`；响应文本在 `output.sentence.text` / `output.text`（无 `choices`）。官方 3.1 页面示例只给公网 URL；同族 Qwen3-ASR 文档明确支持 Base64 Data URL，本实现按 data URL 发送（**活测待 key，§17-30**）。官方模型页：5min 内短音频、RPM 600、输入 ¥0.8/M tokens / 输出 ¥2.7/M tokens | pet-suite/package/src/stt.ts + test/stt.test.mjs + 设计稿 §17-30 |
 | 44 | DSH_HOME 双 home 隔离 + patch 生效面（2026-11-25 双 home 落地实测） | ✅ **2026-11-25**：① `DSH_HOME` 环境变量切独立数据根，`profiles/`、`sessions/`、`storages/`、`pet-suite/`（store）、`.credentials.yaml` **全部 home 内独立**——实测 whale home 建会话落 `--C-Users-<用户名>-Documents-whale-workspace--`，旧 `~/.dsh/sessions` 三目录零增长；② **`dsh web` 默认加载 `web` profile**，patch 只对被加载 profile 生效：配置写进未被加载的自建 profile 时，`--dump-config --profile <那个>` 显示正确但运行时读不到（表现为 `workspacePath 为空` → `session-resolve-failed`）——排障方向 = 先确认运行 profile 再查 patch；③ `--dump-config` 必须带 `--profile`；④ `cordis.patch.yml` 模板 `[]` 行不删 = 两 YAML 文档，loader 只读第一个（空数组）；⑤ 杀 `npx` 包装层会残留 node 子进程占端口（`EADDRINUSE`），需 taskkill 清干净 | `C:\Users\<用户名>\.dsh-whale\profiles\web\cordis.patch.yml` + scripts/start-whale.cmd/.sh + 服务器部署教程 v0.4 §0/§3/§4 + 设计稿 D14/§17-17 |

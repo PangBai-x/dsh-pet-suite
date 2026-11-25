@@ -4,11 +4,15 @@
 # DSH_HOME 双 home 隔离（设计稿 D14 / 2026-11-25）：
 #   数据根 = ~/.dsh-whale（sessions / storages / 凭据 / pet-suite 全套）
 #   与 ~/.dsh（如机器上另有 DSH 桌面版/个人数据）完全隔离。
-# profile 固定为 web（`dsh web` 默认 profile；插件配置在
-#   ~/.dsh-whale/profiles/web/cordis.patch.yml）。
-# 参数透传，服务器常驻示例（见 docs/服务器部署教程.md §5.2）：
-#   ./scripts/start-whale.sh --host 0.0.0.0 --port 8080 --no-open
-# 前台运行仅用于调试；生产用 systemd 包一层（Restart=always）。
+# 端口 3080 = dsh web 原生默认，也是桌宠 DshSettings 默认 base_url 与探活候选
+#   （vendor pet/chat/models.py + pet/agent_link/dsh_state.py），双方零配置互通。
+# 默认只绑 loopback。跨机/局域网部署（固定脚本外的显式命令，见部署教程 §5.2）：
+#   DSH_HOME=... npx -y @deepseek-ai/dsh@0.2.2-rc.5 web \
+#     --host <本机内网IP> --trusted-host <本机内网IP> --port 3080 --no-open
+#   （--host 只收具体网卡地址，0.0.0.0 会被拒绝；公网/Tailscale 建议反代 + TLS）
+# systemd 注意：服务账号可能没有 HOME，必须在 unit 里显式
+#   Environment=DSH_HOME=/path/to/.dsh-whale（否则回退路径可能落在 / 下无权限）。
+# 版本钉 0.2.2-rc.5 = 项目实测基线；升级 DSH 时同步 DEVELOPMENT.md §3 与本行。
 # ============================================================
 export DSH_HOME="${DSH_HOME:-$HOME/.dsh-whale}"
-exec npx -y @deepseek-ai/dsh web "$@"
+exec npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --host 127.0.0.1 --port 3080 --no-open

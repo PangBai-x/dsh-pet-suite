@@ -19,7 +19,8 @@ M0 只读探针插件（鲸鱼娘 × DSH 多通道，见 `docs/DEVELOPMENT.md` �
 - 响应失败一律 `{ok:false, error:{code,message}}`（红线 7：显式报错，绝不静默）。
 - `client_id` 仅回显到 `x-pet-client-id` 响应头（§6 的完整校验归 M1 core）。
 - 会话/消息路由逐请求过 `ctx.connection.requestRejection(req)`（与 dsh-duet 同款）。
-- 诊断臂：`?raw=1` 走 `readSession` 返回完整原始事件（M0 排障用，只读保留）。
+- 诊断臂：`GET /pet-probe/debug/services` 只读反射附件服务面（M3.1 结论证据）；`?raw=1` 走 `readSession` 返回完整原始事件（M0 排障用，只读保留）。
+- **写入面已收口（2026-11-25）**：M3.1 的 `POST /debug/attach-explore` 最小写入实验通道**已删除**——它原先在认证闸口之前分发，`allowUploadProbe` 打开就能绕过 connection 认证。本包自此只有只读面。
 
 ## 配置（cordis.patch.yml insert 段）
 
@@ -28,16 +29,21 @@ M0 只读探针插件（鲸鱼娘 × DSH 多通道，见 `docs/DEVELOPMENT.md` �
 | `authMode` | `connection` | `open` 时不做认证——**仅限可信组网内实测，禁止裸 HTTP 公网（D14 红线）** |
 | `pageLimit` | `200` | 单次分页上限（请求缺省页大小 50） |
 | `textCap` / `toolTextCap` | `4000` / `1000` | 每条消息 / 工具结果文本截断 |
+| `legacyRoute` | `true` | 是否注册 `/pet/v1` 旧面；**与 pet-suite 同宿主共存时必须 `false`**（prefix 双注册互相遮蔽） |
 
-## 安装（web profile，link 方式，与 `@dsh-pet/bridge` 同款）
+## 定位（2026-11-25 双 home 收尾）
 
-> 2026-11-24 最终口径：Windows/Linux 统一 `dsh web`，**DSH 桌面端不纳入本项目**。
-> 开发/验收宿主用 `pet-probe` profile，生产用 `web` profile；**不要装进 desktop profile**。
+> **鲸鱼娘验收宿主 = whale home 的 `web` profile**（`DSH_HOME=%USERPROFILE%\.dsh-whale`，
+> 插件 = `pet-suite`，启动 = `scripts/start-whale.cmd/.sh`，见 [服务器部署教程](../../docs/服务器部署教程.md)）。
+> 本探针留在**桌面侧** `~/.dsh`（用户裁定「给桌面版的 pet-probe」），只作桌面侧协议验证与
+> M0/M3.1 历史证据；**不要装进 `%USERPROFILE%\.dsh-whale`**，也不要再作为鲸鱼娘验收宿主。
 
-1. profile `package.json`：`dsh.profile.bundles` 追加 `"dsh-pet-probe"`；`dependencies` 追加
+## 安装（桌面侧 `~/.dsh` 的历史探针，link 方式，与 `@dsh-pet/bridge` 同款）
+
+1. 桌面侧 profile `package.json`：`dsh.profile.bundles` 追加 `"dsh-pet-probe"`；`dependencies` 追加
    `"dsh-pet-probe": "link:F:/code/鲸鱼娘/pet-probe/package"`；
 2. profile 目录 `pnpm install`；
-3. 重启该 profile 的 `dsh web` 宿主（CLI: `dsh --profile <name> web`）。
+3. 重启该 profile 的宿主（桌面侧 CLI: `dsh --profile <name> web`）。
 
 ## 卸载
 
