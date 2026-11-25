@@ -784,8 +784,9 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [snapshot?.revision])
         const petEnabled = Boolean((overview?.components || []).find((c) => c.id === 'pet-suite-pet' && c.enabled))
-        // 功能入口 = 按钮（2026-11-26 用户口径）：一页只显示一块内容，避免长页面全挤在一起。
-        const [active, setActive] = useState(null)
+        // 顶部按钮导航 + 下方内容（2026-11-26 用户口径）：默认展开「必备配置」，
+        // 点其它按钮切换下面显示哪一块，不再把五块全挤在一页。
+        const [active, setActive] = useState('core')
         const mutate = (ops, rev) => form.mutate(ops, rev)
         const overviewOf = () => overview
         const sections = [
@@ -815,46 +816,10 @@ window.__ModuleLoader__.load({
             desc: '连接地址、令牌来源、在线客户端',
           },
         ]
-        const header = (title, desc, onBack) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8 } },
-            onBack
-              ? h('button', {
-                type: 'button',
-                style: { ...buttonStyle, padding: '4px 10px', fontSize: 12 },
-                onClick: onBack,
-              }, '← 返回')
-              : null,
-            h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, title)),
-          desc ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, desc) : null)
-
-        if (active === null) {
-          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 14, maxWidth: 860 } },
-            header('鲸鱼娘', '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选组件（默认未启用，在插件页开启）。'),
-            h('div', {
-              style: {
-                display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(240px, 1fr))', gap: 10,
-              },
-            }, sections.map((section) => h('button', {
-              key: section.id,
-              type: 'button',
-              onClick: () => setActive(section.id),
-              style: {
-                textAlign: 'left', cursor: 'pointer', font: 'inherit', color: 'inherit',
-                border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 12,
-                background: 'transparent', padding: '12px 14px',
-                display: 'flex', flexDirection: 'column', gap: 4,
-              },
-            },
-            h('span', { style: { fontSize: 14, fontWeight: 600 } }, section.title),
-            h('span', { style: { fontSize: 11.5, opacity: 0.65, lineHeight: 1.5 } }, section.desc)))) )
-        }
-
-        const current = sections.find((section) => section.id === active) || sections[0]
         const panel = (() => {
           if (active === 'core') return h(CoreFields, { snapshot, mutate })
           if (active === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
           if (active === 'slots') {
-            // 说明已由 header 的 desc 承担；这里只补「换绑怎么做」这一句可执行指引
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
               h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
                 '一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换绑用 /pet 档位 命令，写审计与留痕。'),
@@ -864,7 +829,34 @@ window.__ModuleLoader__.load({
           return h(PetConnection, { enabled: petEnabled })
         })()
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860 } },
-          header(current.title, current.desc, () => setActive(null)),
+          h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+            '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选组件（默认未启用，在插件页开启）。'),
+          // 顶部按钮导航（2026-11-26 用户口径）：点哪个按钮，下面就是哪一块配置。
+          h('div', {
+            role: 'tablist',
+            style: {
+              display: 'flex', gap: 6, flexWrap: 'wrap',
+              borderBottom: '1px solid var(--border, rgba(127,127,127,.25))', paddingBottom: 8,
+            },
+          }, sections.map((section) => h('button', {
+            key: section.id,
+            type: 'button',
+            role: 'tab',
+            'aria-selected': section.id === active ? 'true' : 'false',
+            title: section.desc,
+            onClick: () => setActive(section.id),
+            style: {
+              cursor: 'pointer', font: 'inherit', fontSize: 12.5, padding: '6px 12px',
+              borderRadius: 8,
+              border: '1px solid ' + (section.id === active ? 'var(--border, rgba(127,127,127,.55))' : 'transparent'),
+              background: section.id === active ? 'rgba(127,127,127,.16)' : 'transparent',
+              color: 'inherit', fontWeight: section.id === active ? 600 : 400,
+              opacity: section.id === active ? 1 : 0.75,
+            },
+          }, section.title))),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6 } }, sections.find((s) => s.id === active)?.desc || '')),
           card(null, panel))
       }
 
