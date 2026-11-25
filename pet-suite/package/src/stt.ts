@@ -6,17 +6,17 @@
  *   1. openai-chat（主形态）：OpenAI Chat 兼容端点的 input_audio 内联（wav 直进）。
  *      MiMo ASR 是首发适配（api.xiaomimimo.com，官方文档
  *      quick-start/usage-guide/audio/Speech-Recognition；§17-24 活测待余额）。
- *      同一形状也覆盖 Qwen 的 OpenAI 兼容面与各类聚合站。
- *   2. qwen-chat：Qwen OpenAI 兼容面 `/compatible-mode/v1/chat/completions`
- *      （与 openai-chat 同形状；`asr_options.language` 同样可用）。qwen3-asr-flash
- *      官方同时支持 OpenAI 兼容与 DashScope 同步两种调用。
- *   3. dashscope-multimodal：DashScope 多模态同步端点，Qwen-Audio-3.0/3.1-ASR
+ *      同一形状也覆盖 Qwen 的 OpenAI 兼容面（`/compatible-mode/v1/chat/completions`
+ *      + 对应 baseUrl，选本协议即可）与各类聚合站。
+ *   2. dashscope-multimodal：DashScope 多模态同步端点，Qwen-Audio-3.0/3.1-ASR
  *      （千问AI平台；input_audio.data 送 data URL，响应取 output.sentence.text /
  *      output.text；3.0 页面与 3.1 协议一致，示例只示公网 URL，同族 Qwen3-ASR
  *      文档已明确 data URL，§17-30 活测确认）。
- *   4. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
+ *   3. whisper-transcriptions（备形态）：专用转写端点 multipart 薄适配
  *      （Groq 需代理 / SiliconFlow 国内直连）。
  *   旧 id `openai-chat-audio` 仍接受，归一化为 `openai-chat`（存量配置不破）。
+ *   注：曾设过独立 `qwen-chat` 协议，与 openai-chat 请求形状完全相同（纯重复项），
+ *   2026-11-25 按用户口径删除——Qwen 兼容面直接用 openai-chat + compatible-mode 地址。
  *   duet realtime_v2 环已实测否决（§17-23：协议无用户转写下行）。
  *
  * 失败语义（红线 7）：按序降级；全链失败 = 聚合显式错误，绝不静默；
@@ -33,7 +33,7 @@ export const MAX_STT_BYTES = 8 * 1024 * 1024
 export const MAX_AUDIO_BASE64_BYTES = 10 * 1000 * 1000
 
 /** 配置面/错误提示用的协议清单（顺序不表示链序；链序由 sttChain 数组决定）。 */
-export const STT_PROTOCOLS = ['openai-chat', 'qwen-chat', 'dashscope-multimodal', 'whisper-transcriptions'] as const
+export const STT_PROTOCOLS = ['openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'] as const
 export type SttProtocol = (typeof STT_PROTOCOLS)[number]
 export const STT_FORM_HINT = STT_PROTOCOLS.join(' / ')
 
@@ -303,8 +303,6 @@ function stripDashscopeBody(json: unknown): string {
 
 const FORMS: Record<string, (ring: SttRingConfig, audio: SttAudio, fetchImpl: SttFetchLike) => Promise<{ text: string }>> = {
   'openai-chat': transcribeChatAudio,
-  // Qwen OpenAI 兼容面与 openai-chat 同形状（baseUrl 含 /compatible-mode/v1）
-  'qwen-chat': transcribeChatAudio,
   'whisper-transcriptions': transcribeWhisper,
   'dashscope-multimodal': transcribeDashscopeMultimodal,
 }

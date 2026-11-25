@@ -311,21 +311,17 @@ window.__ModuleLoader__.load({
       }, VoiceInputButton))
 
       // ── 插件配置页：语音识别（STT）─────────────────────────────────────
-      // 2026-11-25 用户口径：API 地址用输入框，协议用下拉（OpenAI / Qwen /
-      // DashScope 兼容），不再把供应商写死。页面注册到 Plugins 页的行配置槽
+      // 2026-11-25 用户口径：API 地址用输入框，协议用下拉（OpenAI / DashScope /
+      // Whisper），不再把供应商写死。页面注册到 Plugins 页的行配置槽
       // `plugins.row.config`，键 = <包名>#<row id>。
+      // Qwen 的 OpenAI 兼容面不单列协议——选「OpenAI 兼容」+ compatible-mode 地址即可
+      // （请求形状完全相同，用户 2026-11-25 裁定删除冗余项）。
       const PROTOCOLS = [
         {
           id: 'openai-chat',
           label: 'OpenAI 兼容（/v1/chat/completions）',
           base: 'https://api.xiaomimimo.com/v1',
           model: 'mimo-v2.5-asr',
-        },
-        {
-          id: 'qwen-chat',
-          label: 'Qwen 兼容（/compatible-mode/v1/chat/completions）',
-          base: 'https://<workspace>.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
-          model: 'qwen3-asr-flash',
         },
         {
           id: 'dashscope-multimodal',
@@ -335,7 +331,7 @@ window.__ModuleLoader__.load({
         },
         {
           id: 'whisper-transcriptions',
-          label: 'OpenAI 转写（/v1/audio/transcriptions）',
+          label: 'OpenAI 转写 / Whisper 类（/v1/audio/transcriptions）',
           base: 'https://api.siliconflow.cn/v1',
           model: 'FunAudioLLM/SenseVoiceSmall',
         },
@@ -376,7 +372,7 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         if (view === 'summary') {
-          return h('span', null, '语音识别：API 地址 + 协议（OpenAI / Qwen / DashScope 兼容），可配主备链')
+          return h('span', null, '语音识别：API 地址 + 协议（OpenAI 兼容 / DashScope / Whisper），可配主备链')
         }
         const rings = draft ?? saved.map(normalizeRing)
         const writable = Boolean(snapshot?.writable) && !saving
@@ -484,7 +480,7 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
           h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '语音识别（STT）'),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '按顺序尝试；主供应商失败自动降级到下一个。协议决定请求路径：OpenAI/Qwen 兼容走 chat/completions，DashScope 走 multimodal-generation，Whisper 走 audio/transcriptions。'),
+            '按顺序尝试；主供应商失败自动降级到下一个。协议决定请求路径：OpenAI 兼容走 chat/completions（Qwen 兼容面也用这一项 + compatible-mode 地址），DashScope 走 multimodal-generation；OpenAI 转写 / Whisper 类走 audio/transcriptions（multipart 上传，适合只提供 Whisper 类转写端点的服务，如 SiliconFlow SenseVoice、Groq Whisper）。'),
           cards.length === 0
             ? h('p', { style: { margin: 0, fontSize: 13, opacity: 0.7 } }, '还没有配置识别供应商。')
             : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } }, cards),

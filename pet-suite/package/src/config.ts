@@ -19,7 +19,7 @@ export interface ChannelKnobs {
 }
 
 export interface SttRingBinding {
-  /** 协议 id（§11.3）：openai-chat | qwen-chat | dashscope-multimodal |
+  /** 协议 id（§11.3）：openai-chat | dashscope-multimodal |
    *  whisper-transcriptions；旧 openai-chat-audio 归一化为 openai-chat。 */
   id: string
   /** API 地址（Base URL，不含协议路径）；适配器按 id 追加对应 endpoint。 */
@@ -72,7 +72,7 @@ export const ConfigSchema = z.object({
         id: z
           .string()
           .default('openai-chat')
-          .description('识别协议：openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions'),
+          .description('识别协议：openai-chat / dashscope-multimodal / whisper-transcriptions'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /chat/completions 等协议路径）'),
         apiKey: z.string().default('').description('API Key（可选；留空则读下面的凭据名）'),
         apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据层，如 XIAOMI_API_KEY / DASHSCOPE_API_KEY）'),

@@ -28,11 +28,11 @@ Plugins 行配置页拿到 `form` 的前提；保存写 profile patch 的 user �
 
 **STT 配置页（2026-11-25，D43）**：Plugins → dsh-pet-suite → `pet-suite-core` → 配置，每个环 =
 **API 地址输入框 + 协议下拉** + 模型 id + 凭据名（或明文 Key），链可增删/上下移。协议：
-`openai-chat`（OpenAI 兼容 `/chat/completions`）、`qwen-chat`（Qwen OpenAI 兼容
-`/compatible-mode/v1/chat/completions`）、`dashscope-multimodal`（DashScope
-`/services/aigc/multimodal-generation/generation`，Qwen-Audio-3.0/3.1 同协议）、
-`whisper-transcriptions`（`/audio/transcriptions` multipart）。旧 id `openai-chat-audio`
-自动归一为 `openai-chat`（存量配置不破）。
+`openai-chat`（OpenAI 兼容 `/chat/completions`；Qwen 兼容面也用这一项 + compatible-mode 地址）、
+`dashscope-multimodal`（DashScope `/services/aigc/multimodal-generation/generation`，
+Qwen-Audio-3.0/3.1 同协议）、`whisper-transcriptions`（`/audio/transcriptions` multipart，
+Whisper 类转写端点）。旧 id `openai-chat-audio` 自动归一为 `openai-chat`（存量配置不破）；
+原 `qwen-chat` 与 openai-chat 形状重复，已按用户口径删除。
 
 ## 管理命令（DSH 命令名只收小写 ASCII，中文 UX 走子命令——设计稿 §9.3 修订）
 

@@ -128,19 +128,21 @@ test('transcribeChatAudio：非 200 → 带状态码的显式错误', async () =
 test('canonicalSttProtocol：旧 openai-chat-audio 归一化为 openai-chat，其余原样', () => {
   assert.equal(canonicalSttProtocol('openai-chat-audio'), 'openai-chat')
   assert.equal(canonicalSttProtocol(' openai-chat-audio '), 'openai-chat')
-  assert.equal(canonicalSttProtocol('qwen-chat'), 'qwen-chat')
+  assert.equal(canonicalSttProtocol('dashscope-multimodal'), 'dashscope-multimodal')
   assert.equal(canonicalSttProtocol(''), '')
   assert.equal(canonicalSttProtocol(undefined), '')
-  assert.deepEqual([...STT_PROTOCOLS], ['openai-chat', 'qwen-chat', 'dashscope-multimodal', 'whisper-transcriptions'])
+  // qwen-chat 已按用户口径删除（与 openai-chat 形状重复）；Qwen 兼容面用 openai-chat
+  assert.deepEqual([...STT_PROTOCOLS], ['openai-chat', 'dashscope-multimodal', 'whisper-transcriptions'])
+  assert.equal(canonicalSttProtocol('qwen-chat'), 'qwen-chat') // 归一函数不臆造别名
 })
 
-test('SttChain：qwen-chat 走 OpenAI 兼容 /chat/completions（baseUrl 含 compatible-mode）', async () => {
+test('SttChain：Qwen 兼容面用 openai-chat + compatible-mode 地址（不单列协议）', async () => {
   const capture = {}
   const fetchImpl = fakeFetch({ choices: [{ message: { content: '千问兼容面' } }] }, 200, capture)
   const chain = new SttChain(
     [
       {
-        id: 'qwen-chat',
+        id: 'openai-chat',
         baseUrl: 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
         apiKey: 'sk-qwen',
         model: 'qwen3-asr-flash',
@@ -153,6 +155,16 @@ test('SttChain：qwen-chat 走 OpenAI 兼容 /chat/completions（baseUrl 含 com
   assert.equal(capture.url, 'https://ws.cn-beijing.maas.aliyuncs.com/compatible-mode/v1/chat/completions')
   assert.equal(capture.body.messages[0].content[0].type, 'input_audio')
   assert.deepEqual(capture.body.asr_options, { language: 'auto' })
+})
+
+test('SttChain：已删除的 qwen-chat 显式报未知协议（不静默）', async () => {
+  const chain = new SttChain([{ ...RING, id: 'qwen-chat' }], async () => {
+    throw new Error('不应被调用')
+  })
+  await assert.rejects(
+    () => chain.transcribe({ bytes: new Uint8Array(tinyWav()), format: 'wav', sampleRate: 16000 }),
+    /未知协议/,
+  )
 })
 
 test('SttChain：旧 id openai-chat-audio 仍按 openai-chat 分发（存量配置不破）', async () => {

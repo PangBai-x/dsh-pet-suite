@@ -645,14 +645,14 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **背景**：用户口径——「STT 的配置不要写死，写成输入框填 API 地址，下面下拉可选 OpenAI 兼容（/v1/chat/completions）、Qwen 兼容、DashScope 兼容」；并确认 Qwen 接口是否匹配 `qwen-audio-3.0-asr-flash`。
 
-**结论（协议核对）**：`qwen-audio-3.0-asr-flash` 与 3.1 **同协议**（DashScope `/services/aigc/multimodal-generation/generation`，`input.messages[].content[].input_audio.data` + `parameters.format/sample_rate`）→ 现有 `dashscope-multimodal` 适配器直接匹配，只换模型 id；Qwen 另提供 OpenAI 兼容面 `/compatible-mode/v1/chat/completions`（请求形状同 `openai-chat`）→ 新增协议 `qwen-chat`。
+**结论（协议核对）**：`qwen-audio-3.0-asr-flash` 与 3.1 **同协议**（DashScope `/services/aigc/multimodal-generation/generation`，`input.messages[].content[].input_audio.data` + `parameters.format/sample_rate`）→ 现有 `dashscope-multimodal` 适配器直接匹配，只换模型 id；Qwen 另有 OpenAI 兼容面 `/compatible-mode/v1/chat/completions`（请求形状同 `openai-chat`）→ 直接用 `openai-chat` + compatible-mode 地址覆盖。**曾加过独立 `qwen-chat` 协议，2026-11-25 按用户口径删除**（与 openai-chat 纯重复）。
 
 **改动（`pet-suite/package/`）**：
-- `src/stt.ts`：`STT_PROTOCOLS`（openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions）+ `canonicalSttProtocol()`（旧 `openai-chat-audio` → `openai-chat`，存量配置不破）；`FORMS` 表按协议分发（qwen-chat 复用 `transcribeChatAudio`）；错误标签用归一化 id；docstring 同步 3.0/3.1 协议事实。
+- `src/stt.ts`：`STT_PROTOCOLS`（openai-chat / dashscope-multimodal / whisper-transcriptions）+ `canonicalSttProtocol()`（旧 `openai-chat-audio` → `openai-chat`，存量配置不破）；`FORMS` 表按协议分发；错误标签用归一化 id；docstring 同步 3.0/3.1 协议事实与 qwen-chat 删除原因。
 - `src/config.ts`：`sttChain` 字段补描述/默认值；**全部字段 `.volatile()`**（DSH 设置面只把 volatile 字段暴露成可写表单，也是行配置页拿到 `form` 的前提）；`normalizeConfig` 支持解包 cordis `Volatile` 引用（`{ get() }`），热更新时同一引用读新值。
 - `client/voice.mjs`：注册 `plugins.row.config`（**keyed 槽位用 `key`**：`dsh-pet-suite#pet-suite-core`），新增 STT 配置页：每环 API 地址输入框 + 协议下拉 + 模型 + 凭据名/明文 Key，链可增删/上下移；保存 = `form.mutate([{op:'set', path:['sttChain'], value}], revision)`，状态行显式回执。
 - `src/api.ts`：`/pet/v1/health` 增 `revision`（store.version + volatileBump，非敏感诊断面）——设置页保存后不重启即可观察 +1。
-- `test/stt.test.mjs`：协议枚举/旧 id 归一/qwen-chat 分发/volatile 解包等新增，**106/106 绿**；`tsc` 通过；`node --check client/voice.mjs` 通过。
+- `test/stt.test.mjs`：协议枚举/旧 id 归一/兼容面分发/已删协议显式报错/volatile 解包等，**107/107 绿**；`tsc` 通过；`node --check client/voice.mjs` 通过。
 
 **实机证据（whale home `dsh web`，真浏览器）**：Plugins → dsh-pet-suite → pet-suite-core → 配置，页面渲染两个已存环（MiMo 主 + Qwen 备）；改模型 → 保存 → `health.revision` 0→1，改回 → 2，`profiles/web/cordis.patch.yml` 同步写入（user 段），**全程未重启**。排障踩点：注册用 `id` 会抛错并连带同 mount 的语音按钮消失；无 `.volatile()` 字段时 `form` 为 undefined、按钮全 disabled——已记 DEVELOPMENT §9 #45。
 
