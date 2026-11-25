@@ -554,15 +554,20 @@ window.__ModuleLoader__.load({
 
       // 红线 7：这一段出任何异常都要在页面上显式可见 —— 否则宿主插槽边界
       // 会把它吞成一块空白（2026-11-26 实测：TDZ ReferenceError 就表现为空白）。
-      function CoreFields(props) {
+      function guarded(label, render) {
         try {
-          return CoreFieldsInner(props)
+          return render()
         } catch (error) {
           return h('pre', { style: { margin: 0, padding: 10, fontSize: 11, whiteSpace: 'pre-wrap', color: 'var(--destructive, #d9534f)' } },
-            `必备配置渲染失败：${String(error?.stack || error)}`)
+            `${label}渲染失败：${String(error?.stack || error)}`)
         }
       }
 
+      function CoreFields(props) {
+        return guarded('必备配置', () => CoreFieldsInner(props))
+      }
+
+      /** 必备配置 = 部署面（workspace / preset / 工具白名单 / 管理口令），不含模型。 */
       function CoreFieldsInner({ snapshot, mutate }) {
         const value = snapshot?.value || {}
         const writable = Boolean(snapshot?.writable)
@@ -572,8 +577,6 @@ window.__ModuleLoader__.load({
           workspacePath: value.workspacePath || '',
           agentPreset: value.agentPreset || '',
           toolWhitelist: Array.isArray(value.toolWhitelist) ? value.toolWhitelist.join(', ') : '',
-          chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
-          channelDefaults: value.channelDefaults && typeof value.channelDefaults === 'object' ? value.channelDefaults : {},
           localToken: value.localToken || '',
         }
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
@@ -585,9 +588,53 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['workspacePath'], value: String(base.workspacePath || '').trim() },
               { op: 'set', path: ['agentPreset'], value: String(base.agentPreset || '').trim() },
               { op: 'set', path: ['toolWhitelist'], value: String(base.toolWhitelist || '').split(',').map((s) => s.trim()).filter(Boolean) },
+              { op: 'set', path: ['localToken'], value: String(base.localToken || '').trim() },
+            ]
+            const ok = await mutate(ops, snapshot?.revision)
+            if (ok) { setDraft(null); setStatus('已保存（下一轮生效）') }
+            else setStatus('保存失败：宿主拒绝了这次配置')
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          }
+        }
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            h('div', { style: { flex: 1, minWidth: 260 } }, field('workspace 路径（会话归属 + 沙箱边界）',
+              textInput(base.workspacePath, (v) => patch({ workspacePath: v }), { placeholder: '如 C:/Users/you/Documents/whale-workspace', disabled: !writable }))),
+            h('div', { style: { flex: 1, minWidth: 180 } }, field('agent preset（空 = 部署默认）',
+              textInput(base.agentPreset, (v) => patch({ agentPreset: v }), { placeholder: 'pet-chat', disabled: !writable })))),
+          field('工具白名单（逗号分隔；出厂 memory, attachment, todo）',
+            textInput(base.toolWhitelist, (v) => patch({ toolWhitelist: v }), { placeholder: 'memory, attachment, todo', disabled: !writable })),
+          field('管理级 token（空 = 同机开放；组网/公网必配）',
+            textInput(base.localToken, (v) => patch({ localToken: v }), { password: true, placeholder: '与桌宠/QQ 客户端连接口令一致', disabled: !writable })),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存必备配置'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
+      }
+
+      function ChatModelFields(props) {
+        return guarded('聊天模型', () => ChatModelFieldsInner(props))
+      }
+
+      /** 聊天模型 = 模型链（含深度思考等级）+ 各通道默认（联网/推理）。 */
+      function ChatModelFieldsInner({ snapshot, mutate }) {
+        const value = snapshot?.value || {}
+        const writable = Boolean(snapshot?.writable)
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const base = draft ?? {
+          chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
+          channelDefaults: value.channelDefaults && typeof value.channelDefaults === 'object' ? value.channelDefaults : {},
+        }
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const save = async () => {
+          if (!writable) return
+          setStatus('保存中…')
+          try {
+            const ops = [
               { op: 'set', path: ['chatChain'], value: base.chatChain },
               { op: 'set', path: ['channelDefaults'], value: base.channelDefaults },
-              { op: 'set', path: ['localToken'], value: String(base.localToken || '').trim() },
             ]
             const ok = await mutate(ops, snapshot?.revision)
             if (ok) { setDraft(null); setStatus('已保存（下一轮生效）') }
@@ -637,13 +684,6 @@ window.__ModuleLoader__.load({
         })
 
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-            h('div', { style: { flex: 1, minWidth: 260 } }, field('workspace 路径（会话归属 + 沙箱边界）',
-              textInput(base.workspacePath, (v) => patch({ workspacePath: v }), { placeholder: '如 C:/Users/you/Documents/whale-workspace', disabled: !writable }))),
-            h('div', { style: { flex: 1, minWidth: 180 } }, field('agent preset（空 = 部署默认）',
-              textInput(base.agentPreset, (v) => patch({ agentPreset: v }), { placeholder: 'pet-chat', disabled: !writable })))),
-          field('工具白名单（逗号分隔；出厂 memory, attachment, todo）',
-            textInput(base.toolWhitelist, (v) => patch({ toolWhitelist: v }), { placeholder: 'memory, attachment, todo', disabled: !writable })),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
             h('span', { style: labelStyle }, '聊天模型链（链首 = 档未绑定时的回退；含深度思考等级）'),
             chain.length === 0 ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未配置') : chain,
@@ -654,12 +694,35 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             h('span', { style: labelStyle }, '通道默认（联网搜索 / 推理等级）'),
             channels),
-          field('管理级 token（空 = 同机开放；组网/公网必配）',
-            textInput(base.localToken, (v) => patch({ localToken: v }), { password: true, placeholder: '与桌宠/QQ 客户端连接口令一致', disabled: !writable })),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存必备配置'),
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存模型配置'),
             status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
           !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
+      }
+
+      function TtsFields(props) {
+        return guarded('语音合成', () => TtsFieldsInner(props))
+      }
+
+      /** TTS：组件状态 + 各档语音绑定（真实渠道/音色配置随 M4 的 tts row 落地）。 */
+      function TtsFieldsInner({ overview }) {
+        if (!overview) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
+        const component = (overview.components || []).find((c) => c.id === 'pet-suite-tts')
+        const enabled = Boolean(component?.enabled)
+        const bound = (overview.slots || []).filter((slot) => slot.ttsBinding)
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('div', { style: { fontSize: 12 } },
+            'TTS 组件：',
+            h('span', { style: { color: enabled ? '#2e9e5b' : 'inherit', opacity: enabled ? 1 : 0.6 } }, enabled ? '已启用' : '未启用'),
+            enabled ? null : h('span', { style: { opacity: 0.6 } }, '（在「可选组件」页或插件页启用）')),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            h('span', { style: labelStyle }, '各档语音绑定'),
+            bound.length === 0
+              ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '各档尚未绑定音色')
+              : bound.map((slot) => h('div', { key: slot.id, style: { fontSize: 12 } },
+                `${slot.name || slot.id}：${slot.ttsBinding.voiceId || slot.ttsBinding.channel || '已绑定'}`))),
+          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6, lineHeight: 1.6 } },
+            '渠道 / 音色 / 试听等具体配置随 TTS 组件（M4）落地后出现在这里；当前只有档级绑定的只读视图。'))
       }
 
       function SlotsOverview() {
@@ -791,19 +854,21 @@ window.__ModuleLoader__.load({
         const petEnabled = Boolean((overview?.components || []).find((c) => c.id === 'pet-suite-pet' && c.enabled))
         // 顶部按钮导航 + 下方内容（2026-11-26 用户口径）：默认展开「必备配置」，
         // 点其它按钮切换下面显示哪一块，不再把五块全挤在一页。
+        // 模型相关的三块（聊天模型 / STT / TTS）收进「模型配置」一个页签，进去后再分三个按钮。
         const [active, setActive] = useState('core')
+        const [modelTab, setModelTab] = useState('chat')
         const mutate = (ops, rev) => form.mutate(ops, rev)
         const overviewOf = () => overview
         const sections = [
           {
             id: 'core',
             title: '必备配置',
-            desc: 'workspace、agent preset、工具白名单、聊天模型链（含深度思考）、通道默认、管理口令',
+            desc: 'workspace、agent preset、工具白名单、管理口令',
           },
           {
-            id: 'stt',
-            title: '语音识别（STT）',
-            desc: 'API 地址 + 协议 + 模型 + 凭据；主备链可增删、上下移',
+            id: 'model',
+            title: '模型配置',
+            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）',
           },
           {
             id: 'slots',
@@ -821,9 +886,54 @@ window.__ModuleLoader__.load({
             desc: '连接地址、令牌来源、在线客户端',
           },
         ]
+        const modelTabs = [
+          {
+            id: 'chat',
+            title: '聊天模型',
+            desc: '模型链（链首 = 档未绑定时的回退，含深度思考等级）+ 各通道默认（联网 / 推理）',
+          },
+          {
+            id: 'stt',
+            title: '语音识别（STT）',
+            desc: 'API 地址 + 协议 + 模型 + 凭据；主备链可增删、上下移',
+          },
+          {
+            id: 'tts',
+            title: '语音合成（TTS）',
+            desc: 'TTS 组件状态与各档语音绑定（渠道 / 音色配置随 M4 落地）',
+          },
+        ]
+        const tabButton = (item, isActive, onPick) => h('button', {
+          key: item.id,
+          type: 'button',
+          role: 'tab',
+          'aria-selected': isActive ? 'true' : 'false',
+          title: item.desc,
+          onClick: onPick,
+          style: {
+            cursor: 'pointer', font: 'inherit', fontSize: 12.5, padding: '6px 12px',
+            borderRadius: 8,
+            border: '1px solid ' + (isActive ? 'var(--border, rgba(127,127,127,.55))' : 'transparent'),
+            background: isActive ? 'rgba(127,127,127,.16)' : 'transparent',
+            color: 'inherit', fontWeight: isActive ? 600 : 400,
+            opacity: isActive ? 1 : 0.75,
+          },
+        }, item.title)
+        const modelPanel = (() => {
+          if (modelTab === 'chat') return h(ChatModelFields, { snapshot, mutate })
+          if (modelTab === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
+          return h(TtsFields, { overview: overviewOf() })
+        })()
         const panel = (() => {
           if (active === 'core') return h(CoreFields, { snapshot, mutate })
-          if (active === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
+          if (active === 'model') {
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              h('div', { role: 'tablist', 'aria-label': '模型配置', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                modelTabs.map((tab) => tabButton(tab, tab.id === modelTab, () => setModelTab(tab.id)))),
+              h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6 } },
+                modelTabs.find((tab) => tab.id === modelTab)?.desc || ''),
+              modelPanel)
+          }
           if (active === 'slots') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
               h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
@@ -844,22 +954,7 @@ window.__ModuleLoader__.load({
               display: 'flex', gap: 6, flexWrap: 'wrap',
               borderBottom: '1px solid var(--border, rgba(127,127,127,.25))', paddingBottom: 8,
             },
-          }, sections.map((section) => h('button', {
-            key: section.id,
-            type: 'button',
-            role: 'tab',
-            'aria-selected': section.id === active ? 'true' : 'false',
-            title: section.desc,
-            onClick: () => setActive(section.id),
-            style: {
-              cursor: 'pointer', font: 'inherit', fontSize: 12.5, padding: '6px 12px',
-              borderRadius: 8,
-              border: '1px solid ' + (section.id === active ? 'var(--border, rgba(127,127,127,.55))' : 'transparent'),
-              background: section.id === active ? 'rgba(127,127,127,.16)' : 'transparent',
-              color: 'inherit', fontWeight: section.id === active ? 600 : 400,
-              opacity: section.id === active ? 1 : 0.75,
-            },
-          }, section.title))),
+          }, sections.map((section) => tabButton(section, section.id === active, () => setActive(section.id)))),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6 } }, sections.find((s) => s.id === active)?.desc || '')),
           card(null, panel))
