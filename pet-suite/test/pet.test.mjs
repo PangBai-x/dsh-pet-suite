@@ -37,7 +37,7 @@ test('pet row：注册连接/状态面；clientToken 优先于 core localToken',
   const surface = getPetSurface()
   assert.ok(surface)
   assert.equal(surface.token(), 'pet-token')
-  assert.deepEqual(surface.connection(), { entry: 'pet', tokenConfigured: true, tokenSource: 'pet' })
+  assert.deepEqual(surface.connection(), { entries: ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'], tokenConfigured: true, tokenSource: 'pet' })
   assert.equal(surface.status().ttlSec, 30)
 })
 
@@ -45,14 +45,14 @@ test('pet row：clientToken 为空 → 回退 core localToken（tokenSource=core
   setPetCore(fakeCore({ localToken: 'core-token' }))
   setPetSurface(undefined)
   applyPet(fakeCtx(), { clientToken: { get: () => '' }, presenceTtlSec: { get: () => 60 } })
-  assert.deepEqual(getPetSurface().connection(), { entry: 'pet', tokenConfigured: true, tokenSource: 'core' })
+  assert.deepEqual(getPetSurface().connection(), { entries: ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'], tokenConfigured: true, tokenSource: 'core' })
 })
 
 test('pet row：两处都没配 → tokenSource=none（同机开放语义由 core 决定）', () => {
   setPetCore(fakeCore())
   setPetSurface(undefined)
   applyPet(fakeCtx(), {})
-  assert.deepEqual(getPetSurface().connection(), { entry: 'pet', tokenConfigured: false, tokenSource: 'none' })
+  assert.deepEqual(getPetSurface().connection(), { entries: ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'], tokenConfigured: false, tokenSource: 'none' })
 })
 
 test('pet row：缺 core 硬依赖 → 显式拒绝挂载（D8）', () => {

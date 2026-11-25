@@ -23,7 +23,8 @@ export interface PetSurface {
   /** 桌宠组件自己的连接令牌（空 = 回退 core localToken）。 */
   token(): string
   connection(): {
-    entry: 'pet'
+    /** 桌宠侧四条对话入口（D24：AI 对话/文件识别/截图/看屏）。 */
+    entries: readonly string[]
     tokenConfigured: boolean
     tokenSource: 'pet' | 'core' | 'none'
   }

@@ -656,4 +656,23 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **实机证据（whale home `dsh web`，真浏览器）**：Plugins → dsh-pet-suite → pet-suite-core → 配置，页面渲染两个已存环（MiMo 主 + Qwen 备）；改模型 → 保存 → `health.revision` 0→1，改回 → 2，`profiles/web/cordis.patch.yml` 同步写入（user 段），**全程未重启**。排障踩点：注册用 `id` 会抛错并连带同 mount 的语音按钮消失；无 `.volatile()` 字段时 `form` 为 undefined、按钮全 disabled——已记 DEVELOPMENT §9 #45。
 
+### D44 · 插件组件化 + 设置页（2026-11-26，pet-suite 插件侧，不涉 vendor）
+
+**用户口径（2026-11-26）**：只装一个插件；**core（会话/人格/记忆/STT/附件/API）是硬要求**，其余（桌宠/TTS/QQ/直播）是插件内**可选组件、默认不装/不启用**，按需开。桌宠是独立程序，但**聊天模型配置归 DSH 插件**，桌宠只留「DSH 连接」；桌宠的插件半**只做服务端**（连接/配对/状态），无浏览器半。设置入口注入到 **左下角头像 → 设置 → 左侧「鲸鱼娘」**。**档 = 项目 = 记忆单位**，入口绑档随时换；**组件 ≠ 档**：组件开关**不闸门任何入口**（撤回上一版 `PET_COMPONENT_DISABLED`）。
+
+**改动（`pet-suite/package/`）**：
+- `cordis.patch.yml`：core 启用；新增 `pet-suite-pet / pet-suite-tts / pet-suite-qq / pet-suite-live` 四条 `insert`，**全部 `disabled: true`**。
+- `src/tts.ts|qq.ts|live.ts`：占位行从 throw 改**显式 warn + 惰性返回**（启用不红）；缺 core 仍显式拒绝挂载（D8）。
+- `src/pet.ts`（新，服务端）：`Config`（volatile）= `clientToken`（空 = 回退 core `localToken`）+ `presenceTtlSec`（默认 60）；向 `coreregistry` 注册 `PetSurface{token,connection,status}`；**不闸门任何入口**。
+- `src/coreregistry.ts`：新增 `PetSurface` / `setPetSurface` / `getPetSurface`（API 单前缀 #39 下，pet 路由由 core 转发）。
+- `src/core.ts`：`PetCoreServiceImpl.touchClient/clients`（任意 `/pet/v1` 请求按 `x-pet-client-id`/`-version` 记 lastSeen，TTL 过滤）；`settings.configure({auto:false})` 声明本行有自定义页。
+- `src/api.ts`：鉴权接受 pet token；`GET /pet/v1/pet/connection`、`GET /pet/v1/pet/status`（无 surface → 404 `pet-component-disabled`）；`GET /pet/v1/admin/overview`（档 + 入口绑定 + 档内会话 + 组件启用状态；组件清单「已知 5 行打底 + `loader.entries()` 覆盖」）。
+- `client/voice.mjs`：注册 `settings.section`（**id `pet-suite-settings`**，见下坑）；四段：必备配置（workspacePath/agentPreset/工具白名单/chatChain 含 reasoningEffort/channelDefaults/localToken）、STT（复用 D43 编辑器）、档与入口只读总览、可选组件状态、桌宠连接（地址/令牌来源/在线客户端/复制）。
+- `package.json`：`exports` 加 `./pet`；`dsh.client.inject` 加 `@deepseek-ai/dsh-client-ui-settings`。
+- `test/pet.test.mjs`（新 6 条）：surface 注册/token 优先级/无 token/缺 core 拒绝/Config volatile/overview 汇总。
+
+**排障踩点（已记 DEVELOPMENT §9 #47）**：① 分区 id **不能叫 `pet-suite`**——宿主按插件名预占同名 section 行且无组件，撞 id 后页面渲染成 `data-slot-error` 空壳（**无异常、无日志**，只有导航项）；改 `pet-suite-settings` 即好。② 组件内部渲染异常同样被插槽边界吞成空白 → 各段自带 try/catch 显式报错（红线 7）；本批因此抓到 `CoreFields` 的 TDZ bug（`chain.length` 在 `chain` 初始化前被求值）。③ `loader.entries()` 未必列 disabled 行 → 组件状态面用已知清单打底。
+
+**实机证据（whale home `dsh web`，真浏览器）**：设置 → 鲸鱼娘四段全渲染；可选组件 4 项默认「未启用」；插件页「包含的组件 共 5 个 · 1 运行中 · 4 已停用」，开 `pet` → `overview.components` 翻 true、`/pet/v1/pet/connection` 200（`{entry:'pet',tokenSource:'none'}`）、`/pet/v1/pet/status` 200、设置页「桌宠连接」显示地址/令牌/在线状态；关回默认。插件测试 **113/113 绿**、`tsc` 通过、`node --check client/voice.mjs` 通过。
+
 ### （待续）

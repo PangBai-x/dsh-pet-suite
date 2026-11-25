@@ -736,7 +736,7 @@ window.__ModuleLoader__.load({
         const origin = conn.origin || (typeof location !== 'undefined' ? location.origin : '')
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
           h('div', { style: { fontSize: 12 } },
-            '连接地址：', h('code', null, origin), '　入口：', h('code', null, conn.entry)),
+            '连接地址：', h('code', null, origin), '　入口：', h('code', null, (conn.entries || []).join(' / ') || '—')),
           h('div', { style: { fontSize: 12 } },
             '令牌：', conn.tokenConfigured ? `已配置（来源 ${conn.tokenSource}）` : '未配置（同机开放）'),
           h('div', { style: { fontSize: 12 } },

@@ -13,6 +13,7 @@
 
 import z from '@deepseek-ai/schemastery'
 import { getPetCore, getPetSurface, setPetSurface, type PetSurface } from './coreregistry.js'
+import { PET_ENTRIES } from './model.js'
 import type { HostContext } from './hostservices.js'
 
 export const name = 'dsh-pet-suite-pet'
@@ -66,7 +67,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       const coreToken = core.config().localToken
       const petToken = cfg.clientToken
       return {
-        entry: 'pet',
+        entries: PET_ENTRIES,
         tokenConfigured: Boolean(petToken || coreToken),
         tokenSource: petToken ? 'pet' : coreToken ? 'core' : 'none',
       }
