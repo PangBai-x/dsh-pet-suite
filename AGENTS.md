@@ -11,7 +11,7 @@
 ```
 DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
 桌宠 = 壳（渲染 + 播放 + 触发）
-QQ 官方 Bot + OneBot(NapCat) + B 站直播 = DSH 通道插件（组合包 dsh-pet-suite）
+QQ 官方 Bot + OneBot(SnowLuma) + B 站直播 = DSH 通道插件（组合包 dsh-pet-suite）
 ```
 
 目标体验：桌宠、手机 QQ、DSH Web 背后是同一个人、同一份记忆；群聊/私聊/直播的记忆默认完全隔离。

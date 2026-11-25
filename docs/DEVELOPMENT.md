@@ -26,7 +26,7 @@
 ```
 DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
 桌宠 = 壳（渲染 + 播放 + 触发）
-QQ 官方 Bot + QQ OneBot(NapCat) + B 站直播 = 通道插件
+QQ 官方 Bot + QQ OneBot(SnowLuma) + B 站直播 = 通道插件
 ```
 
 - 交付物是一个 DSH 组合包 **`dsh-pet-suite`**（core / tts / qq / live 四 row + web-tts 独立包），桌宠侧只做"换后端"改造。
@@ -193,7 +193,7 @@ SSE 事件：`token` / `tool` / `done` / `error`。**不提供 nudge 接口**（
 | **M2.3** ✅ **完成（2026-11-23）** | 桌宠 `DshBackend`（HTTP+SSE 换后端，`v4.4.0-whale.2`，14 文件 +746/−8）：`DshProvider` provider 兼容接缝（ChatService._Worker 零改动）+ 开窗拉 DSH 历史（本地只读缓存，红线 6）+ 三窗 provider 注入（主窗/旧窗/快速对话）+ 设置"DSH 连接"区（红线 8，全套治理登记）+ 插件侧删档级联 DSH 会话归档（slots.ts archiveSession） | ✅ 对真实宿主实测：health/会话解析（复用 pet-ai|default）/SSE 流式/人格回复「你好呀，小鲸鱼陪着你～」/历史拉取 4 行入缓存/断线空态显式标注；断流→`DshBackendError` 显式报错（红线 7）；插件 58 测试 + vendor dsh 专项 25 + chat 域回归 + settings 治理门禁全绿；四窗并行结构成立（独立 ChatService/worker，主窗+快速对话共用 pet-ai 会话），逐窗压测随 M3 附件接入一并做；全量回归终值 4 failed / 8619 passed / 16 skipped = 基线 4 条逐一同类零新增（全量进程存在上游 session_store 环境性 flake，拆分跑法与判定见 vendor PR 报告回归表） | ~2 天（实际 ≈ 1 天） |
 | **M3** ✅ **完成（附件 + 语音三端，2026-11-24）** | 附件通道（D30 探针 + D31 插件 + D32 桌宠 `whale.3`）✅；语音 STT 插件侧（D33：§17-23 duet 否决 → `stt.ts` 主备链 + `/pet/v1/stt` + `/voice`）✅；语音桌宠侧（D34：`voice_input.py` 状态机/录音器/控制器 + `send_voice` + F9/F10/F11 裸 F 区热键 + `voice_input` 功能门 + chime 录音静音，`whale.4`）✅；Web 语音按钮（D35：纯 JS 浏览器半 + `/pet/v1/stt` 带 session_id 的 D22 闸门 + 浏览器 cookie 鉴权，插件 95/95 绿 + 真浏览器挂载实测）✅；交互改版（D37/D38，whale.5：F9 录音中取消丢弃、F10/F11 结束录音再发送、录音期气泡常驻、录音上限可调 10–240s 且到上限整段取消；Web 录音中 ✕ 取消 + 到上限整段取消，vendor 28 条 + 插件 98/98）✅；**STT 扩展（D39，2026-11-24：MiMo 官方文档对齐 + Qwen-Audio-3.1-ASR 可选环 `dashscope-multimodal`，插件 102/102）** ✅ | 拖入 txt/pdf/图片均正常（已实测附件端到端）；语音链路三端代码+单测+活宿主透传全通（MiMo key 已送达，账户余额 0 → 402 透出，D36）；**待带窗实机**：真实麦克风录音→转写→填入、热键吞键实测（§17-20），MiMo 识别质量待充值（§17-24）；Qwen 环待 `DASHSCOPE_API_KEY` 活测（§17-30） | 3.5 天 |
 | M4 | tts row + 桌宠播放 + Web 朗读 | 喇叭 2–4s 出声，二次点击 <200ms | 2 天 |
-| M5 | qq row（NapCat + 三模式 + silk + 语音输入 D21 + 群节流 D23） | 手机 QQ 收到文字与语音，失败降级可见；主人语音转写进会话、群语音 untrusted（D21）；群节流/忙线窗口生效（D23） | 3–4 天 |
+| M5 | qq row（SnowLuma + 三模式 + silk + 语音输入 D21 + 群节流 D23） | 手机 QQ 收到文字与语音，失败降级可见；主人语音转写进会话、群语音 untrusted（D21）；群节流/忙线窗口生效（D23） | 3–4 天 |
 | M6 | live row（B 站 ws + 谢礼 + 抽样接话） | 本机直播间实测 | 3–4 天 |
 
 M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）。
@@ -229,7 +229,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 2 | `attachment-local` 接口形状 | ✅ **M3.1 已实测（2026-11-23，D30；探针写通道已于 2026-11-25 审计删除）**：`ctx.attachments.saveImage/saveFile` + user content `{type:'image',attachment}` 引用形状（详见 #38）；M3.2 插件侧与 M3.3 桌宠侧均已完成 | `pet-suite/package/src/wire.ts` + §9 #38 + docs/fork-deltas.md D30-D32 |
 | 3 | 会话历史入口：`session-query-sqlite` vs `session` service | ✅ **M0 实证（2026-11-22）**：`ctx.sessionQuery`（dsh-base 内含 sqlite provider）= 正路：`listSessions` / `readSurface`（当前 model surface，聊天显示用）/ `readTitleSnapshots`（标题折叠）/ `readSession`（全量原始日志）；`sessionController` 是 Host 遥控面（duet 在用），读写两便 | `pet-probe/package/index.js` + DSH docs `subsystems/session-query.zh.md` |
 | 4 | preset 按白名单裁剪工具 | ✅ **M2.2 修订实证（2026-11-23）**：`ctx.tools.restrict({allow})`（scoped 层）——**M1 的"实证"是假阳性**：restrict 对 allow 里宿主未知的工具名会 **throw，整条 restriction 失效 → 全工具面裸奔**（默认白名单 memory/attachment/todo 在探针 profile 一个都不存在，pwsh 全套可见）；M2.2 修复 = 白名单先与 `tools.definitions()` 取交集（`intersectKnownTools` 纯函数），dropped 显式日志，交集为空 = 显式零工具（fail-closed）；生效证据 = request/header `config.tools` 字段缺席 + 模型不再见 pwsh | pet-suite/package/src/agentbind.ts + model.test.mjs + 会话日志 SEQ394 |
-| 5 | SILK 转码（设计稿 D13 顺序：协议端自带 → silk-wasm → Python sidecar） | ⚠️ M5 实测 | NapCat 语音实测，对比成功率与耗时 |
+| 5 | SILK 转码（设计稿 D13 顺序：协议端自带 → silk-wasm → Python sidecar） | ⚠️ M5 实测 | SnowLuma 语音实测（自带转码待验），对比成功率与耗时 |
 | 6 | edge-tts 本机连通性（含代理/VPN） | ⚠️ M4 实测 | 参见上游 `docs/NETWORK-PROXY-AND-VPN-2026-09-22.md` |
 | 7 | 手机浏览器 + Tailscale HTTPS（麦克风/界面可用性/保活） | ⚠️ 部署期实测 | iOS Safari / Android Chrome 实测（设计稿 §17-7、D26） |
 | 8 | 长任务进度回传粒度 | ⚠️ M1.5/M2 实测（M1 未用到 job 机制） | job 机制 + SSE `tool` 事件 |
@@ -250,9 +250,9 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 | 23 | STT duet 转写（协议提取/授权门/喂录音/限流）——**先于 M3 语音实现** | ✅ **M3.3 实测消解（2026-11-23，结论 = 否决）**：连接/授权/PCM 喂流/限流全通，但**用户转写文本永不下行** → duet 环出局，链改 MiMo 主备（事实 #40） | ~~`duet-pkg/`~~ + `tools/duet-stt-probe.mjs` + 设计稿 §17-23 |
 | 24 | STT MiMo 兜底环：官方型号（`mimo-v2.5-asr`）/请求形状/Base64 10MB 上限/价格/中文效果 | ⚠️ **M3 部分实测（2026-11-24）**：官方文档核对（quick-start/usage-guide/audio/Speech-Recognition）——请求体只放 `input_audio.data` + `asr_options.language`（无 `format`），Base64 编码后 ≤10MB，插件已加 4/3 膨胀出网前拦截；key 已存凭据层并全链打通（`ringApiKey` D36），端点受理 `mimo-v2.5-asr` 到计费层 → **402 insufficient_balance**（用户账户无余额）；中文效果/延迟/价格口径待充值后补测 | 活宿主 `/pet/v1/stt` + 设计稿 §17-24 |
 | 25 | 档级模型绑定实现钩子（pre-step 覆盖模型/缓存相互作用） | ✅ **M1 实证（2026-11-23）**：`agent.model.select()` = append `model/selection` 会话事件（持久投影），**下一轮 request header 生效**；档绑模型 → header 换模型（SEQ146）；档无绑定 → 链首回退 chatChain[0]（SEQ159 selection + SEQ172 header 回 glm）；provider 侧模型不存在时显式 404 model_not_found 错误卡（红线 7） | pet-suite/package/src/agentbind.ts + 会话日志（§8 M1 平台事实 5/10） |
-| 26 | QQ 语音接收（NapCat 文件形态/官方 Bot 支持/时长上限） | ⚠️ M5 实测 | NapCat + 官方 Bot 文档实测（设计稿 §17-26） |
+| 26 | QQ 语音接收（SnowLuma 文件形态/官方 Bot 支持/时长上限） | ⚠️ M5 实测 | SnowLuma + 官方 Bot 文档实测（设计稿 §17-26） |
 | 27 | 档级开关/频次执行（工具裁剪/计数持久化/不可用提示） | ✅ **M1 部分实证（2026-11-23）**：`composeToolAllowlist(白名单∩档能力)` 纯函数单测覆盖（imagegen/videogen 随能力开关裁剪）；`agent.ctx.tools.restrict({allow})` 绑定时应用（scoped 层）；频次 gate（cooldown/dailyLimit/双 0=不限）纯函数单测覆盖。**live 频次实测随 M4**（TTS 才有真实用量） | pet-suite/test/model.test.mjs + slots.test.mjs（设计稿 §17-27） |
-| 28 | 群聊节流与忙线抑制（单群窗口/单群上限/指令丢弃） | ⚠️ M5 实测 | NapCat 实测（设计稿 §17-28） |
+| 28 | 群聊节流与忙线抑制（单群窗口/单群上限/指令丢弃） | ⚠️ M5 实测 | SnowLuma 实测（设计稿 §17-28） |
 | 29 | 窗口模型（直播三窗/桌宠三窗并行/私聊自动建会话/换绑切换） | ⚠️ M2/M5 实测 | 实现后按入口实测（设计稿 §17-29） |
 | 30 | Qwen-Audio-3.1-ASR（DashScope 同步端点/响应形状/data URL/端点判定） | ✅ **部分实现（2026-11-24，D39）**：新增 `dashscope-multimodal` 形态——`POST {baseUrl}/services/aigc/multimodal-generation/generation`；`input.messages[].content[].input_audio.data` + `parameters.format/sample_rate`；响应 `output.sentence.text`（兜底 `output.text`）；Bearer `DASHSCOPE_API_KEY`。3.1 页面示例仅公网 URL；同族 Qwen3-ASR 文档明确 Base64 Data URL，本实现按 data URL 发送 → **待 key 活测**；官方页面判定按用户提供的 `platform.qianwenai.com` 文档站（旧"聚合站不可生产"注记作废） | pet-suite/package/src/stt.ts + test/stt.test.mjs + 设计稿 §17-30 |
 | 31 | Web 语音按钮（插槽名/填入机制/secure context/采集质量） | ✅ **M3.4 实证（2026-11-24，D35）**：插槽 `conversation.input.activity`；填入 `inputActions.insertText(text, captureInsertion())`；鉴权 `ctx.connection.requestRejection`；采集 `MediaRecorder→decodeAudioData→OfflineAudioContext 16k→WAV`；**真实麦克风采集质量待带窗实机** | pet-suite client 半 + 设计稿 §17-31 |
