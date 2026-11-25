@@ -701,12 +701,35 @@ window.__ModuleLoader__.load({
         return guarded('聊天模型', () => ChatModelFieldsInner(props))
       }
 
-      /** 聊天模型 = 模型链（含深度思考等级）+ 各通道默认（联网/推理）。 */
+      /** 聊天模型（D49）= 供应商链（只选 DSH 已配置的供应商/模型）+ 各通道默认。
+       *
+       * 地址 / 协议（/v1/chat/completions、/v1/Responses、/v1/messages）/ 密钥
+       * 都在 DSH「设置 → 模型」里配——插件只从宿主 llm 服务拉目录（D49），
+       * 不重复一套连接配置，也不会拼错 provider id。 */
       function ChatModelFieldsInner({ snapshot, mutate }) {
         const value = snapshot?.value || {}
         const writable = Boolean(snapshot?.writable)
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
+        const [catalog, setCatalog] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/models')
+            .then(async (res) => {
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) setCatalog({ status: 'error', message: body?.error?.message || `HTTP ${res.status}` })
+              else {
+                setCatalog({
+                  status: 'ready',
+                  providers: Array.isArray(body?.providers) ? body.providers : [],
+                  reason: body?.reason,
+                })
+              }
+            })
+            .catch((error) => { if (alive) setCatalog({ status: 'error', message: error?.message || '网络错误' }) })
+          return () => { alive = false }
+        }, [])
         const base = draft ?? {
           chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
           channelDefaults: value.channelDefaults && typeof value.channelDefaults === 'object' ? value.channelDefaults : {},
@@ -716,8 +739,11 @@ window.__ModuleLoader__.load({
           if (!writable) return
           setStatus('保存中…')
           try {
+            const clean = base.chatChain
+              .map((item) => ({ provider: String(item.provider || '').trim(), model: String(item.model || '').trim() }))
+              .filter((item) => item.provider && item.model)
             const ops = [
-              { op: 'set', path: ['chatChain'], value: base.chatChain },
+              { op: 'set', path: ['chatChain'], value: clean },
               { op: 'set', path: ['channelDefaults'], value: base.channelDefaults },
             ]
             const ok = await mutate(ops, snapshot?.revision)
@@ -727,32 +753,80 @@ window.__ModuleLoader__.load({
             setStatus(`保存失败：${error?.message || '网络错误'}`)
           }
         }
+        const providers = catalog.providers || []
+        const providerOf = (id) => providers.find((item) => item.id === id)
         const source = base.chatChain
-        const chain = source.map((item, index) => h('div', {
-          key: index, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' },
-        },
-        h('span', { style: { fontSize: 12, opacity: 0.7, width: 34 } }, index === 0 ? '链首' : `#${index + 1}`),
-        h('div', { style: { flex: 1, minWidth: 140 } }, textInput(item.provider, (v) => {
-          const next = chain.slice(); next[index] = { ...item, provider: v }; patch({ chatChain: next })
-        }, { placeholder: 'provider', disabled: !writable })),
-        h('div', { style: { flex: 1, minWidth: 160 } }, textInput(item.model, (v) => {
-          const next = chain.slice(); next[index] = { ...item, model: v }; patch({ chatChain: next })
-        }, { placeholder: 'model', disabled: !writable })),
-        h('div', { style: { width: 120 } }, selectInput(item.reasoningEffort || 'default', REASONING_MODES, (v) => {
-          const next = chain.slice(); next[index] = { ...item, reasoningEffort: v }; patch({ chatChain: next })
-        }, !writable)),
-        h('button', {
-          type: 'button', style: buttonStyle, disabled: !writable || index === 0,
-          onClick: () => { const next = chain.slice(); const [x] = next.splice(index, 1); next.splice(index - 1, 0, x); patch({ chatChain: next }) },
-        }, '↑'),
-        h('button', {
-          type: 'button', style: buttonStyle, disabled: !writable || index === source.length - 1,
-          onClick: () => { const next = chain.slice(); const [x] = next.splice(index, 1); next.splice(index + 1, 0, x); patch({ chatChain: next }) },
-        }, '↓'),
-        h('button', {
-          type: 'button', style: buttonStyle, disabled: !writable,
-          onClick: () => patch({ chatChain: chain.filter((_, i) => i !== index) }),
-        }, '删除')))
+        const chain = source.map((item, index) => {
+          const entry = providerOf(item.provider)
+          const models = entry?.models || []
+          const modelKnown = models.some((model) => model.id === item.model)
+          const providerKnown = Boolean(entry)
+          const note = catalog.status === 'error'
+            ? `模型目录读取失败：${catalog.message}（下面按手填处理）`
+            : entry?.error
+              ? `该供应商的模型列表读取失败：${entry.error}（模型可手填）`
+              : ''
+          return h('div', {
+            key: index,
+            style: {
+              border: '1px solid var(--border, rgba(127,127,127,.35))',
+              borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（链首）' : ''}`),
+            h('span', { style: { flex: 1 } }),
+            h('button', { type: 'button', style: buttonStyle, disabled: !writable || index === 0, onClick: () => {
+              // 注意：必须从 source（数据）派生，chain 是本轮渲染出来的 VNode 数组
+              const next = source.slice(); const [x] = next.splice(index, 1); next.splice(index - 1, 0, x); patch({ chatChain: next })
+            }, title: '上移' }, '↑'),
+            h('button', { type: 'button', style: buttonStyle, disabled: !writable || index === source.length - 1, onClick: () => {
+              const next = source.slice(); const [x] = next.splice(index, 1); next.splice(index + 1, 0, x); patch({ chatChain: next })
+            }, title: '下移' }, '↓'),
+            h('button', { type: 'button', style: buttonStyle, disabled: !writable, onClick: () => {
+              patch({ chatChain: source.filter((_, i) => i !== index) })
+            }, title: '删除这个供应商' }, '删除')),
+          // 供应商：目录可用 = 下拉（当前值不在目录里也保留，不丢存量配置）；
+          // 目录不可用 = 手填，绝不把用户堵死。
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '供应商'),
+            providers.length > 0
+              ? h('select', {
+                style: inputStyle, value: item.provider, disabled: !writable,
+                onChange: (event) => {
+                  const next = source.slice()
+                  next[index] = { ...item, provider: event.target.value, model: '' }
+                  patch({ chatChain: next })
+                },
+              }, [
+                ...(providerKnown ? [] : [h('option', { key: '__current', value: item.provider, style: optionStyle },
+                  item.provider ? `${item.provider}（不在 DSH 目录里）` : '（请选择供应商）')]),
+                ...providers.map((provider) => h('option', { key: provider.id, value: provider.id, style: optionStyle },
+                  provider.name && provider.name !== provider.id ? `${provider.name}（${provider.id}）` : provider.id)),
+              ])
+              : textInput(item.provider, (v) => {
+                const next = source.slice(); next[index] = { ...item, provider: v }; patch({ chatChain: next })
+              }, { placeholder: 'provider（如 apiling）', disabled: !writable })),
+          // 模型：该供应商的目录里有就下拉；没有/读取失败就手填。
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '模型'),
+            models.length > 0
+              ? h('select', {
+                style: inputStyle, value: item.model, disabled: !writable,
+                onChange: (event) => {
+                  const next = source.slice(); next[index] = { ...item, model: event.target.value }; patch({ chatChain: next })
+                },
+              }, [
+                ...(modelKnown ? [] : [h('option', { key: '__current', value: item.model, style: optionStyle },
+                  item.model ? `${item.model}（不在目录里）` : '（请选择模型）')]),
+                ...models.map((model) => h('option', { key: model.id, value: model.id, style: optionStyle },
+                  model.name && model.name !== model.id ? `${model.name}（${model.id}）` : model.id)),
+              ])
+              : textInput(item.model, (v) => {
+                const next = source.slice(); next[index] = { ...item, model: v }; patch({ chatChain: next })
+              }, { placeholder: 'model（如 glm-5.3-flash）', disabled: !writable })),
+          note ? h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, note) : null)
+        })
 
         const channels = CHANNELS.map((channel) => {
           const knob = base.channelDefaults?.[channel.id] || { search: 'auto', reasoning: 'default' }
@@ -768,13 +842,34 @@ window.__ModuleLoader__.load({
         })
 
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
+            '链首 = 档未绑定模型时的回退，其余按顺序兜底。供应商与模型从 DSH 已配置的模型里选；'
+            + 'API 地址、协议（/v1/chat/completions、/v1/Responses、/v1/messages）和密钥在 '
+            + 'DSH「设置 → 模型 → 添加自定义供应商」里配。推理等级不在这里设，见下面的「通道默认」。'),
+          catalog.status === 'loading'
+            ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '模型目录读取中…')
+            : null,
+          catalog.status === 'ready' && catalog.reason
+            ? h('span', { style: { fontSize: 12, color: 'var(--destructive, #d9534f)' } }, catalog.reason)
+            : null,
+          catalog.status === 'ready' && providers.length === 0 && !catalog.reason
+            ? h('span', { style: { fontSize: 12, opacity: 0.7 } }, 'DSH 还没有配置任何模型供应商（去「设置 → 模型」添加）。')
+            : null,
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-            h('span', { style: labelStyle }, '聊天模型链（链首 = 档未绑定时的回退；含深度思考等级）'),
-            chain.length === 0 ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未配置') : chain,
+            chain.length === 0 ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '未配置（回退到 DSH 的默认模型）') : chain,
             h('button', {
               type: 'button', style: buttonStyle, disabled: !writable,
-              onClick: () => patch({ chatChain: [...chain, { provider: '', model: '', reasoningEffort: 'default' }] }),
-            }, '＋ 添加模型环')),
+              onClick: () => {
+                const first = providers.find((provider) => (provider.models || []).length > 0) || providers[0]
+                patch({
+                  // 从 source（数据）追加——chain 是本轮渲染的 VNode 数组，追加它会存进配置
+                  chatChain: [...source, {
+                    provider: first?.id || '',
+                    model: first?.models?.[0]?.id || '',
+                  }],
+                })
+              },
+            }, '＋ 添加供应商')),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             h('span', { style: labelStyle }, '通道默认（联网搜索 / 推理等级）'),
             channels),
@@ -974,7 +1069,7 @@ window.__ModuleLoader__.load({
           {
             id: 'chat',
             title: '聊天模型',
-            desc: '模型链（链首 = 档未绑定时的回退，含深度思考等级）+ 各通道默认（联网 / 推理）',
+            desc: '供应商链（链首 = 档未绑定时的回退，从 DSH 已配置的模型里选）+ 各通道默认（联网 / 推理）',
           },
           {
             id: 'stt',

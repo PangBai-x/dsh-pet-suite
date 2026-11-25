@@ -18,7 +18,8 @@
           - todo
         chatChain:
           # D20 链首默认：档未绑模型时回退到这里（部署方按可用供应商改写）
-          - { provider: apiling, model: glm-5.3-flash, reasoningEffort: low }
+          # D49：环级不再设推理等级（按通道配，见 channelDefaults）
+          - { provider: apiling, model: glm-5.3-flash }
         sttChain: []
         channelDefaults:
           pet: { search: auto, reasoning: default }

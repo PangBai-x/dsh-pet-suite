@@ -40,3 +40,23 @@ test('每个 <select> 都用 inputStyle（同一套明暗配色，不另起一�
     assert.match(tag, /style:\s*inputStyle/, `select 未共用 inputStyle —— ${tag.replace(/\s+/g, ' ')}`)
   }
 })
+
+test('聊天模型区块：供应商/模型下拉存在且从宿主模型目录取数（D49）', () => {
+  assert.match(source, /fetch\('\/pet\/v1\/admin\/models'\)/, '必须从 /pet/v1/admin/models 拉供应商目录')
+  // 环里不再有推理等级（D49：推理等级按通道配）
+  assert.doesNotMatch(source, /item\.reasoningEffort/, '环级推理等级已删除')
+  // 供应商/模型下拉都要带 optionStyle（下面的全局护栏也覆盖，这里锁住"确实用了下拉"）
+  const chat = source.slice(source.indexOf('function ChatModelFieldsInner'), source.indexOf('function TtsFields'))
+  assert.ok((chat.match(/h\('select'/g) || []).length >= 2, '聊天模型环至少有两个下拉（供应商 + 模型）')
+  assert.match(chat, /style: optionStyle/, '下拉选项必须带 optionStyle')
+})
+
+test('聊天模型环的增删改排序必须从数据（source）派生，不能从渲染结果（chain）派生', () => {
+  // 2026-11-26 实测坑：`chain` 是 map 出来的 VNode 数组，拿它 splice/filter 再
+  // 写回配置，会把 VNode 存进 chatChain（provider/model 全变 undefined，保存后
+  // 整条链被清空）。所有写操作必须用 source = base.chatChain。
+  const chat = source.slice(source.indexOf('function ChatModelFieldsInner'), source.indexOf('function TtsFields'))
+  assert.doesNotMatch(chat, /chain\.slice\(\)/, '禁止对 VNode 数组 chain 做 slice')
+  assert.doesNotMatch(chat, /\[\.\.\.chain/, '禁止把 VNode 数组 chain 展开进配置')
+  assert.match(chat, /source\.slice\(\)/, '排序必须从 source 派生')
+})

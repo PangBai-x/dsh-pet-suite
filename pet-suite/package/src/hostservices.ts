@@ -135,6 +135,28 @@ export interface ConnectionLike {
   requestRejection?(request: { readonly headers: import('node:http').IncomingHttpHeaders }): 401 | 403 | undefined
 }
 
+// ── llm（D49 聊天模型目录：设置页只选供应商/模型，不配地址与密钥） ──────────
+
+export interface LlmProviderInfoLike {
+  /** provider 路由键（agent.model.select 的 provider）。 */
+  id: string
+  /** 人读名（下拉标签）。 */
+  name?: string
+}
+
+export interface LlmModelInfoLike {
+  id: string
+  name?: string
+  description?: string
+}
+
+/** 宿主 llm 服务的只读面（ctx.get('llm') 宽容读取，不进 inject——缺它不拒绝挂载）。 */
+export interface LlmServiceLike {
+  listProviders(): readonly LlmProviderInfoLike[]
+  /** 可能触网（适配器的模型发现）；调用方必须加超时并降级。 */
+  listModels(provider: string): Promise<readonly LlmModelInfoLike[]>
+}
+
 /** cordis Context 的最小面（运行时服务全部经 ctx.get 宽容读取或 inject）。 */
 export interface HostContext extends Context {
   sessionController?: SessionControllerLike

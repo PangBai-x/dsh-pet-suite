@@ -27,8 +27,9 @@ export interface AgentBindDeps {
   /** 全局配置修订号：任何档/绑定/白名单变更 +1。 */
   revision(): number
   toolWhitelist(): readonly string[]
-  /** D20 链首默认（chatChain[0]）：档未绑模型时回退，避免会话残留上档记录模型。 */
-  chainDefault?(): { provider: string; model: string; reasoningEffort?: 'default' | 'low' | 'medium' | 'high' } | undefined
+  /** D20 链首默认（chatChain[0]）：档未绑模型时回退，避免会话残留上档记录模型。
+   *  D49：链环不再带推理等级（按通道配），档级绑定仍可带。 */
+  chainDefault?(): { provider: string; model: string } | undefined
   /** 显式日志（红线 7：绑定失败绝不静默）。 */
   log?(level: 'info' | 'warn' | 'error', message: string): void
 }
@@ -163,10 +164,10 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
   try {
     if (target) {
       const selection = { provider: target.provider, model: target.model }
+      // D49：推理等级只在**档级绑定**上可能带（链环已无该字段）
+      const effort = (target as { reasoningEffort?: 'default' | 'low' | 'medium' | 'high' }).reasoningEffort
       agent.model.select(
-        target.reasoningEffort && target.reasoningEffort !== 'default'
-          ? { ...selection, reasoningEffort: target.reasoningEffort }
-          : selection,
+        effort && effort !== 'default' ? { ...selection, reasoningEffort: effort } : selection,
       )
       deps.log?.('info', `[pet-suite] 模型已绑定 ${target.provider}/${target.model}${slot.chatModel ? '（档绑定）' : '（链首回退）'}（session=${sessionId}）`)
     }

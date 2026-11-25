@@ -719,4 +719,46 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **测试**：`node --test pet-suite/test/` **121/121 绿**（新增本地环 5 条：语言映射/16k 校验、未装显式报错、本地命中不走网络、本地失败降级云端、全链失败聚合）；`tsc` 通过。
 
+### D47 · 语音「开始录音」双击确认（2026-11-26，vendor `v4.4.0-whale.9`）
+
+**用户口径**：录音热键改成按两下，避免误触；范围 = **只有开始录音**（录音中取消、F10 发送、F11 截图发送仍单击立即执行）。
+
+**改动**：
+- `pet/voice_input.py`：`VoiceInputController` 新增 `confirm_window_ms`（默认 `CONFIRM_WINDOW_MS=600`）与可注入 `clock`；`on_record_toggle()` 在 `IDLE` 态先过 `_confirm_record_press()`——首击记时间戳 + `_emit_notice("再按一次录音键开始录音（防误触）")`、状态机不动；窗口内第二击放行；超时后再按算新的首击。`on_send` / `on_capture_send` 清掉待确认状态。`confirm_window_ms<=0` = 旧行为（单击即录，测试与兼容用）。
+- `pet/hotkeys.py` **未改**：回调本来就在事件循环里跑，且 F10/F11 不需要确认。
+
+**测试**：`tests/test_voice_input.py` 新增 5 条（首击不开录且不创建录音器 / 窗口内二击开录 / 超时后二击不算确认 / 录音中单击取消 / 发送键清掉待确认 / 关闭确认 = 旧行为），既有 3 条单按流程用例改为「按两下」（生产语义），`_make_controller` 默认 `confirm_window_ms=0` 让其余流程用例逐位不变。**33/33 绿**。
+
+### D48 · 全屏时鼠标穿透 + 不出现在截屏/录屏（2026-11-26，vendor `v4.4.0-whale.9`）
+
+**用户口径**：像 Coopanion 一样可以设置全屏环境时鼠标穿透或自动隐藏；可设置不出现在截屏和录屏里，**不要影响直播的窗口捕捉**（追认：允许同时开、只警告）。
+
+**改动**：
+- `pet/config.py`：新增 `fullscreen_passthrough`（默认 False）、`hide_from_capture`（默认 False）；reload 白名单 + `_bool_or_default` 归一同步。
+- `pet/platform_win.py`：新增 `_set_windows_display_affinity(hwnd, on, user32=None)`（`WDA_EXCLUDEFROMCAPTURE=0x11` / `WDA_NONE`，argtypes 声明，失败返回 False）。
+- `pet/window_screen.py`：`on_fullscreen_changed` 增加穿透分支（**穿透优先于隐藏**，进入/退出都重算有效穿透）；新增 `set_fullscreen_passthrough` / `set_hide_from_capture` / `apply_capture_exclusion`；`watch_required` 把新键算进「需要全屏探测」。
+- `pet/window.py`：构造期读两键 + `_auto_fullscreen_passthrough`；`_apply_effective_mouse_through` 三合一复合；`showEvent` 重放捕获排除（`_apply_capture_exclusion`）；`refresh_pet_settings` 读新键；两个 `set_*` 兼容委托。
+- `pet/overlay_window.py`：`hide_from_capture` 属性 + `showEvent` 重放（Windows 分支）。
+- `pet/overlay_shell.py`：`_apply_window_capabilities` 读两键、watcher 门把穿透算进去；`_apply_host_window_caps` 逐窗下发捕获排除 + 穿透复合；`_on_fullscreen_changed` 穿透分支（不隐藏、只置穿透，退出清除）。
+- `pet/settings_pet_controls.py`：两个 `ToggleSwitch` + 三段文案（穿透说明 / 捕获排除说明 / **与直播捕获共存的红字警告**）+ `OVERLAY_WINDOW_SCOPE_IDS` 补两键。
+- `pet/modern_settings_dialog.py`：窗口与系统组插两行（**在光标穿透之前**，保住组末两行断言）+ claim + `_write_config` 写回。
+
+**测试**：新增 `tests/test_window_privacy.py` 9 条（API 调用形状/失败不抛、showEvent 重放、穿透优先不隐藏、退出恢复、隐藏模式不受影响、运行期开穿透、`set_*` 持久化与立即生效）；同步 `test_config_schema.py` 两份快照、`test_settings_compat_layering.py` 行集合与「搜组标题」用例（警告文案也含「直播捕获」，改为遍历到捕获行）、`test_architecture.py` 行数预算 2636→2647。
+
+**风险（写进设置行）**：捕获排除无法只排除截图工具——OBS 窗口捕获同样看不到桌宠。
+
+### D49 · 聊天模型配置供应商化（2026-11-26，pet-suite 插件侧）
+
+**用户口径**：插件里聊天模型配置有问题——应该和 STT 一样是「添加供应商」；模型那里不用设推理等级（下面的通道可以配）。追问后确认：**供应商与模型都从 DSH 的模型配置里拉**（地址/协议/密钥属于 DSH 模型页，DSH 原生就是「一个地址 + 三种协议」）。
+
+**改动**：
+- `src/hostservices.ts`：新增 `LlmServiceLike`（`listProviders()` / `listModels(provider)`）。
+- `src/api.ts`：新增 `GET /pet/v1/admin/models`（统一鉴权闸门之后）→ `buildModels(ctx)`：`ctx.get('llm')` 宽容读取；`listProviders()` 同步、逐供应商 `listModels()` 异步 + **4s 超时**；单供应商失败只标 `error`；缺 llm = `ok:false` + 原因（不拒绝挂载）。
+- `src/config.ts`：`chatChain` 元素收敛为 `{provider, model}`；`normalizeConfig` 忽略存量 `reasoningEffort`，并丢弃 provider/model 为空的环。
+- `src/agentbind.ts`：`chainDefault` 类型去掉 effort；档级绑定仍可带（D20 不变）。
+- `client/voice.mjs`：`ChatModelFieldsInner` 重写为环卡片（供应商下拉 + 模型下拉 + ↑↓/删除 + 「＋ 添加供应商」），当前值不在目录里时保留为一项（不丢存量配置）；目录读取失败退化为手填；**环级推理等级删除**；「通道默认（联网/推理）」保留；页头说明地址/协议/密钥在 DSH「设置 → 模型」。
+- 配置：`cordis.patch.yml` 出厂链去掉 effort；本机 whale profile patch 同步去掉 `reasoningEffort: low`（推理等级改由通道默认表达，默认值等价）。
+
+**测试**：新增 `test/models.test.mjs` 5 条（目录正常/缺 llm/单供应商失败/目录抛异常/忽略存量 effort）；`client-ui.test.mjs` 增 1 条静态护栏（必须拉 `/pet/v1/admin/models`、环里不得再出现 `item.reasoningEffort`、聊天块至少两个带 `optionStyle` 的下拉）。**128/128 绿**。
+
 ### （待续）

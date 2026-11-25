@@ -39,7 +39,9 @@ export interface CoreConfig {
   agentPreset: string
   /** 红线 5：工具白名单，出厂只有 memory/attachment/todo。 */
   toolWhitelist: string[]
-  /** D20：聊天 provider 链（有序，链首 = 默认）。元素 = {provider, model}。 */
+  /** D20：聊天 provider 链（有序，链首 = 默认）。元素 = {provider, model}。
+   *  D49（2026-11-26）：环级不再设推理等级——推理等级按通道配（channelDefaults），
+   *  地址/协议/密钥归 DSH「设置 → 模型」。 */
   chatChain: ModelBinding[]
   /** D20：STT 供应商链（有序，不随档）。2026-11-25 起协议与地址全部可配：
    *  openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions；
@@ -60,10 +62,10 @@ export const ConfigSchema = z.object({
   toolWhitelist: z.array(z.string()).default(['memory', 'attachment', 'todo']).volatile(),
   chatChain: z
     .array(
+      // D49：只留 provider + model（推理等级归 channelDefaults，见下）
       z.object({
         provider: z.string(),
         model: z.string(),
-        reasoningEffort: z.union(REASONING_EFFORTS).default('default'),
       }),
     )
     .default([])
@@ -126,8 +128,12 @@ export function normalizeConfig(raw: unknown): CoreConfig {
     toolWhitelist: Array.isArray(toolWhitelist) ? toolWhitelist.map(String) : ['memory', 'attachment', 'todo'],
     chatChain: Array.isArray(chatChain)
       ? (chatChain as Array<Partial<ModelBinding>>)
-          .filter((c) => c && typeof c === 'object' && typeof c.provider === 'string' && typeof c.model === 'string')
-          .map((c) => ({ provider: c.provider!, model: c.model!, ...(c.reasoningEffort ? { reasoningEffort: c.reasoningEffort } : {}) }))
+          // 空 provider/model 的环不可用（与设置页保存口径一致），读取时直接丢弃
+          .filter((c) => c && typeof c === 'object'
+            && typeof c.provider === 'string' && c.provider.trim()
+            && typeof c.model === 'string' && c.model.trim())
+          // D49：环级 reasoningEffort 已废弃——存量配置里的该字段直接忽略（不迁移）
+          .map((c) => ({ provider: c.provider!, model: c.model! }))
       : [],
     // sttChain：M3.3 新形状 = 环对象；M1 占位遗留的字符串环当未配置处理（无环参数不可用）
     sttChain: Array.isArray(sttChain)

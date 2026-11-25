@@ -47,7 +47,7 @@ import { entryOfSessionFromStore } from './commands.js'
 import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
 import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
-import type { AttachmentsServiceLike, ConnectionLike, HostContext, WebServerLike } from './hostservices.js'
+import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
 import { PET_ENTRIES } from './model.js'
 
@@ -158,12 +158,87 @@ function sendError(res: import('node:http').ServerResponse, status: number, code
   sendJson(res, status, { ok: false, error: { code, message } })
 }
 
-function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
+function withTimeout<T>(promise: Promise<T>, label: string, timeoutMs = QUERY_TIMEOUT_MS): Promise<T> {
   let timer: NodeJS.Timeout | undefined
   const timeout = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error(`${label} 超时（${QUERY_TIMEOUT_MS}ms）`)), QUERY_TIMEOUT_MS)
+    timer = setTimeout(() => reject(new Error(`${label} 超时（${timeoutMs}ms）`)), timeoutMs)
   })
   return Promise.race([promise, timeout]).finally(() => clearTimeout(timer))
+}
+
+/** D49：模型目录超时。listModels 可能触网（适配器做模型发现），超时后该供应商
+ *  降级为「手填」，不阻塞整个设置页。 */
+const MODEL_CATALOG_TIMEOUT_MS = 4_000
+
+export interface ModelsCatalogProvider {
+  id: string
+  name: string
+  models: Array<{ id: string; name: string }>
+  /** 该供应商枚举失败的原因（不影响其它供应商）。 */
+  error?: string
+}
+
+export interface ModelsCatalog {
+  ok: boolean
+  providers: ModelsCatalogProvider[]
+  /** ok=false 时的人读原因（缺 llm 服务等）。 */
+  reason?: string
+}
+
+/**
+ * D49（2026-11-26）：聊天模型的供应商/模型目录。
+ *
+ * **只读**：地址、协议（chat/completions、Responses、messages）、密钥全部在
+ * DSH「设置 → 模型」里配；插件只负责从中选 provider + model（D20 的链与档级绑定）。
+ * llm 服务经 ``ctx.get`` 宽容读取——缺失时返回 ok=false，绝不因此拒绝挂载。
+ */
+export async function buildModels(
+  ctx: HostContext,
+  timeoutMs = MODEL_CATALOG_TIMEOUT_MS,
+): Promise<ModelsCatalog> {
+  const llm = getService(ctx, 'llm') as LlmServiceLike | undefined
+  if (!llm || typeof llm.listProviders !== 'function') {
+    return { ok: false, providers: [], reason: '宿主没有可用的 llm 服务，模型目录不可读（可在下方手填）' }
+  }
+  let providers: readonly { id?: unknown; name?: unknown }[]
+  try {
+    providers = llm.listProviders() ?? []
+  } catch (error) {
+    return {
+      ok: false,
+      providers: [],
+      reason: `读取供应商目录失败：${error instanceof Error ? error.message : String(error)}（可在下方手填）`,
+    }
+  }
+  const rows = await Promise.all(
+    providers
+      .filter((item) => typeof item?.id === 'string' && item.id)
+      .map(async (item): Promise<ModelsCatalogProvider> => {
+        const id = String(item.id)
+        const name = typeof item.name === 'string' && item.name ? item.name : id
+        if (typeof llm.listModels !== 'function') {
+          return { id, name, models: [], error: '宿主不支持模型枚举' }
+        }
+        try {
+          const models = await withTimeout(Promise.resolve(llm.listModels(id)), `模型目录 ${id}`, timeoutMs)
+          return {
+            id,
+            name,
+            models: (models ?? [])
+              .filter((model) => typeof model?.id === 'string' && model.id)
+              .map((model) => ({ id: String(model.id), name: model.name || String(model.id) })),
+          }
+        } catch (error) {
+          return {
+            id,
+            name,
+            models: [],
+            error: error instanceof Error ? error.message : String(error),
+          }
+        }
+      }),
+  )
+  return { ok: true, providers: rows }
 }
 
 async function sessionQueryOf(ctx: HostContext): Promise<{ listSessions: unknown; readSurface: (id: string) => Promise<unknown> } | null> {
@@ -260,6 +335,12 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     // ── D44 档与入口只读总览（设置 → 鲸鱼娘）──────────────────────────────
     if (req.method === 'GET' && normalized === '/pet/v1/admin/overview') {
       return sendJson(res, 200, { ok: true, ...buildOverview(ctx, deps), time: Date.now() })
+    }
+
+    // ── D49 聊天模型目录（供应商/模型下拉；地址与协议在 DSH 设置 → 模型）──
+    if (req.method === 'GET' && normalized === '/pet/v1/admin/models') {
+      const catalog = await buildModels(ctx)
+      return sendJson(res, 200, { ...catalog, time: Date.now() })
     }
 
     // POST /pet/v1/sessions —— (入口,档) 映射；D22：未绑定档显式不可用
