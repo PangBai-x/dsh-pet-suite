@@ -22,6 +22,9 @@ prime-memory-pkg/
 # 运行期产物
 *.log
 
+# 助手工作目录（计划/草稿，不入库）
+.zcode/
+
 # 系统杂项
 Thumbs.db
 .DS_Store
