@@ -1,8 +1,10 @@
 # dsh-pet-suite（core row，M1）
 
 鲸鱼娘 × DSH 多通道组合包。本包 M1 交付 **core row**（根行）：会话映射、人格档（D22）、
-档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。tts/qq/live 子行随 M4/M5/M6
-以子路径导出（`./tts` `./qq` `./live`，当前为显式"未实现"桩）。
+档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
+`openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
+内容哈希缓存、档级 D22 闸门；配置页 = Plugins → dsh-pet-suite → pet-suite-tts。
+qq/live 仍为显式"未实现"桩（M5/M6）。
 
 设计权威：[docs/DSH原生人格与多通道-设计稿-v1.0.md](../../docs/DSH原生人格与多通道-设计稿-v1.0.md)；
 开发入口：[docs/DEVELOPMENT.md](../../docs/DEVELOPMENT.md)（§8 有 M1 平台事实 10 条，改代码前必读）。
@@ -89,7 +91,7 @@ SSE 事件：`token` `{text}` / `tool` `{phase:call|result, name?, callId, argum
 
 - L2/L3 记忆只读（蒸馏写入 = M1.5）；设置页 UI 部分落地（2026-11-25：STT 链配置页已做，
   D43；其余键仍靠 profile patch + 命令 + debug API，随 M1.5 补齐）
-- TTS 绑定（D20 数据面已就位）live 验测随 M4（tts row 落地才有真实链路）
+- TTS：合成链路与缓存已落地（D53）；档级 ttsBinding 的"渠道+音色"选择 UI 随 M4 收尾补齐
 - 删档清映射/频次/绑定/档记忆；**DSH 会话日志暂保留在工作区**（会话清理随 M2 接入）
 - 工具白名单与宿主工具名取交集（M2.2 修复）：探针 profile 下交集为空 = **显式零工具**；
   `memory/attachment` 在宿主非工具（记忆=注入面、附件=M3 接口），真实工具名对准随 M1.5/M3

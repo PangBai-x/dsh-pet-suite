@@ -589,6 +589,161 @@ window.__ModuleLoader__.load({
         // keyed 槽位用 `key`（不是 id）：<包名>#<row id>
         key: 'dsh-pet-suite#pet-suite-core',
       }, SttConfigPage))
+      // ── 插件配置页：语音合成（TTS，M4 / D53）─────────────────────────────
+      // 用户口径（2026-11-27）：「语音设置项里为什么还有 tts 的配置」→ TTS 的
+      // 供应商/凭据/音色配置搬到 DSH 这里（红线 8）；桌宠只保留本地兜底。
+      const TTS_PROTOCOLS = [
+        { id: 'openai-speech', label: 'OpenAI 兼容（/audio/speech）', base: 'https://api.openai.com/v1', model: 'tts-1', voice: 'alloy' },
+      ]
+      const EMPTY_TTS_RING = { id: 'openai-speech', baseUrl: '', model: 'tts-1', voice: 'alloy', speed: 1, apiKeyEnv: '', apiKey: '' }
+
+      function normalizeTtsRing(ring) {
+        const protocol = TTS_PROTOCOLS.find((p) => p.id === (ring?.id || 'openai-speech')) || TTS_PROTOCOLS[0]
+        return {
+          id: protocol.id,
+          baseUrl: String(ring?.baseUrl ?? protocol.base ?? ''),
+          model: String(ring?.model ?? protocol.model ?? ''),
+          voice: String(ring?.voice ?? protocol.voice ?? ''),
+          speed: Number(ring?.speed ?? 1) || 1,
+          apiKeyEnv: String(ring?.apiKeyEnv ?? ''),
+          apiKey: String(ring?.apiKey ?? ''),
+        }
+      }
+
+      function TtsConfigPage({ view, form }) {
+        const snapshot = form?.state
+        const saved = Array.isArray(snapshot?.value?.ttsChain) ? snapshot.value.ttsChain : []
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const [saving, setSaving] = useState(false)
+        if (view === 'summary') {
+          return h('span', null, '语音合成：供应商链（OpenAI 兼容 /audio/speech），按顺序兜底；桌宠/QQ/Web 共用这一份配置')
+        }
+        const rings = draft ?? saved.map(normalizeTtsRing)
+        const writable = Boolean(snapshot?.writable) && !saving
+        const update = (index, patch) => {
+          setStatus('')
+          setDraft(rings.map((ring, i) => (i === index ? { ...ring, ...patch } : ring)))
+        }
+        const move = (index, delta) => {
+          const target = index + delta
+          if (target < 0 || target >= rings.length) return
+          const next = rings.slice()
+          const [item] = next.splice(index, 1)
+          next.splice(target, 0, item)
+          setStatus('')
+          setDraft(next)
+        }
+        const remove = (index) => {
+          setStatus('')
+          setDraft(rings.filter((_, i) => i !== index))
+        }
+        const add = () => {
+          setStatus('')
+          setDraft([...rings, { ...EMPTY_TTS_RING }])
+        }
+        const save = async () => {
+          if (!form || !writable) return
+          const clean = rings
+            .map((ring) => {
+              const normalized = normalizeTtsRing(ring)
+              return {
+                id: normalized.id,
+                baseUrl: String(ring.baseUrl || '').trim(),
+                model: String(ring.model || '').trim(),
+                voice: String(ring.voice || '').trim(),
+                speed: Number(ring.speed) || 1,
+                apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
+                apiKey: String(ring.apiKey || '').trim(),
+              }
+            })
+            .filter((ring) => ring.baseUrl || ring.model)
+          setSaving(true)
+          setStatus('保存中…')
+          try {
+            const ok = await form.mutate([{ op: 'set', path: ['ttsChain'], value: clean }], snapshot?.revision)
+            if (ok) {
+              setDraft(null)
+              setStatus('已保存（下一次朗读生效）')
+            } else {
+              setStatus('保存失败：宿主拒绝了这次配置（请检查字段）')
+            }
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          } finally {
+            setSaving(false)
+          }
+        }
+        const cards = rings.map((ring, index) => {
+          const protocol = TTS_PROTOCOLS.find((p) => p.id === ring.id) || TTS_PROTOCOLS[0]
+          return h('div', {
+            key: index,
+            style: {
+              border: '1px solid var(--border, rgba(127,127,127,.35))',
+              borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（主）' : ''}`),
+            h('span', { style: { flex: 1 } }),
+            h('button', { type: 'button', style: buttonStyle, disabled: index === 0, onClick: () => move(index, -1), title: '上移' }, '↑'),
+            h('button', { type: 'button', style: buttonStyle, disabled: index === rings.length - 1, onClick: () => move(index, 1), title: '下移' }, '↓'),
+            h('button', { type: 'button', style: buttonStyle, onClick: () => remove(index), title: '删除这个供应商' }, '删除')),
+          h('label', { style: labelStyle }, '协议'),
+          h('select', {
+            value: ring.id,
+            style: inputStyle,
+            onChange: (e) => {
+              const next = TTS_PROTOCOLS.find((p) => p.id === e.currentTarget.value) || TTS_PROTOCOLS[0]
+              update(index, {
+                id: next.id,
+                baseUrl: ring.baseUrl || next.base || '',
+                model: ring.model || next.model || '',
+                voice: ring.voice || next.voice || '',
+              })
+            },
+          }, TTS_PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label))),
+          h('label', { style: labelStyle }, 'API 地址（不含 /audio/speech）'),
+          h('input', { type: 'text', value: ring.baseUrl, placeholder: protocol.base, style: inputStyle, onChange: (e) => update(index, { baseUrl: e.currentTarget.value }) }),
+          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '模型'),
+              h('input', { type: 'text', value: ring.model, placeholder: protocol.model, style: inputStyle, onChange: (e) => update(index, { model: e.currentTarget.value }) })),
+            h('div', { style: { flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '默认音色'),
+              h('input', { type: 'text', value: ring.voice, placeholder: protocol.voice, style: inputStyle, onChange: (e) => update(index, { voice: e.currentTarget.value }) })),
+            h('div', { style: { flex: '0 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '语速'),
+              h('input', { type: 'number', min: 0.5, max: 2, step: 0.05, value: ring.speed, style: inputStyle, onChange: (e) => update(index, { speed: Number(e.currentTarget.value) }) }))),
+          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '凭据名（DSH 凭据文件 / 环境变量）'),
+              h('input', { type: 'text', value: ring.apiKeyEnv, placeholder: '如 OPENAI_API_KEY', style: inputStyle, onChange: (e) => update(index, { apiKeyEnv: e.currentTarget.value }) })),
+            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '凭据（明文，可留空）'),
+              h('input', { type: 'password', value: ring.apiKey, style: inputStyle, onChange: (e) => update(index, { apiKey: e.currentTarget.value }) }))),
+          )
+        })
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.6 } },
+            '桌宠 / QQ / Web 的朗读共用这一份合成配置；链首是主供应商，失败自动顺延下一环。桌宠设置里的 TTS 只剩「本地兜底」，DSH 连不上或这里未配置时才会用。'),
+          cards.length === 0
+            ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有供应商。至少加一个，桌宠才会用 DSH 合成语音。')
+            : cards,
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: buttonStyle, disabled: !writable, onClick: add }, '＋ 添加供应商'),
+            h('span', { style: { flex: 1 } }),
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, saving ? '保存中…' : '保存'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          snapshot && !snapshot.writable
+            ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
+            : null)
+      }
+
+      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+        name: 'plugins.row.config',
+        key: 'dsh-pet-suite#pet-suite-tts',
+      }, TtsConfigPage))
 
       // ── 设置 → 鲸鱼娘（D44）────────────────────────────────────────────
       // 四段：必备配置 / 档与入口（只读）/ 可选组件 / 桌宠连接。
@@ -914,8 +1069,8 @@ window.__ModuleLoader__.load({
               ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '各档尚未绑定音色')
               : bound.map((slot) => h('div', { key: slot.id, style: { fontSize: 12 } },
                 `${slot.name || slot.id}：${slot.ttsBinding.voiceId || slot.ttsBinding.channel || '已绑定'}`))),
-          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6, lineHeight: 1.6 } },
-            '渠道 / 音色 / 试听等具体配置随 TTS 组件（M4）落地后出现在这里；当前只有档级绑定的只读视图。'))
+          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7, lineHeight: 1.6 } },
+            '供应商链 / 凭据 / 音色在 Plugins → dsh-pet-suite → pet-suite-tts 行配置里设置（桌宠、QQ、Web 共用这一份）。这里只展示各档绑定。'))
       }
 
       function SlotsOverview() {

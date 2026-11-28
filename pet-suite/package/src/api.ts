@@ -15,6 +15,9 @@
  *                                           链 → {text}；不入会话（Web 语音按钮用）
  *   POST /pet/v1/sessions/{id}/voice      语音输入（M3.3，D17）：{audio, screenshot?}
  *                                           → STT → 转写作为用户消息 → SSE（同 messages）
+ *   POST /pet/v1/tts                      语音合成（M4，D20/D22）：{text, session_id?}
+ *                                           → tts row 的供应商链 → {url, cached, ms}
+ *   GET  /pet/v1/tts/{key}.mp3            合成音频（内容哈希键，ETag）
  *
  * 鉴权（§5 + D14）：所有请求带 client_id；同机开发允许固定本地 token（config.localToken），
  * 非空时校验 `authorization: Bearer <token>`（管理级 token 客户端 = Web/桌宠，§9.3）。
@@ -49,6 +52,7 @@ import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
+import { getTtsService } from './tts.js'
 import { PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
@@ -561,6 +565,71 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       } catch (error) {
         return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
       }
+    }
+
+    // POST /pet/v1/tts —— 语音合成（M4，设计稿 §11.1 / D20 / D22）：
+    // {text, voice?, speed?, session_id?} → 合成/命中缓存 → {url, cached, ms, ring}。
+    // 配置全在 tts row（红线 8）；session_id 给了且映射到档时按该档的 D22 tts
+    // 闸门与频次计（与 /stt 同一口径）。
+    if (req.method === 'POST' && normalized === '/pet/v1/tts') {
+      const tts = getTtsService()
+      if (!tts) {
+        return sendError(res, 503, 'tts-unavailable', '语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+      }
+      let body: { text?: unknown; voice?: unknown; speed?: unknown; session_id?: unknown }
+      try {
+        body = JSON.parse((await readBody(req, 64_000)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const text = typeof body.text === 'string' ? body.text : ''
+      if (!text.trim()) return sendError(res, 400, 'invalid-text', 'text 必须是非空字符串')
+      let slotId: string | undefined
+      if (typeof body.session_id === 'string' && body.session_id) {
+        const entry = entryOfSessionFromStore(body.session_id, deps.store)
+        if (entry) {
+          const resolved = resolveEntry(entry, deps.store.get())
+          if (resolved.ok) slotId = resolved.slot.id
+        }
+      }
+      try {
+        const result = await tts.synthesize({
+          text,
+          ...(typeof body.voice === 'string' && body.voice ? { voice: body.voice } : {}),
+          ...(typeof body.speed === 'number' ? { speed: body.speed } : {}),
+          ...(slotId ? { slotId } : {}),
+        })
+        return sendJson(res, 200, {
+          ok: true,
+          url: `/pet/v1/tts/${result.key}.mp3`,
+          key: result.key,
+          cached: result.cached,
+          ms: result.ms,
+          ring: result.ring,
+        }, echo)
+      } catch (error) {
+        return sendError(res, 502, 'tts-failed', error instanceof Error ? error.message : String(error))
+      }
+    }
+
+    // GET /pet/v1/tts/{key}.mp3 —— 合成音频（内容哈希键；命中即回，ETag = 键）
+    const ttsAudio = /^\/pet\/v1\/tts\/([0-9a-f]{8,64})\.mp3$/.exec(normalized)
+    if (req.method === 'GET' && ttsAudio) {
+      const tts = getTtsService()
+      if (!tts) {
+        return sendError(res, 503, 'tts-unavailable', '语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+      }
+      const bytes = tts.cached(ttsAudio[1]!)
+      if (!bytes) return sendError(res, 404, 'tts-cache-miss', '音频不在缓存里（重新 POST /pet/v1/tts 生成）')
+      res.writeHead(200, {
+        'content-type': 'audio/mpeg',
+        'content-length': String(bytes.byteLength),
+        etag: `"${ttsAudio[1]}"`,
+        'cache-control': 'public, max-age=86400',
+        ...(echo ?? {}),
+      })
+      res.end(Buffer.from(bytes))
+      return
     }
 
     // POST /pet/v1/sessions/{id}/voice —— 语音输入（M3.3，D17）：STT → 转写作为
