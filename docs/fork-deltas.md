@@ -1180,4 +1180,21 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 `scripts/capture_settings_pages.py` 删 `island_*_check`/`island_info_mode_select`/
 `quick_launch_editor` 死引用（D51/D52 删功能时漏掉的开发脚本，原样一跑必炸）。
 
+### D59 · Web 朗读按钮（web-tts → pet-suite 核 bundle，2026-11-29，插件侧）
+
+**用户裁定**：M4 收尾第一项。设计稿原「web-tts 必须独立包」的打包理由（浏览器半只能挂根 row）在 D44 单包组件化后已由核 bundle 满足——core 就是根 row 且带着 voice.mjs，**不建独立包**，按钮进现有客户端半；部署级开关 = tts 组件开关。
+
+**改动（`pet-suite/package/`）**：
+- `client/speech-text.mjs`（新）：`cleanForSpeech`（逐条移植桌宠 `pet/chat_reply_voice.py` 的 `clean_for_speech`：代码块→「代码略」占位、图片删、链接保文字、行内代码保内容、标题/引用/列表/表格线/强调/尖括号标签剥、空白压缩；**不去 emoji**，桌宠同口径）+ `splitSpeechChunks`（按句末标点断句 → 句边界聚合 ≤500 字 → 超长句按就近标点软切/硬切，纯标点碎片丢弃）。纯函数无 import，node:test 直测。
+- `client/webtts.mjs`（新）：挂官方 `conversation.chat.assistant-actions` 插槽（`id: pet-suite-webtts`，order 5）；契约照 mimo-pkg 的 dsh-mimo-tts 同构先例（props `{messageId, useChat, t}`，宿主 `TurnTailNodeView.tsx:56` 源码实证）。播放器单例（模块级）：点击 → useChat 快照取 assistant text blocks（DOM 兜底）→ 清洗切段 → 逐段 `POST /pet/v1/tts`（`credentials:'same-origin'`，sessionId 拿得到就带 → 档级 D22）→ GET mp3 → `Audio` 连播（ended 接力）；**再点同一消息 = 停止**（pause + revokeObjectURL）；段间失败/停止都显式收尾。组件预检 `/pet/v1/admin/overview`（30s 缓存）：`pet-suite-tts` 关 = 按钮不渲染（预检失败不判死，点击错误路径兜底）；请求失败在按钮旁 `role=status` 显式渲染 `错误信息（code）`。
+- `client/voice.mjs`：`apply()` 动态 import webtts（`/pet/v1/client/webtts.mjs` host 绝对路径）并以根 factory 的 `require('react')` 传入 React 面；挂载失败 console.error 留痕但设置页/语音输入不受影响；卸载清理停播。
+- `package.json`：`dsh.client.inject` 补 `@deepseek-ai/dsh-client-ui-chat`。
+- `src/api.ts`：`GET /pet/v1/client/wav.mjs` 单文件路由泛化为**白名单资产路由**（`wav.mjs` / `speech-text.mjs` / `webtts.mjs`；其余 404，无目录遍历面）。服务端其余零改动（POST 本就支持 `session_id`）。
+
+**真浏览器实测（2026-11-29，whale 宿主重启后）**：① 三条资产路由 200；② 插槽注入链路通——临时把按钮同时挂 `conversation.chat.turnTail`（每回合必渲染），两个回合尾各渲染出 🔊 后删除探针；③ 点击按钮 → 显式错误近按钮渲染：「语音合成失败：语音合成未配置：设置 → 鲸鱼娘 → 模型配置 → 语音合成 里至少加一个供应商（tts-failed）」；④ tts 组件关 → 重载后按钮消失（`data-pet-webtts` count 0），组件恢复关闭原状；⑤ curl 冒烟：组件关 = 503 `tts-unavailable`（文案可操作）、空链 = 502 `tts-failed` 同上。**assistant-actions 行只在成功的助手回合渲染**（宿主 `TurnTailNodeView`：`closing.finalNode.messageId` 才有 extraActions；本机两轮均失败——MISSING_CREDENTIAL / ACCOUNT_QUOTA——故无法看到按钮挂进成功回复行，属预期）。
+
+**测试**：新增 `test/speech-text.test.mjs` 7 条（清洗四态/切段五态，含「单句超限不丢字符」「代码块不进任何段」）；`client-ui.test.mjs` 增 4 条静态护栏（槽名 + same-origin + revokeObjectURL + 切段、组件预检与显式错误、voice.mjs 动态加载与失败留痕、package.json 注入 dsh-client-ui-chat）。**插件 149/149 绿**，`tsc` 通过。
+
+**待实机/待充值（§17-34）**：完整验收（点喇叭 2–4s 出声、二次点击 <200ms 缓存命中、长回复分段连播）需 ① DSH 账户额度恢复（当前 ACCOUNT_QUOTA 用尽，两轮聊天均失败）② tts row 配置至少一环供应商；③ 手机浏览器 + Tailscale 实测（§17-7）随部署期。
+
 ### （待续）

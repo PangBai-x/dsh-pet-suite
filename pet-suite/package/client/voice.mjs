@@ -1325,8 +1325,26 @@ window.__ModuleLoader__.load({
       const wav = await import('/pet/v1/client/wav.mjs')
       window.__petSuiteWav = wav
       mount(ctx)
+      // Web 朗读按钮（D59 / M4 收尾）：assistant-actions 行的 🔊，走 tts row 的
+      // /pet/v1/tts。React 面由本 factory 的 require 提供（webtts 是纯 ES module）；
+      // 挂载失败只丢朗读按钮，设置页与语音输入不受影响（显式留痕，红线 7）。
+      let webttsCleanup = null
+      try {
+        const webtts = await import('/pet/v1/client/webtts.mjs')
+        const React = require('react')
+        webttsCleanup = webtts.mountWebTts(ctx, {
+          h: React.createElement,
+          useState: React.useState,
+          useEffect: React.useEffect,
+          useRef: React.useRef,
+          useCallback: React.useCallback,
+        })
+      } catch (error) {
+        console.error('[pet-suite] 朗读按钮挂载失败：', error)
+      }
       return () => {
         delete window.__petSuiteWav
+        if (webttsCleanup) webttsCleanup()
       }
     }
 

@@ -484,13 +484,18 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
     }
 
-    // GET /pet/v1/client/wav.mjs —— 浏览器半的 WAV 纯函数资产（M3.4）。
+    // GET /pet/v1/client/{file} —— 浏览器半的纯 JS 资产（M3.4 wav / D59 朗读）。
     // 客户端 bundle 是 /plugins/??… 虚拟路径，相对 import 解析不到包内文件，
-    // 故由插件 host 以固定路径提供（无用户输入、无目录遍历面；非敏感代码）。
-    if (req.method === 'GET' && normalized === '/pet/v1/client/wav.mjs') {
+    // 故由插件 host 以固定路径提供（白名单，无用户输入、无目录遍历面；非敏感代码）。
+    if (req.method === 'GET' && normalized.startsWith('/pet/v1/client/')) {
+      const file = normalized.slice('/pet/v1/client/'.length)
+      const CLIENT_ASSETS: readonly string[] = ['wav.mjs', 'speech-text.mjs', 'webtts.mjs']
+      if (!CLIENT_ASSETS.includes(file)) {
+        return sendError(res, 404, 'client-asset-missing', `未知客户端资产：${file}`)
+      }
       try {
         const { readFile } = await import('node:fs/promises')
-        const assetUrl = new URL('../client/wav.mjs', import.meta.url)
+        const assetUrl = new URL(`../client/${file}`, import.meta.url)
         const body = await readFile(assetUrl)
         res.writeHead(200, {
           'content-type': 'text/javascript; charset=utf-8',

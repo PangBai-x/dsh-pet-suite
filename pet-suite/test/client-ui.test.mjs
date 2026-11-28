@@ -69,3 +69,35 @@ test('聊天模型保存：不在 DSH 目录里的供应商会被移除（目录
   assert.match(chat, /providers\.length === 0 \|\|/, '目录为空（未读到）时不得删除任何环')
   assert.match(chat, /不在 DSH 目录里，保存时会被移除/, '界面必须显式列出将被移除的供应商')
 })
+
+/* ---------------------------------------------------------------- D59 Web 朗读按钮 */
+
+const webtts = readFileSync(fileURLToPath(new URL('../package/client/webtts.mjs', import.meta.url)), 'utf8')
+const pkgJson = JSON.parse(readFileSync(fileURLToPath(new URL('../package/package.json', import.meta.url)), 'utf8'))
+
+test('朗读按钮：挂 assistant-actions 槽、同源调 /pet/v1/tts、再点停止（D59）', () => {
+  assert.match(webtts, /conversation\.chat\.assistant-actions/, '必须挂官方助手动作行插槽')
+  assert.match(webtts, /credentials:\s*'same-origin'/, '请求必须走同源 cookie 鉴权')
+  assert.match(webtts, /\/pet\/v1\/tts/, '合成入口必须是 tts row 的 /pet/v1/tts')
+  assert.match(webtts, /revokeObjectURL/, '停止路径必须释放 blob URL')
+  assert.match(webtts, /splitSpeechChunks/, '长回复必须按句切段（服务端 600 字截断不能丢内容）')
+})
+
+test('朗读按钮：tts 组件未启用 = 不渲染；失败显式报错（D22 / 红线 7）', () => {
+  assert.match(webtts, /pet\/v1\/admin\/overview/, '必须用组件预检决定按钮显隐')
+  assert.match(webtts, /pet-suite-tts/, '预检对象是 tts 组件')
+  assert.match(webtts, /if \(!visible\) return null/, '组件关闭 = 按钮不渲染')
+  assert.match(webtts, /error\?\.code/, '错误必须带 code（显式，不静默）')
+  assert.match(webtts, /role:\s*'status'/, '错误文案必须可被读屏/状态区捕获')
+})
+
+test('voice.mjs 必须动态加载朗读按钮且失败不拖垮其余挂载', () => {
+  assert.match(source, /import\('\/pet\/v1\/client\/webtts\.mjs'\)/, 'webtts 经 host 绝对路径加载')
+  assert.match(source, /朗读按钮挂载失败/, '挂载失败必须显式留痕（红线 7）')
+  assert.match(source, /webttsCleanup\(\)/, '卸载时必须停止播放')
+})
+
+test('package.json 必须注入 dsh-client-ui-chat（assistant-actions 插槽的宿主依赖）', () => {
+  const inject = pkgJson?.dsh?.client?.inject ?? []
+  assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-chat'), `实际 inject = ${JSON.stringify(inject)}`)
+})

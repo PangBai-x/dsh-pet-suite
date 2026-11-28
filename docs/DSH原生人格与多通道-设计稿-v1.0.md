@@ -69,6 +69,7 @@
 | D44 | **组件化 + 设置归属（2026-11-26）**：①**一个插件包 `dsh-pet-suite`，core 是硬要求**（会话/人格/记忆/STT/附件/`/pet/v1`），**其余为可选组件**：`pet`（桌宠服务端：连接/配对/在线状态，**无浏览器半**）、`tts`、`qq`、`live`——`cordis.patch.yml` 里全部 `disabled: true` 出厂，用户在 Plugins → dsh-pet-suite 的「包含的组件」逐个启用/停用，状态写 profile patch（DSH 只支持**包级安装、行级启停**，不做行级下载）。②**组件 ≠ 档**：组件是能力面，档是记忆/项目单位；**组件开关不闸门任何入口**——桌宠/QQ/直播的可用性只由「入口是否绑档」决定（D22），换绑随时可做。③**设置归属**：所有 AI 配置进 **设置 → 鲸鱼娘**（`settings.section`，id=`pet-suite-settings`；**不能叫 `pet-suite`**——宿主已按插件名预占同名 section 行且不带组件，撞 id 会渲染成空壳，见 DEVELOPMENT §9 #47）：**五个页签**（默认「必备配置」）= 必备配置（workspace/preset/工具白名单/localToken）、**模型配置**（进去再分三个按钮：聊天模型 = chatChain 含 reasoningEffort + channelDefaults；语音识别 = sttChain；语音合成 = TTS 组件状态 + 各档语音绑定，渠道/音色随 M4）、**档与入口只读总览**（档、绑定、档内对话；换绑走 `/pet 档位`）、可选组件状态、桌宠连接；**桌宠设置只留 DSH 连接 + 非 LLM 功能**。④**桌宠 = 独立程序**，聊天模型/深度思考/联网/记忆/场景扮演全部删除，由 DSH 承接；视觉（看看屏幕/截图翻译/主动识屏）暂留为明确标注的「本地例外」，待 DSH 视觉路由再迁。⑤**记忆以档为主**：绑同一档的入口共享 L2/L3，L1 按入口独立；私聊可绑独立档、也可绑 QQ 群档（共享该档全部记忆），出厂 `档_default` 预绑桌宠四对话 + `qq-private`（开箱一体，可改）。 | 为什么不做行级安装：DSH 的可安装单元是 npm 包，row 只有 `disabled` 开关；拆子包会带来多包版本对齐与安装链路复杂度，收益仅是「省几十 KB 磁盘」。为什么组件不闸门入口：档/入口是数据模型，组件是能力开关，混在一起会让「换档」被组件状态绑死。为什么删本地模型配置：红线 8（所有 AI 配置在 DSH 插件），桌宠只做壳。为什么视觉暂留：DSH 尚无视觉调用路由，直接删会把看屏/翻译/主动识屏改废。 |
 | D53 | **TTS 配置迁 DSH + 本地兜底（2026-11-27）**：用户口径五条——①功能页「需要桌宠大脑」的功能徽标由「联网」改「对接」（天气/抽签/待办/节日等本地联网保持「联网」）；②功能卡拨动即标「待重启生效」（模块开关仍是严格重启生效，用户裁定；语音热键单独点名）；③DSH 连接口令可切明文；④「念出回复」统一覆盖 AI 对话 / 文件解读 / 截图提问 / 看看屏幕（视觉管线回复进同一完成订阅；关着时不发起任何 TTS 请求）；⑤TTS 供应商/凭据/音色配置只放插件 tts row（`ttsChain` 有序链 + `POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3` 内容哈希缓存 + 档级 D22 闸门），桌宠 `pet/tts/dsh.py` 为链首、本地 TTS 仅兜底。 | 为什么：红线 8（AI 配置只在 DSH）与红线 7（失败显式、可降级）同时成立；DSH 未连/未配置时用户仍有声音，但界面明确说「这是本地兜底」。 |
 | D58 | **agent 联动域恢复上游语义：默认联动电脑版 DSH（2026-11-29，vendor `v4.4.0-whale.18`）**：D41「桌面端出局」的范围裁定修正——出局只限 **DSH 连接侧**（桌面端不作为宿主、不拉起、不装 pet-suite，见 D14）；**agent 联动**（上游桌宠功能，报告 agent 工具的工作状态，含 DSH/Claude Code/Cursor/OpenCode）按上游语义运行：①在线判定候选端口恢复 `{19387（桌面端固定）, 3080, 38080}` + 端口全 miss 时以「桌面端进程在跑」（只读 `EnumProcesses` 映像名匹配）兜底判在线；②桥接插件安装面恢复包含 desktop profile（`_real_profiles` 不再排除 desktop）。**桌面端的拉起/注册表/启动目标保持删除态**——恢复的只有只读检测。 | 为什么桌面端优先：联动跑在个人电脑上，个人电脑常态就是 DeepSeek Harness 桌面端开着而 `dsh web` 没跑——D41 把 19387 与桌面端进程旁路删掉后，这个常态被误判成「离线」（用户实测踩到）。为什么连接侧保持出局：宿主形态裁定（D14）不受影响，联动只是**状态观察者**，不是宿主。 |
+| D59 | **Web 朗读按钮（web-tts）落点：pet-suite 核 bundle，独立包方案退役（2026-11-29，插件侧）**：M4 收尾第一项落地——`client/webtts.mjs` 挂官方 `conversation.chat.assistant-actions` 插槽（契约照 dsh-mimo-tts 同构先例：props=`{messageId, useChat, t}`，宿主 `TurnTailNodeView.tsx:56` 实证），`package.json` 补注入 `@deepseek-ai/dsh-client-ui-chat`；文本 = useChat 快照按 messageId 取 assistant text blocks（DOM 兜底）→ `cleanForSpeech`（与桌宠 `chat_reply_voice.clean_for_speech` 同口径：代码块占位/链接保文字/记号剥除/不去 emoji）→ `splitSpeechChunks`（按句断 + ≤500 字聚合）→ 逐段 `POST /pet/v1/tts`（同源 cookie；session_id 拿得到就带，走档级 D22）→ Audio 连播，再点同一消息 = 停止。组件预检 `/pet/v1/admin/overview`（30s 缓存）：tts 组件关 = 按钮不渲染；请求失败在按钮旁显式渲染 `error.code + message`（红线 7）。 | 为什么不独立成包：原裁定（「浏览器半只能挂根 row」）的约束在 D44 单包组件化后已由核 bundle 满足——core 就是根 row 且带着 voice.mjs；独立包只多一套 manifest/构建/安装面。为什么客户端清洗切段：服务端只折叠空白 + 600 字截断，直接送全文会静默丢内容；缓存键按段内容哈希，二次点击 <200ms 验收由缓存（`cached:true` + ETag/max-age=86400 + blob 复用）兜住。 |
 | D45 | **桌宠本地 LLM 面清理 + 连接区修复（2026-11-26，vendor `v4.4.0-whale.8`）**：删本地记忆/提炼/召回、联网搜索、场景扮演、本地系统提示词、AI 设置六组与旧 `ChatSettingsDialog`（66 文件 +371/−8395）；保留 DSH 连接/通知/朗读/外观/TTS/文件解读/视觉（本地例外）。顺手收口：`chat.dsh.token` 入系统钥匙串 + 配置脱敏、`DshProvider` 请求带 `x-pet-client-id/version`、保存连接后即时重建 provider、`harness_launcher.DEFAULT_PORT` 38080→3080。 | 红线 8 的桌面侧执行：壳里留第二套模型/记忆/扮演配置必然与 DSH 漂移（两份人格、两份记忆）；保留面恰好是「壳」的非 LLM 职责。钥匙串与客户端标识是桌宠作为受信客户端的最低身份要求。 |
 | D51 | **桌宠瘦身一轮（2026-11-27，vendor `v4.4.0-whale.11`，用户逐条点名）**：删「生小肥鱼」多开入口（单宠化，内部 slot 机制保留、旧子宠档案可读）、「快捷启动」菜单域、「黄金回旋」、「DeepSeek 余额」整块（含 `island/balance.py` / `agent_link/cost.py` / persona 余额文案）、「随桌宠启动 dsh 服务」两行与自动拉起链（手动启动保留）、「灵动岛 / 直播捕获 / 跨屏」三张功能卡（当时设置行与岛本体保留）。 | 这些是上游自娱玩法与「DSH 壳」定位无关的能力：多开破坏单宠记忆锚点、余额属上游 DeepSeek 网站功能、快捷启动/黄金回旋是桌面玩具——留着全是维护税；服务自动拉起与「DSH=常开机/WinServer」的部署形态（D14）冲突。 |
 | D52 | **灵动岛整体退役（2026-11-27，vendor `v4.4.0-whale.12`，用户口径「全删」）**：`pet/island/` 整包、`sys_monitor`/`gpu_monitor`/`net_monitor`/`fps_permission`、游戏帧率采集链（`game_fps`/`fps_monitor` + 随包 PresentMon 后端与构建门 + `scripts/verify_presentmon.py`）、岛聊天与隐藏气泡重定向、撞岛物理接线、设置页「桌面组件」域与全部岛设置行全部删除；`dynamic_island.*`/`island_metrics`/`game_fps_*` 配置键读取即丢弃；设置页 11 域 → 10 域。 | 岛是第二交互面，与「桌宠=壳（渲染+播放+触发）」的定稿形态冲突且维护成本最高（采样器/帧率链/第三方段全是平台深水区）；D51 已删三张功能卡，岛本体失去设置入口，留壳不留核只剩死代码。 |
@@ -89,14 +90,14 @@
 | `tts` | — | core | **自研服务层 + 分层供应商（D12）**：首选音色工坊桥接，内置 `edge-tts`（兜底）+ 通用 OpenAI 兼容端点；主备链、缓存、对外 `/pet/v1/tts` |
 | `qq` | — | core + tts | **两种传输**：官方 QQ Bot（appid+secret）与 OneBot 11（NotRainMeow）；共用闸门、三种输出模式、silk 转码 |
 | `live` | — | core + tts | B 站弹幕 ws、礼物/关注事件、谢礼朗读、弹幕接话抽样 |
-| `web-tts` | — | tts（仅运行时） | **不是第二份配置**：Web GUI 的朗读按钮（注入 `conversation.chat.assistant-actions` 插槽，独立包，无设置项）；**手机浏览器同样生效（D26）** |
+| `web-tts` | — | tts（仅运行时，D59） | **不是第二份配置**：Web GUI 的朗读按钮——D59 起落在 pet-suite 核 row 的客户端 bundle（`client/webtts.mjs`，挂 `conversation.chat.assistant-actions` 插槽），不再独立成包；无设置项，tts 组件关 = 按钮不渲染。**手机浏览器同样生效（D26）** |
 
 ### 启停与隔离
 
 - 每条 row 独立 Config、独立校验、独立生命周期；关 `qq` 不影响 `live` 与桌宠显示。
 - `core` 是硬依赖：缺 `core` 时其余 row 拒绝挂载并给出明确原因。
 - 运行期每个 row 的异常必须自行捕获（QQ 断线不能拖垮直播线程）；长任务走 job，不阻塞主循环。
-- **客户端半的约束（来自 DSH 文档）**：一个包只有根 row 能携带浏览器半；子 row 想要自己的页面必须单独成包。→ `web-tts` 必须是独立包。
+- **客户端半的约束（来自 DSH 文档）**：一个包只有根 row 能携带浏览器半；子 row 想要自己的页面必须单独成包。→ ~~`web-tts` 必须是独立包~~ **D59（2026-11-29 用户裁定）推翻**：pet-suite 是单包（D44），core 就是根 row 且**已经**携带客户端 bundle（voice.mjs，Web 语音按钮即它挂的）——朗读按钮进同一 bundle（拆 `client/webtts.mjs` + `client/speech-text.mjs`，React 面由根 factory 的 require 传入），打包约束已由核 bundle 满足，独立包方案退役；部署级开关 = tts 组件开关（关 = 按钮不渲染）。
 
 > **关于 `web-tts` 的澄清**：全文只有**一份** TTS 配置（引擎/API/音色/语速，全在 `tts` row）。`web-tts` 是 DSH Web GUI 里助手回复下方的 🔊 按钮本身——零配置，点一下调 `tts` row 的 `/pet/v1/tts` 接口。
 >
@@ -141,8 +142,8 @@
 | POST | `/pet/v1/stt` | 纯转写（M3.3 起，D25 Web 语音按钮消费；**不入会话**）：`{audio: <base64 wav>, session_id?}` → SttProvider 链（§11.3）→ `{ok, text}`；错误语义分级——400 invalid-audio（非 WAV）/ 413 audio-too-large（8MB 上限）/ **503 stt-unavailable（链未配置，用户可修复）** / 502 stt-failed（供应商失败，链式降级聚合报错）/ 403 stt-disabled（`session_id` 映射到档且该档关了 stt，D22；成功才 commit 频次） |
 | GET | `/pet/v1/client/wav.mjs` | 浏览器半的 WAV 纯函数资产（M3.4；固定路径，client bundle 相对 import 在 `/plugins/??…` 下 404 故由 host 供） |
 | POST | `/pet/v1/sessions/{id}/voice` | 语音输入（M3.3，D17 桌宠三热键消费；原 multipart 设想按 M3.1 同款理由改 **JSON+base64**）：`{audio: <base64 wav>, screenshot?: <base64>}` → STT → **转写作为用户消息**（可带截图走附件协议进视觉路由）→ **SSE** 同 messages；幂等同 messages（client_msg_id?）；D22 stt 频次闸门按入口所属档计（403 stt-disabled），识别成功才 commit；422 stt-empty（未识别到内容）；STT 失败显式报错**不入会话**（红线 7） |
-| POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`；幂等、按内容哈希缓存 |
-| GET | `/pet/v1/tts/{message_id}.mp3` | 音频（`ETag`） |
+| POST | `/pet/v1/tts` | `{text, voice?, speed?, session_id?}` → `{ok, url, key, cached, ms, ring}`；幂等、按内容哈希缓存（缓存命中不计 D22 频次）；组件未启用 503 / 空链或失败 502 显式报错（D53 实现形状，2026-11-29 修正本表——原 `{message_id}` 为旧稿） |
+| GET | `/pet/v1/tts/{key}.mp3` | 音频（`ETag` + `cache-control: max-age=86400`，key=内容哈希 32 位 hex） |
 
 约定：
 - 所有请求带 `client_id` + token（**2026-11-21 修订，D14**：每客户端独立 token，首次配对分发；同机开发可用固定本地 token；组网/公网场景强制 TLS）。
@@ -466,7 +467,7 @@ interface TtsProvider {
 - **缓存键 = sha256(文本 + 供应商 + 音色 + 语速)**，另存 `message_id → 缓存键` 索引；同一条第二次点必须秒开。
 - 输出统一归一到 **mp3**（Web / 桌宠），QQ 分支再转 **silk**。
 - 流式生成中按钮置灰，`done` 后才可点。
-- 超长文本按句切段合成后拼接（MiMo 4000 字上限、其他供应商按各自限制）。
+- 超长文本按句切段合成后拼接（MiMo 4000 字上限、其他供应商按各自限制）。**D59 起 Web 端由客户端实现**（`client/speech-text.mjs`：清洗 + 按句断 + ≤500 字聚合），绕开服务端单次 600 字截断（tts.ts `MAX_TTS_CHARS`）不丢内容；桌宠侧本就按句滴灌（`chat_reply_voice.split_sentences` ≤80 字/句）。
 - 失败必须显式报错（含供应商与错误码），绝不静默；QQ 侧语音失败时补发文字。
 - SILK 转码选型（**D13**，2026-11-21 修订）：先验协议端自带转码（NotRainMeow 收 mp3/wav 直发，待实测）→ silk-wasm（纯 Node）→ 最后才是 Python sidecar（`pilk` / `pysilk-mod`）；**不为转码引入 Python 进程依赖**。
 
@@ -744,6 +745,7 @@ M0–M1 不需要桌宠源码；M2 起需要 `v4.4.0` 仓库。
 30. **阿里 Qwen-Audio-3.0/3.1-ASR 实测（D19 池，2026-11-24 接可选环；2026-11-25 配置化）**：✅ **已实现** `dashscope-multimodal` 形态（DashScope 同步端点 `.../services/aigc/multimodal-generation/generation`；请求 `input.messages[].content[].input_audio.data` + `parameters.format/sample_rate`；响应 `output.sentence.text` / `output.text`；Bearer `DASHSCOPE_API_KEY`）。**端点判定**：按用户提供的官方页面（`platform.qianwenai.com` 文档站，`cn-beijing.maas.qianwenaiapi.com`）处理，此前"聚合站不可生产"注记作废。**3.0 页面核对（2026-11-25）**：与 3.1 同协议，模型 id 换 `qwen-audio-3.0-asr-flash` 即可；另 Qwen OpenAI 兼容面不单列协议——用 `openai-chat` + compatible-mode 地址即可（原 `qwen-chat` 与 openai-chat 形状重复，2026-11-25 按用户口径删除）。**投递方式待活测**：页面示例仅公网 URL；同族 Qwen3-ASR 文档明确支持 Base64 Data URL，本实现按 data URL 发送（失败显式报错并降级）。**待测**：是否受理 data URL、中文效果、实际单价折算（3.1 token 制 vs 3.0 按秒）、RPM 600 与 5min/10MB 限制；`DASHSCOPE_API_KEY` 尚未存入 whale home 凭据（2026-11-25 核对）。
 31. ~~**Web 语音输入按钮（D25，M3）**：输入框旁插槽名；填入输入框的实现机制；`getUserMedia` 的 secure context 行为；浏览器端 PCM/wav 采集质量。~~ ✅ **2026-11-24 消解（D35）**：插槽名 = `conversation.input.activity`；填入 = `inputActions.insertText(text, inputActions.captureInsertion())`（冲突返回 false）；鉴权 = `ctx.connection.requestRejection({headers})` 返回 undefined 即浏览器已认证（Bearer 走另一路）；采集 = `MediaRecorder` → `decodeAudioData` → `OfflineAudioContext` 重采样 16k → PCM16 WAV（与插件侧 `parseWavHeader` 同口径）；client bundle 是 `/plugins/??…` 虚拟路径，**相对 import 404**，包内资产须由 host 以绝对路径提供。**已核（2026-11-22）：`dsh web` 原生 `--tls-cert/--tls-key`，Tailscale 证书可直喂。** 真实麦克风采集质量待带窗实机（IAB 默认拒绝麦克风）。
 33. **带窗实机验证（D47/D48，2026-11-26）**：① F9 双击确认（首击只提示、600ms 内第二击开录、超时后再按不算确认）；② 全屏穿透（全屏游戏/视频出现时桌宠可见但点不到，退出即恢复可点；与「全屏时自动隐藏」同开时**隐藏优先**——D50 修正，需按新口径复验）；③ 「不出现在截屏/录屏」（Win+Shift+S 截图、Xbox Game Bar 录屏、OBS 窗口/显示捕获里桌宠消失；关掉后恢复；确认 Win10 2004+ 上 `SetWindowDisplayAffinity` 返回成功）。三条都依赖真实窗口与前台全屏应用，offscreen 只能验证到调用形状。
+34. **Web 朗读完整验收（D59，2026-11-29）**：代码与链路已全通（插槽注入/错误路径/组件显隐真浏览器实测；本机两轮聊天因 MISSING_CREDENTIAL / ACCOUNT_QUOTA 失败，无成功助手回复可挂按钮），待 ① DSH 账户额度恢复 ② tts row 配置 ≥1 环供应商后复验：点喇叭 2–4s 出声、二次点击 <200ms（缓存命中）、>600 字回复分段连播不截断、失败路径按钮旁显式报错；③ 手机浏览器 + Tailscale 朗读（§17-7）随部署期。
 32. **SMTC 副作用核查（M2/M4 桌宠改造期）**：`click_sound` 的 **QMediaPlayer 池**（压缩音效 fallback；TTS 合成产物 mp3/ogg 疑似复用同池播放——`base.py` 只出文件，播放调用链未完全追完）在 Qt 6 Windows 后端是否向系统媒体会话**注册**（表现：音量弹窗/正在播放出现桌宠条目；**键盘媒体键（播放/暂停）可能指向桌宠朗读而非音乐**——最实际的困扰源）；如注册，评估观感影响与抑制方案（首选：TTS 播放改 `QAudioDecoder`+`QAudioSink` 裸流管线，绕开播放器语义——音效层 winmm 直放已证明此路无注册）。背景（2026-11-22 更新）：music 模块已裁定摘除（§14.4）→ **全项目不再有对 SMTC 的有意使用**；winmm 直放音效 / QAudioSource 录音 / TTS 合成层 / DSH 全侧（Linux 无 SMTC）均不涉及。
 
 ---
