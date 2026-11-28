@@ -789,4 +789,395 @@ pet-suite 健康与浏览器半在新 token 下重新挂载正常（按钮 + wav
 
 **全量**：`ruff` 干净（改动文件）、`pytest` 全量 **8411 passed / 16 skipped**（0 失败；比 whale.9 基线 8438 少 27 条 = 随功能一起删掉的光标用例）、插件侧无关（129/129 不动）。
 
+### D51 · 瘦身一轮：生小肥鱼 / 快捷启动 / 黄金回旋 / 余额 / 自启行 / 三张功能卡（2026-11-27，vendor `v4.4.0-whale.11`）
+
+**用户口径**（逐条确认）：① 删「随桌宠启动 dsh 服务」高级启动项（桌宠与 DSH 可能不再同机）；② 删「生成小肥鱼」；③ 删「点击显示余额」→ 追问后定为**余额能力整块退役**；④ 删「点击触发黄金回旋」；⑤ 删菜单「快捷启动」；⑥ 删桌面图标/桌面组件相关的**功能卡**（「灵动岛 / 直播捕获 / 跨屏」三张卡，设置行与岛本体保留）；⑦ 删「常规设置里的直播捕获」——用户澄清该句是误输入，**直播捕获行保留**；「自动化与联动」域不动。
+
+**删除面**：
+- **生小肥鱼（D51 单宠化）**：`pet/app.py::spawn_pet` 改为只恢复 slot0（已在屏上即空操作；档案不可用仍拒绝并提示）；`pet/overlay_shell.py` 新增 `_restore_slot0()`（只恢复 slot0 并做收尾：`_remembered_active` / 签名缓存 / 主 sprite 重绑 / 自言自语 / 持久化 / 托盘刷新 / 提示文案），托盘「生成 / 恢复 slot0」改指它；`OverlayShell.spawn_pet` 保留多槽内部实现（旧活跃清单恢复与测试仍用），产品面不再有生成入口；设置页「多开」组与 `spawn_inherit_size` / `spawn_scale` / `spawn_inherit_dynamic_island` 三键、`clear_spawned_pets` 按钮与 `on_clear_spawned_pets` 接线全部删除；`slot_manager.seed_slot_config_from_main` 改为「槽配置与主配置一致（仅自启归零、剔除位置键与凭据）」；`overlay_settings_command` 的 `CMD_EXIT_SPAWNED_PETS` 消费端保留（旧指令文件仍被正确消费）。
+- **快捷启动**：`pet/context_menus/quick_launch.py` 删除；菜单域「快捷启动」标签、右键子菜单、功能卡、配置键一并移除。
+- **黄金回旋**：`pet/golden_spin.py` 删除；「点击反馈」两行（点击触发 / 跳过动画）删除；overlay/窗口点击接线移除。
+- **余额（整块退役）**：`pet/island/balance.py`、`pet/agent_link/cost.py` 删除；「点击显示余额」行、余额自动刷新、峰谷电价档、消费统计、灵动岛余额段、`window_alerts` 的 `balance` 告警类型、persona 的 `balance.loading/result/query` 文案与 `{text}` 变量全部移除；`click_show_balance` 等配置键从白名单/出厂默认删除（存量读取即丢弃）。
+- **三张功能卡**：`pet/features.py` 删 `dynamic_island` / `stream_capture` / `cross_screen` 三个 `FeatureSpec`（`is_active()` 对未登记 id 恒真 ⇒ 门控恒通过，设置行与岛本体原样保留）；`MIGRATION_BASELINE` 同步收敛；`MENU_LESS_FEATURES` 只剩 `file_interpret` / `voice_input`；所有 `is_active("…")` 门控点删除（`app.py` / `overlay_shell.py` / `modern_settings_dialog.py` / `overlay_settings_command.py` / `settings_network.py` / `settings_features.py`）。
+- **随桌宠启动 dsh 服务**：`harness_autostart` / `harness_launch_target` 两行、`HARNESS_TARGET_HINT` 系列、自启拉起链（`_harness_autostart_wanted` 与相关探测/收口）删除；右键菜单与托盘的**手动**启动/重启/停止入口保留（`pet/harness_launcher.py` 不动）；README 对应段落删除。
+
+**文案/文档**：`settings_page_guide.py` 删余额与服务状态/消费统计条目并改写点击反馈/联动/系统说明；`settings_search.py` 删「峰谷」别名；`persona_template.py` / `persona_phrases.py` / 两份 preset JSON 删余额键；`README.md` fork 说明新增 whale.11 段并删除自启开关段落、改写快捷启动/生小肥鱼/余额相关句子。
+
+**测试**：删 `test_balance.py` / `test_balance_bubble_word_wrapping.py` / `test_dynamic_island_balance_tier_time.py` / `test_agent_cost.py` / `test_golden_spin.py` / `test_golden_spin_retarget.py` / `test_overlay_golden_spin_click.py`；`test_settings_scope_notes.py` 全局行改用 `stream_capture` / `cross_screen`；`test_settings_search_aliases.py` 组标题改用「高级配色」（启动项组随 harness 两行退役）；`test_settings_slot_config_route.py` / `test_settings_interaction_tabs.py` / `test_settings_theme_polish.py` / `test_requested_regressions.py` / `test_updater.py` / `test_quiet_mode.py` / `test_release_blockers_p1.py` / `test_persona_template.py` 同步；`test_single_process_spawn.py` / `test_slot_and_memory.py` / `test_settings_and_resources.py` / `test_settings_process_isolation.py` 的 spawn/clear 用例改为单宠化口径（`spawn_pet` 只恢复 slot0、落种无 spawn 策略、指令消费端保留）；新增 `test_sprite_menu_target.py::test_update_uses_the_shell`（「检查更新」落点传壳）与 `test_tray_settings_deferred_dispatch.py::test_overlay_tray_restore_slot0_waits_for_menu_close`。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.11`。
+
+### D52 · 灵动岛整体退役（2026-11-27，vendor `v4.4.0-whale.12`）
+
+**用户口径**：「灵动岛我不要，全删」——D51 保留的岛本体本轮一并删除，不留入口、不留设置、
+不留采样器。桌面宠物回归「纯壳」：只渲染/播放/触发，指标面板不再存在。
+
+**删除面**：
+- **整包**：`pet/island/`（dynamic_island / layout / collision / chat / bridge / segments /
+  fps / fps_monitor / game_fps / extension_host / balance）全部删除；`pet/sys_monitor.py`、
+  `pet/gpu_monitor.py`、`pet/net_monitor.py`、`pet/fps_permission.py` 删除（均为岛专用）。
+- **游戏帧率采集链**：随包 PresentMon 后端 `resources/presentmon/`、
+  `scripts/verify_presentmon.py`、`scripts/build_onedir.ps1` 的两道构建门与 `--add-data`
+  接线、`THIRD_PARTY_NOTICES.md` 的 PresentMon 小节（含 MIT 正文）一并移除；`docs/ONEDIR_PACKAGING.md`
+  该节改为退役说明。`pet/application_icon.py` / `screen_capture/ocr_models.py` 注释里
+  「与 `pet/game_fps.py` 同一约定」的引用改写（约定本身保留）。
+- **接线**：`pet/app.py` 删 `_sync_dynamic_island` / `_sync_island_collision` / 岛聊天打开链 /
+  岛反馈气泡 / 岛图标 / FPS 采集收尾与托盘 `toggle_island`；`pet/overlay_shell.py` 删岛宿主
+  与 `hidden_bubble_redirect`；`window_alerts.py` / `agent_link/__init__.py` 删隐藏气泡重定向
+  分支（隐藏即不弹）；`window_optional_services.py` 删两个岛旗标；`window_placement.py` 删
+  岛夹持钩子；`screen_capture/actions.py` 删 presenter 的岛参数与岛路径；`multi_window_shared.py`
+  删 `hidden_bubble_redirect`。
+- **设置面**：`pet/settings_network.py` 重写为只剩「网络信息」菜单入口一行；「桌面组件」域与
+  `SETTINGS_DOMAIN_NAV` 条目删除（设置页 11 域 → 10 域）；`modern_settings_dialog.py` 删岛控件
+  块、岛页、`_update_island_*` 委托、岛行装配与保存块；`settings_pet_controls.py` 删岛联动控制器；
+  `settings_page_guide.py` / `settings_default_marks.py` / `settings_search.py`（「信息槽 / 网速 /
+  上行 / 下行 / 帧数 / 桌面组件」别名）同步清理；`settings_slot_config.py` 示例注释改
+  `menu_easter_egg`。
+- **配置键**：`dynamic_island` / `island_metrics` / `game_fps_target_mode` / `game_fps_process` /
+  `island_network_enabled` / `network_probe_interval_seconds` 及 GAME_FPS 常量/辅助函数全部删除
+  （存量读取即丢弃）；保留 `network_info_menu_enabled` 归一化（「网络信息」右键入口仍在）。
+
+**保留面**：`sprite_collision` 的静态成员 API（`add_static_member` / `static_hit_min_dv`）
+作为通用碰撞接口保留（D52 后产品侧无注册者），避免为删岛改动物理求解器；相关注释已改为
+「通用接口，当前无注册者」。
+
+**测试**：删 47 个岛测试文件、`test_net_monitor.py`、`test_presentmon_packaging.py`、
+`test_settings_network.py`；`test_overlay_peripherals.py` 只留位置监听/气泡锚点四组用例；
+`test_drag_collision_velocity.py` 内联零 Qt 假件；`test_settings_ia_first_cut.py` /
+`test_settings_page_guide.py` / `test_settings_search_aliases.py` / `test_settings_default_marks.py`
+的岛锚点用例删除或改指幸存行（`直播捕获（高级）` / `menu_theme` / `开机启动` / `碰撞参数`）；
+`test_config_schema.py` / `test_architecture.py` 同步。
+
+**验证**：`ruff check pet tests scripts` 全绿；全量 `pytest`（offscreen）**7046 passed / 16 skipped**
+（D52 删掉 300+ 条岛用例后仍保留完整设置/overlay/碰撞/联动覆盖面）。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.12`。
+
+### D53 · 功能徽标/待重启标记/口令明文/念出回复统一/TTS 迁 DSH（2026-11-27，vendor `v4.4.0-whale.13`）
+
+**用户口径（2026-11-27 五条）**：① 功能里的语音输入开关「好像没用」（F9–F11 仍可用）；
+② 需要桌宠大脑的功能从「联网」标识改成「对接」；③ DSH 连接口令要能看明文；④ AI 对话 /
+文件解读 / 截图提问 / 看看屏幕的朗读都归「念出回复」，关掉时服务端不应再合成；⑤ 语音
+设置里为什么还有 TTS 配置。
+
+**改动**
+- `pet/features.py`：`FeatureSpec` 新增 `needs_brain`（默认 `False`）。chat / voice /
+  voice_input / file_interpret / vision / proactive / agent_link 标 `True`；天气、
+  抽签、待办、节日、系统工具保持 `False`（本地联网即可）。
+- `pet/settings_features.py`：`_badge_text` 优先输出「对接」（不再同时写「联网」）；
+  新增 `FeatureCard.pending_mark`（「· 待重启生效」），`FeaturesPage` 以「打开本页时」
+  为基线，拨动即点亮、拨回即熄灭；`RESTART_NOTE` 点名「关掉语音输入后 F9/F10/F11 与
+  语音按钮要重启后才失效」。**语义不变**：模块开关仍是严格重启生效（用户裁定）。
+- `pet/chat/ai_settings_page.py` + `pet/context_menus/icons.py`：连接口令行尾加眼睛
+  action（`eye` / `eye_off` 两个图标），点击在 `Password` / `Normal` 间切换。
+- `pet/chat/service.py`：新增 `ChatService.notify_global_finished(text)`（类级），
+  `_finished` 复用它；`pet/chat_reply_voice.py` 新增 `notify_reply_finished()`（惰性取
+  `pet.chat`，无聊天变体可 import）。`pet/window.py` / `pet/overlay_shell.py` 的
+  `_on_look_done` 与 `pet/screen_capture/ask_dialog.py` 的 `_on_reply` 把视觉管线回复
+  送进同一订阅——「念出回复」从此覆盖四类 AI 回复；关着时不建朗读器、不发任何 TTS 请求。
+- `pet/tts/dsh.py`（新）：`dsh` provider，调 `POST /pet/v1/tts` 再下载 `url` 音频；
+  连接参数由 AppShell 启动时 `configure(config)` 注入（按需读 `chat_settings().dsh`）。
+  `pet/voice_chime.synth_attempts` 在 DSH 已连接时把 `dsh` 放到链首，本地链原样兜底。
+  新增配置键 `voice_chime_dsh_voice` / `voice_chime_dsh_speed`（本地覆盖项）。
+- `pet/voice/chime_settings.py`：语音域「合成后端」→「合成后端（本地兜底）」+ 段落说明
+  「供应商/凭据/音色在 DSH：设置 → 鲸鱼娘 → 模型配置 → 语音合成」；引擎行提示改为
+  「DSH 可用时自动优先 DSH」。
+
+**插件（pet-suite，M4 tts row）**
+- `package/src/tts.ts`：从占位行变成真实现——`openai-speech` 协议、`TtsChain` 主备降级、
+  内容哈希缓存（`/pet-suite/tts-cache`，先写 `.part` 再改名）、档级 D22 闸门
+  （`checkSlotFrequency` / commit）、`Config.ttsChain` 全 volatile。
+- `package/src/api.ts`：新增 `POST /pet/v1/tts`（`{text, voice?, speed?, session_id?}` →
+  `{url, cached, ms, ring}`，组件未启用 503）与 `GET /pet/v1/tts/{key}.mp3`（ETag）。
+- `package/client/voice.mjs`：新增 `TtsConfigPage`（Plugins → dsh-pet-suite →
+  pet-suite-tts 行配置：协议/地址/模型/音色/语速/凭据名/明文凭据，可增删/上下移）；
+  「语音合成」设置页提示改为指向行配置。
+- `package/cordis.patch.yml`：tts row 增加 `ttsChain: []` 出厂配置（空链 = 显式未配置）。
+
+**验证**：插件 `node --test test/` **138 passed**（含新增 `test/tts.test.mjs` 9 例）；
+vendor `ruff check pet tests scripts` 全绿；全量 pytest（offscreen）**7056 passed / 16 skipped**
+（新增 `tests/test_tts_dsh.py` 7 例；另有配置快照补 2 键、语音域 DSH 行级豁免、设置页卡片
+标题钉与指南文案同步）。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.13`。
+
+### D54 · 发声渠道收口：插件开关 + 本地引擎只留 edge/sapi + 菜单点外关闭（2026-11-28，vendor `v4.4.0-whale.14`）
+
+**用户口径（2026-11-27/28 两条）**：① 发声渠道 = 本地 TTS 配置 + 插件 TTS 配置两个：
+本地配置单独一个入口，加「使用插件 TTS」开关——关 = 只用本地；开 = 优先插件、失效才走
+本地；桌宠不再有「DSH 语音合成」的设置项（音色等在插件里配），本地引擎只留 edge 与
+Windows 自带两个。② 修复桌宠与托盘右键菜单点击菜单外位置不自动关闭。
+
+**发声渠道（vendor）**
+- `pet/tts/doubao.py`、`pet/tts/mimo.py` 整文件删除；`pet/tts/__init__.py` 只注册
+  dsh/edge/sapi。`TtsProvider` 新增 `in_settings` 标记（默认 True）+ 注册表新查询
+  `settings_providers()`——dsh 标 False：不占「语音引擎」下拉、不带参数行（红线 8，
+  供应商/凭据/音色全在插件 tts row）。
+- `pet/tts/dsh.py`：`fields=()`、plan 只剩 `{provider, ext}`、flavor 只剩端点——
+  D53 引入的本地覆盖键 `voice_chime_dsh_voice` / `voice_chime_dsh_speed` 删除。
+- `pet/voice_chime.py`：新配置键 **`voice_chime_use_plugin_tts`（默认开）**；
+  `synth_attempts` 的链序 = 开 ∧ DSH 已连接 → `["dsh", *本地链]`，否则纯本地链
+  （DSH 再可用也不发请求）；`clean_backend` 只认 `settings_providers()`（动态现查，
+  测试期注册的假 provider 仍合法；手写 `backend: "dsh"` 回落 edge）；MiMo 历史导出
+  符号与平铺键 `mimo_*` 删除。
+- `pet/voice/chime_settings.py`：拆成两卡——「语音合成」（开关行 +
+  说明「两个发声渠道」）与「本地语音引擎」（引擎下拉 + 失败回退 + 参数行）；凭据组
+  按需出现（内置引擎已全部免凭据 → 默认不建组）；全部循环改 `settings_providers()`。
+- `pet/config.py`：删 `voice_chime_mimo_*` 3 键、`voice_chime_doubao_*` 2 键、
+  `voice_chime_dsh_*` 2 键；增 `voice_chime_use_plugin_tts` 1 键（白名单同步）。
+- `pet/features.py`：voice 的 config_keys 同步；`needs_external_process` 翻 False
+  （豆包 ffmpeg 变调退役）；desc 改「优先用插件合成……本地引擎只留 edge 与 Windows 自带」。
+- 连带：`pet/voice/chime_service.py` 删 `MIMO_KEY_MISSING`；`pet/tts_secrets.py` 删
+  `MIMO_API_KEY_REF`；`pet/voice/self_talk.py` 注释同步；`scripts/build_onedir.ps1`
+  keyring 收集理由改写（凭据机制本身 + chat.dsh.token，不再靠收费后端）；
+  `docs/ADDING-A-TTS-PROVIDER.md` 代码位置更新。
+
+**菜单点外关闭（vendor）**
+- 根因：modern 菜单带 `WA_TranslucentBackground` + `FramelessWindowHint`（圆角
+  alpha 需要），这条链路下 Windows 的 popup 鼠标抓取不可靠——点菜单外的**本应用
+  窗口**时按下事件直接派给那个窗口，Qt 自带的「点外关闭」不触发。
+- 对策：`menu_styles/common.py` 新增 `OutsideClickDismissFilter` +
+  `install_outside_click_dismiss(menu)`（应用级过滤器，幂等）：菜单可见期间收到
+  「按下落在菜单树外」或「应用失活」→ close 根菜单 + 全部子菜单。Qt 抓取正常的
+  环境里目标总在树内 = 纯兜底，不改正常路径（stay-open 交互、closeOnTrigger、
+  托盘延后回调全不受影响）。filter 以菜单为 parent，`destroyed` 显式摘除。
+- 接线：`apply_modern_menu_style`（覆盖桌宠右键全树，子菜单经 inherit 同样挂上，
+  都从根算树）与 `app.py::_build_tray` 托盘根菜单（原生 TrackPopupMenu 在部分环境
+  下也不收）。
+
+**测试**：新增 `tests/test_menu_outside_dismiss.py` 6 例（菜单外按下 / 应用失活 /
+树内不误伤 / 子菜单随根收 / 托盘挂守卫 / 菜单销毁后过滤器摘除不触碰失效引用）；
+`test_tts_dsh.py` 重写 11 例（无本地参数 + 开关语义）；`test_voice_chime_settings_layout.py`
+按 edge/sapi 口径重写（凭据组用假引擎代位）；`test_config_schema.py` 快照 ±7 键；
+`test_packaging_keyring_notices.py` 前提改写；`test_settings_copy_lint.py` 删两条
+已失效豁免；`test_voice_chime.py` 平铺键集合更新；删 `test_voice_chime_mimo.py`、
+`test_tts_doubao.py`。ruff 全绿。
+
+**测试基建（同笔收口）**：裸全量在 `test_quick_chat::test_switch_character_…` 的
+`close()/processEvents` 处 **4/4 崩原生**（同点确定性；切片 / 单跑 / 补 import 集
+全部绿）——收集期 item 对象把 Python GC 触发点推进了该用例，某个只被 Python 持有的
+无父子 QObject 被回收后，processEvents 派发指向它的排队事件即崩（**历史遗留的悬垂
+引用**；D54 删模块改变了分配计数才踩中，whale.13 时两次全量恰好没踩到）。
+`tests/conftest.py` 的 `pytest_configure` 增加 `gc.freeze() + gc.set_threshold(...)`
+（测试进程稳定化：只改测试里回收旧对象的时机，不碰产品路径；悬垂引用本体待根治）。
+加钩子后裸全量 **7036 passed / 16 skipped（14 分钟）全程无崩**。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.14`。
+
+### D55 · 菜单点外关闭真机生效：WH_MOUSE_LL 低级钩子兜底（2026-11-28，vendor `v4.4.0-whale.15`）
+
+**用户口径**：D54 之后实机仍然「点菜单外（桌面/别的程序）不关菜单」——D54 的测试
+全绿但真机无效，本条修根因。
+
+**根因（D54 覆盖面的盲区）**：应用级事件过滤器只能看到派进**本进程**的 Qt 事件。
+点桌面/点别的程序时事件根本不进本进程；而 `ApplicationDeactivate` 在「只有弹窗
+可见」时也不触发——弹窗不是激活窗口，应用本就处于 Inactive，没有状态*跳变*就
+没有事件。两个最常见的场景对 D54 过滤器完全不可见；合成事件测试恰好都能造出来，
+所以测试绿、实机瞎。
+
+**对策（vendor，全部在 `menu_styles/common.py`）**
+- 新增 `NativeMenuDismissHook`（进程级单例）+ `install_outside_click_dismiss`
+  升级为**双保险**：D54 应用级过滤器管本进程点击（合成事件/测试环境），D55 原生
+  钩子管桌面与其他程序。
+- 钩子 = 菜单可见期间 `SetWindowsHookExW(WH_MOUSE_LL)`（全系统鼠标事件先经本进程
+  回调一次）：「按下」落在可见菜单的**原生窗口之外**（`WindowFromPoint` →
+  `GetAncestor(GA_ROOT)` 比对 `winId`）→ `QMetaObject.invokeMethod(Queued)`
+  落回事件循环 close 所有可见菜单；点击本身照常 `CallNextHookEx` 放行，绝不吞
+  点击、不改其他程序行为。只拦按下（移动/滚轮/松开直通，热路径零负担）。
+- 生命周期自愈：不数 show/hide 配对（异常路径漏配对会让全局钩子常驻），每个注册
+  菜单装事件过滤器，`Show`/`Hide` 都 `singleShot(0)` 复核「还有没有可见 QMenu」
+  ——有则缓存整棵树的原生句柄并装钩子、没有则卸。不用 `aboutToShow`/`aboutToHide`
+  （实测 `popup()+close()` 链路里 `aboutToHide` 不可靠）。`_sync` 的 pending 复位
+  放 `try/finally`（卡 True = 钩子死透，异常也不许豁免——这正是调试期踩过并用
+  追踪脚本实锤的坑）。
+- 门控：结构体/常量无条件定义（跨平台可导入），真钩子只在 `platformName ==
+  "windows"` 时装——offscreen 测试进程永不装，不打扰测试期的真实鼠标。64 位
+  `HHOOK`/`LRESULT` 原型显式立（默认 `c_int` 会截断句柄）。
+
+**测试**：`tests/test_menu_outside_dismiss.py` 增至 10 例——新增可编程
+`user32` 替身锁钩子行为（点桌面关/菜单内直通不吞/非按下消息与 `nCode<0` 直通/
+树关后句柄簿记清零且钩子卸载/平台门控 `hook is None`）；fixture 增菜单清理兜底
+（老用例故意不收菜单会污染进程级单例的句柄簿记）。ruff 全绿；全量见 §0。
+**真机探针**（真实 windows QPA，非 offscreen）：弹菜单 → `SendInput` 注入点击
+——点桌面远处 → 菜单自动关 ✓；点菜单内分隔线（`WindowFromPoint == 菜单 hwnd`
+命中校验）→ 保持打开 ✓；关菜单后钩子已卸载 ✓。探针曾两次「失败」均为探针自身
+与真实用户鼠标的竞争（真用户点击恰好落在时序窗内触发钩子——反向证明钩子在真机
+生效），紧凑时序 + 光标还原 + 重试后 ALL PASS。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.15`。
+
+### D56 · 右键卡顿根修（过滤器单例化）+ 以管理员权限运行开关（2026-11-28，vendor `v4.4.0-whale.16`）
+
+**用户口径两条**：① 右键弹菜单时桌宠动画轻微卡顿，容易修就修、复杂就算了；② 桌宠能否
+提权防 360/反作弊误杀——可以的话在设置-常规加防误杀开关，默认关，重启生效请说明。
+
+**① 卡顿根修（vendor）**
+- 量化：干净进程一次菜单重建 **139ms**（offscreen 基准），cProfile 显示 ~108ms 是
+  **事件过滤器税**——D54 给每个菜单各挂一个应用级过滤器，modern 树 ~17 个 QMenu，
+  构建期内每个事件最多过 17 个过滤器（二次方税；单次构建 38K 次过滤调用）。D55 的
+  每菜单 eventFilter 是白付的第二份（归因实验：no-d55 只省 ~4ms，no-filters 省 ~125ms）。
+- 修法：`menu_styles/common.py` 新增 **`_AppOutsideClickGuard` 进程级单例**接替
+  「每菜单一个过滤器」——每事件只过一次；关闭口径从「关自己的树」放宽为「关全部
+  可见菜单树」（生产同一时刻只有一棵树可见，等价）。**D55 钩子的 Show/Hide 自愈
+  触发合并进同一过滤器**（零额外税），删掉钩子的 `register_menu`/`eventFilter`。
+  旧 `OutsideClickDismissFilter` 类保留给测试直造与语义参考。幂等标记
+  `menu._outside_click_dismiss` 语义不变。
+- 排障插曲：D56 编辑在 `common.py` 引入两处字符串损坏（弯引号吃掉收 `"""`、悬空
+  UTF-8 首字节），Edit 工具在该区域反复错配后改用按行号字节级直写修复；最终
+  `py_compile` + 引号状态机扫描确认干净。
+- 效果：重建 **139ms → 24ms（6×）且平坦**——低于可感知阈值，用户报告的卡顿主项
+  消除；剩余 ~24ms 是 Qt 建对象的硬成本（结构性，不动）。
+- 附带发现（不影响生产）：`release_menu_tree` 上游注释称「走本函数后增量 0」，
+  但脱离真实时间流的基准循环里 `deleteLater`/50ms 轮询不会跑完（测试假象）；
+  生产路径 exec 后正常调用，无累积。
+
+**② 以管理员权限运行（vendor，`pet/elevation.py` 新模块）**
+- **诚实口径（设置行文案与模块注释同源钉死）**：提权 ≠ 防误杀——改变的是部分
+  安全软件对进程的自动处置；被误报的正解是**信任区加白 + 提交误报申诉**（发行期
+  另有代码签名）。行说明同时如实声明两个代价：启动时的管理员授权弹窗（拒绝则
+  本次降级）、提权期间普通权限窗口拖放文件进桌宠失效（UIPI，文件解读拖图入口）。
+- 机制：新配置键 **`run_elevated`（默认关，全局键，主 config.json）**；
+  `pet/__main__.py` 在**任何锁之前**分流（本进程若已拿门再拉提权实例会被门拒）：
+  `should_relaunch_elevated`（win32 + 键开 + 未提权 + 环境变量防环守卫——UAC 关闭
+  系统上 `runas` 会静默降权，无守卫会无限循环）→ `relaunch_elevated`
+  （`ShellExecuteW runas` 重启自己；源码运行显式 `-m pet` 回放、冻结包原样透传）；
+  **用户拒绝授权 = 显式留痕 + 本次照常降级运行**（红线 7，绝不静默）。重启生效
+  （运行中的进程无法原地提权）。
+- 设置面：常规 → 应用启动「以管理员权限运行」（win32-only，`RUN_ELEVATED_HINT`
+  多句说明）；常规域装配表 `claim("autostart", "run_elevated")` 认领（漏认领会架空，
+  见 `_rebuild_domain_navigation`）；保存链 `config.set("run_elevated", …)`；
+  文案过 `test_settings_copy_lint` 黑话闸（UAC → 通俗说法）。
+
+**测试**：新增 `tests/test_elevation.py` 9 例（决策矩阵：缺省关/键开/防环守卫/
+坏配置/已提权；重启参数构造：源码 `-m pet` 回放与冻结透传；拒绝授权降级 +
+防环标记落位；行接线源码断言 + 诚实口径钉住；config 默认关 + 落盘回读）；
+`test_config_schema.py` 快照 +1 键；`test_menu_outside_dismiss.py` 10 例在单例化
+后全绿（行为语义不变）。ruff 全绿；全量见 §0。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.16`。
+
+### D57 · 拒绝授权即取消启动 + 重置按钮合一 + 配置导入/导出（2026-11-28，vendor `v4.4.0-whale.17`）
+
+**用户口径两条**：① 提权授权弹窗点否应**取消启动**，而不是降级为普通权限运行；
+② 删「重置本宠设置…」「重置全局设置…」两个按钮，改成一个「重置设置…」，并在下方
+新增配置导入/导出按钮。
+
+**① 拒绝授权 = 取消启动（vendor）**
+- `pet/elevation.py::maybe_relaunch_elevated` 返回语义改为 ``int | None``：
+  ``None`` = 照常启动；``0`` = 提权实例已发起（让位退出）；**``2`` = 授权被拒绝
+  （取消本次启动）**——``pet/__main__`` 收到非零码时打 stderr + 返回该码（启动器
+  窗口可见「桌宠已退出（exit code 2）」）。降级运行路线删除：开关开着的语义就是
+  "必须提权"，降级反而违背开它的本意（用户裁定推翻 D56 的降级设计）。防环守卫、
+  下次启动再询问的语义不变；`RUN_ELEVATED_HINT` 同步改为「拒绝则本次不启动桌宠」。
+
+**② 重置按钮合一 + 配置导入/导出（vendor，`pet/settings_reset_defaults.py`）**
+- **重置设置…**（单一按钮，所有页面同文案）：两个配置面**一起**重置——slot 面
+  （每宠偏好）+ 全局面（``config.json``）；非 slot 路由宿主只有全局面，自然只重置
+  那份。确认文案 = 两支旧文案保留集的**并集**（API Key/钥匙串、每宠档案/活跃状态/
+  会话历史），位置如实改写「回默认落位」（全局面重置的既有 G1b 契约；旧 slot 支的
+  "保位置"随双按钮一起退役）。运行态对齐只发**一条** ``CMD_APPLY_SETTINGS_RESET``
+  （指令文件单槽位、后写覆盖先写——再补 slot 的 ``PROFILE_RESET`` 会把重定位顶掉；
+  slot 文件偏好变化走既有 watcher → reload 链）。A04-a 的"双按钮双文案"整节退役
+  （含 `reset_config_for`、`RESET_SLOT_*`/`RESET_GLOBAL_BUTTON_TEXT` 常量）。
+- **配置导出…**：主配置（``config.json``）整份 JSON（``Config.data`` 形状）落到
+  用户选的文件，可直接再导入；取消对话框 = 静默零副作用。
+- **配置导入…**：选 JSON → 只接受**已知键**（与出厂默认键集取交集；``version``
+  永不导入，未知键忽略以防外来版本/垃圾键写坏配置）→ 二次确认（覆盖同名项不可
+  撤销）→ 逐键 ``config.set`` + ``save()`` → 与重置相同的收尾（autostart 收敛 +
+  运行态对齐 + 闸门关窗）。坏 JSON / 非键值顶层 / 零可识别键 = 显式告警零副作用。
+  确认框独立函数 ``_import_confirm``（测试打桩面）。
+- **导出/导入并排一行**（D57 追加用户口径）：包一层行容器交给侧栏布局——侧栏宽度
+  跟踪（``sidebar_content_width``）只认 ``itemAt().widget()``，嵌套布局会被跳过，
+  容器把两枚按钮提示宽之和交给宽度跟踪。带图标带省略号的「配置导出…」提示宽
+  111px，并排 228px 会把侧栏撑到 253px——720 紧凑窗下「功能」页 416px 的表单必被
+  裁切（实测）；按钮因此定稿「配置导出」「配置导入」（无图标无省略号，提示宽
+  78px，并排 162px，侧栏保持 200px 设计令牌，13px 余量），打开对话框的语义由
+  tooltip 承担。
+- 连带：`settings_widgets.py` 与侧栏测试注释里的「重置本宠设置…」字样同步。
+
+**测试**：`test_settings_reset_defaults.py` 大改——语义契约区保留（`reset_to_defaults`
+行为不变），接线区按 D57 重写（单按钮/合一文案/双面重置/边界：别的宠与活跃集合
+字节不动、本宠 slot 面回默认、档案几何不删、对齐指令单条全局）；新增导出/导入
+6 例（整份落盘、取消静默、未知键与 version 防线、坏输入三连零副作用；断言一律走
+设置窗正在编辑的那一面——空身份会话按 slot0 分流后每宠键会迁移，导入导出断言
+只用全局键）；`test_elevation.py` 更新（成功=0 / 拒绝=2 / 关闭=None + 文案钉住）；
+`test_settings_ia_first_cut.py` v1 文案钉与首屏行序同步；`test_settings_sidebar_and_chrome.py`
+侧栏命令按钮改三枚（150% 字体判据改钉「不省略」——文案变短后 200px 装得下，
+"侧栏跟涨"改由合成按钮用例守住）；`test_settings_slot_config_route.py` 两条旧口径
+钉（"子宠 reset 只动 slot 文件 / 主配置不碰"）随合一口径重写（两面一起重置 + 档案
+几何不删；确认框替身改单参——两参 `build_reset_confirm_box(host, scope)` 已退役），
+模块 docstring 第 3 条同步。ruff 全绿；全量见 §0。
+
+**真机实机验证（2026-11-28 交付重启时实测）+ 防环守卫改 argv**：提权开关开着
+（D56 验收时打开）的真机上，桌宠启动链 = 启动器 → `maybe_relaunch_elevated` →
+ShellExecuteW "runas" → UAC → 提权实例拿 gate 正常运行（gate trace + pet 日志 +
+窗口显示，全链实测通过；授权被拒/超时 = exit 2 取消启动，符合新口径）。实测同时
+抓到一个真实缺陷：**ShellExecuteW "runas" 的提权子进程不继承调用方环境变量**
+（探针三次复现：显式设置的环境标记在提权进程里读不到；APPDATA 等系统级变量
+不受影响）——原 D56 防环守卫（环境变量标记）在真实 UAC 下是空防，在 UAC 关闭
+的系统上（runas 静默以普通权限启动、永远到不了 is_admin 分支）会无限循环拉起。
+修复：防环标记改走 **argv**（`ELEVATION_ATTEMPT_FLAG = "--dsh-pet-elevation-attempted"`,
+`relaunch_elevated` 在两种形态（源码/冻结）的参数末尾都追加；下游参数解析只认
+特定旗标、未知参数忽略，不受干扰），环境变量守卫删除；`elevation.py` 注释与
+`relaunch_elevated` 失败分支的 D56 残留措辞（"以普通权限继续"）同步修正；
+`test_elevation.py` 13 例全部改钉 argv 语义（守卫用例/两种形态的参数钉/拒绝=2）。
+排查期间的对照实验结论也落了档：ShellExecuteW "runas" 直拉 python.exe 时
+**cwd 正确继承**（`-m pet` 可用），经 cmd.exe 包装则 cwd 落 System32——
+"No module named pet" 是包装层造成，非提权链缺陷。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.17`。
+
+### D58 · agent 联动域恢复上游语义：默认联动电脑版 DSH（2026-11-29，vendor `v4.4.0-whale.18`）
+
+**用户口径**：D41 的「桌面端出局」说的是 **DSH 连接方面**（不作为宿主/不拉起/不装
+pet-suite）；agent 联动是报告 agent 工具工作状态的上游功能（不止 DSH，还有
+Claude Code/Cursor/OpenCode），跑在个人电脑上——**默认联动电脑版，没有电脑版才
+检测 web 版**。D41 把联动域也一起删了（候选 19387 / 桌面端进程旁路 / desktop
+profile 装桥排除），个人电脑常态（桌面端开着、`dsh web` 没跑）因此被误判离线
+（用户实测踩到）。
+
+**恢复面（`pet/agent_link/` + `pet/harness_launcher.py`）**
+- `dsh_state.py::candidate_ports`：候选恢复 `{19387, 3080, 38080}`——桌面端固定
+  端口回归；显式端口与 `DSH_PORT` 环境变量照旧并入。
+- `agent_link/__init__.py::_probe_online`：恢复**桌面端进程旁路**——端口全 miss
+  时以 `harness_launcher.desktop_process_running()` 兜底判在线。
+- `agent_link/__init__.py::_real_profiles`：**desktop profile 回归桥接安装面**
+  （不再排除）——桥装不进桌面端 profile 就收不到它的状态事件。
+- `harness_launcher.py`：**只读**恢复桌面端进程检测（`_DESKTOP_EXE_NAME` +
+  `_pid_image_path` + `_enum_pids`（psapi `EnumProcesses`，抽出的测试接缝）+
+  `desktop_processes` + `desktop_process_running`）。**拉起/注册表/启动目标保持
+  D41 删除态**（`LAUNCH_TARGETS`/`resolve_launch_target` 不含 desktop；
+  `_spawn_desktop` 不回归）——出局范围从「连接侧 + 联动侧」修正回「仅连接侧」。
+
+**测试**：`test_dsh_state.py` 旧钉改写（19387 必须在候选 + 显式/环境变量并入）；
+`test_agent_link.py` profile 枚举旧钉改写（desktop 回归枚举、按名排序）+ 新增
+`_probe_online` 旁路两例（进程在=在线并落待机基线、进程不在=真离线）；
+`test_harness_launcher.py` 旧钉翻转（`desktop_process_running` 回归 + 启动侧
+`DESKTOP_SUPPORTED`/`_spawn_desktop` 保持删除）+ 新增映像名过滤三段式用例 +
+只读面源码级钉（`_spawn_desktop`/`Uninstall` 不得回归）。ruff 全绿；全量见下方补测修正。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.18`。
+
+**补测修正（2026-11-29，落库前全量实测抓到）**：D58 的探活第二腿（进程旁路）没进
+测试 rig——`_probe_online` 端口全 miss 时真调 `desktop_process_running()`，实机上
+DeepSeek Harness 开着时，四个钉死离线的旧用例被旁路翻案（`_online` 为 True ≠ 期望
+False；当时全量 **4 failed / 7055 passed / 16 skipped**，30:34）。生产语义没有错
+（「端口全 miss + 桌面端进程在 ⇒ 在线」正是 D58 要的），错在用例没跟上 D58。修法与
+D58 新增旁路两例同口径：三个 rig/fixture（`test_final_interaction_regressions`
+autouse、`TestMultiDshInstanceIsolation._make_rig`、
+`test_agent_link_subtraction._make_dsh_monitor`）统一补钉
+`desktop_process_running → False`，离线口径只由 `is_running` 单腿决定，D58 旁路两例
+（显式钉 True/False）不受影响。落库前复跑全量 **7058 passed / 16 skipped / 0 failed**
+（28:17，全程桌面端开着——离线用例不再随实机漂移得证；7055+4−1 = 7058，−1 是下面
+清理删掉的 psutil 专项）。
+
+**同批残留清理（D51/D52 收尾，chore 不占版本号）**：① **psutil 出运行时依赖**——
+pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面）：
+`requirements.txt` 注释改墓碑说明、`test_psutil_is_declared_for_sysinfo_monitors`
+删除（一般守卫 `test_pet_third_party_imports_are_declared` 保留）、三个构建脚本
+（onedir.ps1/linux.sh/macos.sh）删 `--collect-all psutil`；② `pyproject.toml` 删
+`pet/island/balance.py` 的 F401 豁免（文件已随 D52 删除）；③
+`scripts/capture_settings_pages.py` 删 `island_*_check`/`island_info_mode_select`/
+`quick_launch_editor` 死引用（D51/D52 删功能时漏掉的开发脚本，原样一跑必炸）。
+
 ### （待续）
