@@ -124,7 +124,7 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   assert.match(source, /AppSecret 凭据名（DSH 凭据文件 \/ 环境变量）/, 'secretEnv 字段')
   assert.match(source, /AppSecret（明文，可留空则用凭据名）/, 'appSecret 字段')
   assert.match(source, /主人 openid 列表（逗号分隔；官方传输 owner 判定）/, 'ownerOpenids 字段')
-  assert.match(source, /从上方状态卡「最近 openid」复制/, 'openid 出处指引（状态卡联动）')
+  assert.match(source, /私聊机器人一句即出现在「添加」面板；也可手填/, 'openid 出处指引（添加面板联动）')
   // 草稿归一 + 保存 ops（照 onebot 整对象模式）
   assert.match(source, /official: \{\s*enabled: ofc\.enabled === true/, 'draft 归一：official 对象')
   assert.match(source, /\{ op: 'set', path: \['official'\], value: \{/, 'official 整对象落配置')
@@ -139,16 +139,21 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   assert.match(source, /token 剩余 /, 'token 有效期展示')
 })
 
-test('QQ 双传输分账与 openid 一键填入（D72）', () => {
+test('QQ 双传输分账与 openid 添加面板（D72/D73）', () => {
   // 计数分账：OneBot 块显 onebotCounters，official 块显 official.counters
   assert.match(source, /const c = data\.onebotCounters \|\| counters/, 'OneBot 块用 onebotCounters（分账）')
   assert.match(source, /const c = official\.counters \|\| \{\}/, 'official 块用 official.counters（分账）')
   assert.match(source, /各自分账，D72/, '分账口径写进页面')
-  // 最近 openid 一键填入（状态卡 → 表单 ownerOpenidsText）
-  assert.match(source, /function QqStatusCard\(\{ onPickOpenid \} = \{\}\)/, '状态卡接收 onPickOpenid')
-  assert.match(source, /onClick: \(\) => onPickOpenid\?\.\(oid\)/, 'openid 渲染为可点按钮')
-  assert.match(source, /最近 openid（点击填入主人列表）：/, '有 openid 时展示可点列表')
-  assert.match(source, /最近 openid：—（收到第一条私聊\/群消息后出现在这里/, '无 openid 时的指引文案')
+  // 轮询上提（D73）：表单层轮询，状态卡纯渲染（表单与添加面板共用一份数据）
+  assert.match(source, /function QqStatusCard\(\{ data = null, error = null, onPickOpenid \} = \{\}\)/, '状态卡纯渲染（接收 data/error）')
+  assert.match(source, /h\(QqStatusCard, \{ data: qqStatusData, error: qqStatusError \}\)/, '表单传入轮询数据')
+  assert.match(source, /状态轮询上提到表单层（D73）/, '轮询上提注释在位')
+  // openid 添加面板（D73）：字段右侧「添加」按钮 + 从新到旧 10 条 + 一键添加
+  assert.match(source, /showOpenidPicker \? '收起 ▴' : '添加 ▾'/, '字段右侧添加/收起按钮')
+  assert.match(source, /最近捕获（从新到旧，点「添加为主人」）：/, '面板从新到旧口径')
+  assert.match(source, /already \? '已在列表' : '添加为主人'/, '一键添加 + 已在列表标灰')
+  assert.match(source, /从新到旧，最多 10 条/, '空态指引（最多 10 条）')
+  assert.match(source, /最近 openid（新→旧，一键添加入口在下方「主人 openid 列表」旁）：/, '状态卡纯展示（新→旧 + 指引）')
   assert.match(source, /已把 openid 加进主人列表（记得点保存）/, '一键填入的显式状态提示')
   assert.match(source, /该 openid 已在主人列表里/, '重复填入显式提示')
   // 多主人口径（qq-private 共用）

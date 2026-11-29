@@ -797,39 +797,17 @@ window.__ModuleLoader__.load({
         }
       }
 
-      /** 连接状态卡：10s 轮询 /pet/v1/qq/status，同源 cookie（§9 #48 纪律）。
-       *  props.onPickOpenid(openid)：官方卡「最近 openid」一键填入主人列表（D72）。 */
-      function QqStatusCard({ onPickOpenid } = {}) {
-        const [state, setState] = useState({ status: 'loading' })
-        useEffect(() => {
-          let alive = true
-          const load = async () => {
-            try {
-              const res = await fetch('/pet/v1/qq/status', { credentials: 'same-origin', cache: 'no-store' })
-              const body = await res.json().catch(() => null)
-              if (!alive) return
-              if (!res.ok) {
-                setState({ status: 'error', code: body?.error?.code ?? `HTTP ${res.status}`, message: body?.error?.message || `HTTP ${res.status}` })
-              } else {
-                setState({ status: 'ready', data: body })
-              }
-            } catch (error) {
-              if (alive) setState({ status: 'error', code: 'network', message: error?.message || '网络错误' })
-            }
-          }
-          load()
-          const timer = setInterval(load, QQ_STATUS_POLL_MS)
-          return () => { alive = false; clearInterval(timer) }
-        }, [])
-        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, 'QQ 连接状态读取中…')
-        if (state.status === 'error') {
-          const hint = state.code === 'qq-component-disabled'
+      /** 连接状态卡（D72 起纯渲染）：轮询上提到 QqConfigPage（表单「添加」面板共用同一份
+       *  状态数据，不双轮询）。props.data = /pet/v1/qq/status 应答体；error = {code,message}。 */
+      function QqStatusCard({ data = null, error = null, onPickOpenid } = {}) {
+        if (!data && !error) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, 'QQ 连接状态读取中…')
+        if (error) {
+          const hint = error.code === 'qq-component-disabled'
             ? '（到 Plugins → dsh-pet-suite → 包含的组件 开启 qq 后可用）'
             : ''
           return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } },
-            `QQ 状态读取失败：${state.message}${state.code ? `（${state.code}）` : ''}${hint}`)
+            `QQ 状态读取失败：${error.message}${error.code ? `（${error.code}）` : ''}${hint}`)
         }
-        const data = state.data || {}
         const conn = data.connection || {}
         const counters = data.counters || {}
         const busyEntries = (data.gate?.entries || []).filter((e) => e.busy)
@@ -867,12 +845,13 @@ window.__ModuleLoader__.load({
             groups.length > 0 ? `群窗口：${groups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '',
             voiceGroups.length > 0 ? `群语音窗口：${voiceGroups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '')
           : null,
-        officialCard(data.official, onPickOpenid))
+        officialCard(data.official))
       }
 
       /** 官方 Bot 传输状态块（D70；传输未创建 = data.official 缺席 → 不渲染）。
-       *  D72：计数与 OneBot 分账各显各的；最近 openid 可一键填入主人列表。 */
-      function officialCard(official, onPickOpenid) {
+       *  D72：计数与 OneBot 分账各显各的。D73：openid 列表为纯展示（新→旧 + 来源/时间），
+       *  一键添加入口移到表单「主人 openid 列表」旁的「添加」面板。 */
+      function officialCard(official) {
         if (!official) return null
         const ofcColor = official.state === 'connected'
           ? '#2e9e5b'
@@ -881,7 +860,7 @@ window.__ModuleLoader__.load({
           ? `${Math.max(0, Math.round((official.tokenExpiresAt - Date.now()) / 60000))} 分钟`
           : '未获取'
         const c = official.counters || {}
-        const openids = official.lastOpenids || []
+        const seen = official.lastOpenids || []
         return h('div', { style: { borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
             h('strong', { style: { fontSize: 13 } }, '官方 Bot 传输'),
@@ -895,16 +874,11 @@ window.__ModuleLoader__.load({
           h('div', { style: { fontSize: 12 } },
             `计数：收 ${c.received ?? 0} · 回 ${c.replied ?? 0} · 丢 ${c.dropped ?? 0}`
             + ` · 未绑档 ${c.unbound ?? 0} · 失败 ${c.failed ?? 0} · 命令 ${c.commands ?? 0}（各自分账，D72）`),
-          openids.length > 0
-            ? h('div', { style: { fontSize: 11.5, opacity: 0.8, wordBreak: 'break-all', display: 'flex', flexDirection: 'column', gap: 4 } },
-              '最近 openid（点击填入主人列表）：',
-              h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 6 } },
-                openids.map((oid) => h('button', {
-                  key: oid,
-                  type: 'button',
-                  onClick: () => onPickOpenid?.(oid),
-                  style: { ...buttonStyle, fontSize: 11, padding: '2px 8px', wordBreak: 'break-all', maxWidth: '100%' },
-                }, oid))))
+          seen.length > 0
+            ? h('div', { style: { fontSize: 11.5, opacity: 0.8, wordBreak: 'break-all', display: 'flex', flexDirection: 'column', gap: 2 } },
+              `最近 openid（新→旧，一键添加入口在下方「主人 openid 列表」旁）：`,
+              ...seen.map((r) => h('div', { key: r.openid, style: { fontSize: 11, opacity: 0.85 } },
+                `${r.openid} · 来自${r.entry} · ${new Date(r.at).toLocaleTimeString()}`)))
             : h('div', { style: { fontSize: 11.5, opacity: 0.7, wordBreak: 'break-all' } },
               `最近 openid：—（收到第一条私聊/群消息后出现在这里；被动回复在途 ${official.pendingReplies ?? 0} 条）`))
       }
@@ -914,6 +888,32 @@ window.__ModuleLoader__.load({
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
+        const [showOpenidPicker, setShowOpenidPicker] = useState(false)
+        const [qqStatusData, setQqStatusData] = useState(null)
+        const [qqStatusError, setQqStatusError] = useState(null)
+        // 状态轮询上提到表单层（D73）：状态卡与「添加 openid」面板共用同一份数据，不双轮询。
+        useEffect(() => {
+          if (view === 'summary') return
+          let alive = true
+          const load = async () => {
+            try {
+              const res = await fetch('/pet/v1/qq/status', { credentials: 'same-origin', cache: 'no-store' })
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) {
+                setQqStatusError({ code: body?.error?.code ?? `HTTP ${res.status}`, message: body?.error?.message || `HTTP ${res.status}` })
+              } else {
+                setQqStatusError(null)
+                setQqStatusData(body)
+              }
+            } catch (error) {
+              if (alive) setQqStatusError({ code: 'network', message: error?.message || '网络错误' })
+            }
+          }
+          load()
+          const timer = setInterval(load, QQ_STATUS_POLL_MS)
+          return () => { alive = false; clearInterval(timer) }
+        }, [view])
         if (view === 'summary') {
           return h('span', null, 'QQ 双传输（官方 Bot + OneBot 11，可并存）：文本 + 语音（silk）闭环 + D23 群闸门；未绑档静默丢弃（D22）')
         }
@@ -924,6 +924,18 @@ window.__ModuleLoader__.load({
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
         const patchOnebot = (next) => patch({ onebot: { ...base.onebot, ...next } })
         const patchOfficial = (next) => patch({ official: { ...base.official, ...next } })
+        // D73：「添加 openid」面板数据源 = 状态轮询的 official.lastOpenids（新者在前，≤10）。
+        const seenOpenids = (qqStatusData?.official?.lastOpenids || []).slice(0, 10)
+        const currentOwners = String(base.ownerOpenidsText || '')
+          .split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean)
+        const addToOwners = (oid) => {
+          if (currentOwners.includes(oid)) {
+            setStatus('该 openid 已在主人列表里')
+            return
+          }
+          patch({ ownerOpenidsText: [...currentOwners, oid].join(', ') })
+          setStatus('已把 openid 加进主人列表（记得点保存）')
+        }
         const patchGate = (next) => patch({ gate: { ...base.gate, ...next } })
         const save = async () => {
           if (!form || !writable) return
@@ -997,18 +1009,7 @@ window.__ModuleLoader__.load({
             + '语音：收到的语音消息经 silk 解码走「语音识别」链转写（群语音限频防成本攻击）；'
             + '回复可合成语音（需「包含的组件」开启 tts 且语音合成链已配置，ffmpeg 用于 silk 转码）——'
             + '任何语音失败都会自动降级补发文本，绝不静默（红线 7）。'),
-          h(QqStatusCard, {
-            onPickOpenid: (oid) => {
-              const current = String(base.ownerOpenidsText || '')
-                .split(/[,，;；\s]+/).map((s) => s.trim()).filter(Boolean)
-              if (current.includes(oid)) {
-                setStatus('该 openid 已在主人列表里')
-                return
-              }
-              patch({ ownerOpenidsText: [...current, oid].join(', ') })
-              setStatus('已把 openid 加进主人列表（记得点保存）')
-            },
-          }),
+          h(QqStatusCard, { data: qqStatusData, error: qqStatusError }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.onebot.enabled, disabled: !writable, onChange: (e) => patchOnebot({ enabled: e.target.checked }) }),
@@ -1036,8 +1037,46 @@ window.__ModuleLoader__.load({
                 h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
                   h('label', { style: labelStyle }, 'AppSecret（明文，可留空则用凭据名）'),
                   h('input', { type: 'password', style: inputStyle, value: base.official.appSecret, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOfficial({ appSecret: e.currentTarget.value }) }))),
-              field('主人 openid 列表（逗号分隔；官方传输 owner 判定）',
-                textInput(base.ownerOpenidsText, (v) => patch({ ownerOpenidsText: v }), { placeholder: '从上方状态卡「最近 openid」复制', spellCheck: false, disabled: !writable })),
+              h('div', { style: { display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' } },
+                h('div', { style: { flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column', gap: 4 } },
+                  h('label', { style: labelStyle }, '主人 openid 列表（逗号分隔；官方传输 owner 判定）'),
+                  textInput(base.ownerOpenidsText, (v) => patch({ ownerOpenidsText: v }), { placeholder: '私聊机器人一句即出现在「添加」面板；也可手填', spellCheck: false, disabled: !writable })),
+                h('button', {
+                  type: 'button',
+                  disabled: !writable,
+                  onClick: () => setShowOpenidPicker((v) => !v),
+                  style: { ...buttonStyle, whiteSpace: 'nowrap' },
+                }, showOpenidPicker ? '收起 ▴' : '添加 ▾')),
+              showOpenidPicker
+                ? h('div', {
+                  style: {
+                    border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 8,
+                    padding: 10, display: 'flex', flexDirection: 'column', gap: 6,
+                  },
+                },
+                seenOpenids.length === 0
+                  ? h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7 } },
+                    '还没有捕获到 openid——让要加主人的人私聊机器人一句、或在群里 @ 一下，这里就会出现（从新到旧，最多 10 条）。')
+                  : [
+                    h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7 } }, '最近捕获（从新到旧，点「添加为主人」）：'),
+                    ...seenOpenids.map((r) => {
+                      const already = currentOwners.includes(r.openid)
+                      return h('div', {
+                        key: r.openid,
+                        style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', wordBreak: 'break-all' },
+                      },
+                      h('span', { style: { fontSize: 11.5, flex: 1, minWidth: 160 } },
+                        `${r.openid}（来自${r.entry} · ${new Date(r.at).toLocaleTimeString()}）`),
+                      h('button', {
+                        type: 'button',
+                        disabled: already || !writable,
+                        onClick: () => addToOwners(r.openid),
+                        style: { ...buttonStyle, fontSize: 11.5 },
+                      }, already ? '已在列表' : '添加为主人'))
+                    })
+                  ],
+                )
+                : null,
               h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
                 '官方传输只收「@ 它」的群消息与「私聊它」的消息（平台特性）；openid 是平台按「机器人 appid + 用户」生成的匿名稳定 ID（拿不到 QQ 号，故此处与 OneBot 的管理员 QQ 号是两套）。'
                 + '主人支持填多个（逗号分隔）；所有主人——无论从 OneBot（QQ 号）还是官方传输（openid）进来——私聊共用 qq-private 同一档同一份对话记忆。'

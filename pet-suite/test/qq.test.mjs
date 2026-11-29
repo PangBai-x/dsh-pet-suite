@@ -946,7 +946,28 @@ test('D70 幂等重放 + 未绑档静默 + 状态面 official 块', async (t2) =
   assert.equal(official.state, 'connected')
   assert.equal(official.appId, '100001')
   assert.ok(official.tokenExpiresAt > 0, 'token 有效期记账')
-  assert.ok(official.lastOpenids.includes('openid-zz'), '最近 openid 供 ownerOpenids 复制')
+  // D73：lastOpenids = [{openid, entry, at}]，新者在前；来源字段随入口（私聊/群聊）
+  assert.equal(official.lastOpenids[0]?.openid, 'openid-zz', '最近 openid 新者在前')
+  assert.equal(official.lastOpenids[0]?.entry, '私聊', '来源标记（C2C → 私聊）')
+  assert.ok(official.lastOpenids[0]?.at > 0, '捕获时间在位')
+})
+
+test('D73 lastOpenids 上限 10 条且重见置顶（面板数据源）', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  for (let i = 0; i < 12; i++) {
+    await h.dispatch('C2C_MESSAGE_CREATE', { id: `m${i}`, author: { user_openid: `openid-${i}` }, content: 'x' })
+  }
+  await waitFor(() => h.impl.status().official.lastOpenids.length === 10)
+  const ids = h.impl.status().official.lastOpenids.map((r) => r.openid)
+  assert.deepEqual(ids, ['openid-11', 'openid-10', 'openid-9', 'openid-8', 'openid-7', 'openid-6', 'openid-5', 'openid-4', 'openid-3', 'openid-2'], '新者在前、裁到 10 条')
+  // 重见（第 12 条的作者再发）→ 挪到最新位并刷新时间
+  const before = h.impl.status().official.lastOpenids[0]
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm-again', author: { user_openid: 'openid-11' }, content: 'x' }, 99)
+  await waitFor(() => h.impl.status().official.lastOpenids.length === 10
+    && h.impl.status().official.lastOpenids[0].at > before.at)
+  assert.equal(h.impl.status().official.lastOpenids[0].openid, 'openid-11', '重见置顶')
+  assert.equal(h.impl.status().official.lastOpenids.filter((r) => r.openid === 'openid-11').length, 1, '重见去重不堆叠')
 })
 
 test('D72 计数分账：官方与 OneBot 各记各的（聚合 = 两者之和，兼容面不破）', async (t2) => {

@@ -201,8 +201,8 @@ export interface QqStatus {
     tokenExpiresAt: number
     /** seq 管理器跟踪中的被动回复数。 */
     pendingReplies: number
-    /** 最近收到事件的 openid（ownerOpenids 配置面：状态卡显示供复制）。 */
-    lastOpenids: string[]
+    /** 最近收到事件的 openid（D72：新者在前、带来源/时间、≤10 条——表单「添加」面板数据源）。 */
+    lastOpenids: Array<{ openid: string; entry: string; at: number }>
     /** 官方传输单独计数（D72：与 OneBot 各记各的）。 */
     counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
   }
@@ -225,7 +225,8 @@ export class QqServiceImpl {
   private lastTransportKey = ''
   private lastOfficialKey = ''
   /** 官方传输最近事件的 openid（状态卡显示供 ownerOpenids 复制；≤5 条去重）。 */
-  private readonly recentOpenids: string[] = []
+  /** 最近收到事件的 openid（D72：新者在前、带来源/时间；≤10 条，表单「添加」面板数据源）。 */
+  private readonly recentOpenids: Array<{ openid: string; entry: string; at: number }> = []
 
   /** 按传输分账计数（D72）：聚合 counters = 两者之和。 */
   private bumpCounters(source: 'onebot' | 'official', key: QqCounterKey): void {
@@ -442,9 +443,11 @@ export class QqServiceImpl {
 
   private recordOfficialOpenid(msg: ParsedQqMessage): void {
     const openid = String(msg.senderId ?? '')
-    if (!openid || this.recentOpenids.includes(openid)) return
-    this.recentOpenids.push(openid)
-    if (this.recentOpenids.length > 5) this.recentOpenids.shift()
+    if (!openid) return
+    // 去重（重见即挪到最新位并刷新来源/时间）；新者在前，≤10 条（D72 表单面板）。
+    const rest = this.recentOpenids.filter((r) => r.openid !== openid)
+    rest.unshift({ openid, entry: msg.isGroup ? '群聊' : '私聊', at: Date.now() })
+    this.recentOpenids.splice(0, this.recentOpenids.length, ...rest.slice(0, 10))
   }
 
   /** 一条 ws 帧 → 全管线（异步；异常由调用方捕获留痕）。pending = 主人待办重放。 */
