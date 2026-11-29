@@ -9,6 +9,7 @@
 import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
 import { canonicalSttProtocol } from './stt.js'
+import type { DistillConfig } from './distill.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
@@ -49,6 +50,9 @@ export interface CoreConfig {
   sttChain: SttRingBinding[]
   /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。 */
   channelDefaults: Record<string, ChannelKnobs>
+  /** M1.5 记忆蒸馏（§10.1）：enabled 出厂 false（自动触发烧模型额度，用户裁定）；
+   *  手动 /pet 记忆 提炼 不受门控。 */
+  distill: DistillConfig
   /** D14：/pet/v1 管理级 token。空 = 同机开发开放；跨机/组网场景必须配（D14 硬基线）。 */
   localToken: string
 }
@@ -99,6 +103,13 @@ export const ConfigSchema = z.object({
       live: z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
     })
     .volatile(),
+  distill: z
+    .object({
+      enabled: z.boolean().default(false).description('自动蒸馏总开关（每日 04:00 / 攒够 40 条触发；每次蒸馏是一次模型调用）'),
+      dailyAt: z.string().default('04:00').description('每日触发时刻（本地时区 HH:MM）'),
+      everyMessages: z.number().default(40).description('增量条数兜底：owner 新消息攒够即提前蒸馏'),
+    })
+    .volatile(),
   localToken: z.string().default('').volatile(),
 })
 
@@ -121,6 +132,8 @@ export function normalizeConfig(raw: unknown): CoreConfig {
   const chatChain = valueOf<unknown>(cfg.chatChain)
   const sttChain = valueOf<unknown>(cfg.sttChain)
   const channelDefaults = valueOf<unknown>(cfg.channelDefaults)
+  const distillRaw = valueOf<unknown>(cfg.distill)
+  const distillObj = (distillRaw && typeof distillRaw === 'object' ? distillRaw : {}) as Record<string, unknown>
   const localToken = valueOf<unknown>(cfg.localToken)
   return {
     workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
@@ -153,6 +166,13 @@ export function normalizeConfig(raw: unknown): CoreConfig {
       : [],
     channelDefaults:
       channelDefaults && typeof channelDefaults === 'object' ? (channelDefaults as Record<string, ChannelKnobs>) : {},
+    distill: {
+      enabled: distillObj.enabled === true,
+      dailyAt: typeof distillObj.dailyAt === 'string' && /^\d{1,2}:\d{2}$/.test(distillObj.dailyAt.trim()) ? distillObj.dailyAt.trim() : '04:00',
+      everyMessages: Number.isFinite(Number(distillObj.everyMessages))
+        ? Math.min(500, Math.max(5, Math.floor(Number(distillObj.everyMessages))))
+        : 40,
+    },
     localToken: typeof localToken === 'string' ? localToken : '',
   }
 }

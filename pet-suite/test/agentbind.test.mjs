@@ -13,6 +13,7 @@ import fs from 'node:fs'
 
 import { bindAgent, onPreStep, disposeAllBindings } from '../package/dist/agentbind.js'
 import { PetStore } from '../package/dist/store.js'
+import { MemoryStore } from '../package/dist/memory.js'
 
 function makeStore(dir) {
   const store = new PetStore(Date.now(), dir)
@@ -165,5 +166,30 @@ test('search=always：工具可见 + persona 区每轮注入「先搜索再回�
     assert.doesNotMatch(persona.text(), /【搜索策略】/)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('记忆注入面（M1.5）：有 L2/L3 记忆 = persona 区尾部【记忆】段；空记忆不加段', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  const memoryDir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    const memory = new MemoryStore(memoryDir)
+    const depsWith = (mem) => ({ ...makeDeps(store), memoryOf: () => mem })
+    // 空：不加段
+    const a1 = makeAgent('sess-g')
+    bindAgent(a1.agent, depsWith(memory))
+    assert.doesNotMatch(a1.captured.personaRegistrations.at(-1).text(), /【记忆】/, '空记忆零噪音')
+    // 写入蒸馏产物（真实 MemoryStore API，模拟 distill 写回）→ 下一轮 text() 现算出现
+    memory.putDailySummary('default', '2026-11-28', '聊了记忆蒸馏的设计。')
+    memory.putFact('default', '喜好', '蓝色', true, 'f1')
+    const text2 = a1.captured.personaRegistrations.at(-1).text()
+    assert.match(text2, /【记忆】/, '有记忆 = 注入')
+    assert.match(text2, /2026-11-28：聊了记忆蒸馏的设计/)
+    assert.match(text2, /喜好：蓝色/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(memoryDir, { recursive: true, force: true })
   }
 })

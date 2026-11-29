@@ -19,6 +19,7 @@ import { auditOf, type SlotManager } from './slots.js'
 import type { MemoryStore } from './memory.js'
 import type { PetStore } from './store.js'
 import { resolveKnobs, sanitizeOverride, type SearchMode } from './knobs.js'
+import { isOwnerEntry, isDistillRunning } from './distill.js'
 import type { CommandResultLike, HostContext, PetAgentLike } from './hostservices.js'
 
 export interface CommandDeps extends AgentBindDeps {
@@ -26,6 +27,8 @@ export interface CommandDeps extends AgentBindDeps {
   memory: MemoryStore
   /** 会话映射反查：sessionId → (入口, 档)。 */
   entryOfSession(sessionId: string): EntryId | undefined
+  /** M1.5 蒸馏服务（core 挂载；缺失 = 提炼命令显式报错）。 */
+  distill?: import('./distill.js').DistillService
 }
 
 export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status' | 'search' | 'reasoning'
@@ -76,7 +79,7 @@ const PET_USAGE = [
   '鲸鱼娘管理命令：',
   '/pet 角色 [列表|卡名] —— 同档轻切换人设（记忆不动）',
   '/pet 档位 [列表|档名|临时 <名>|回|新建 <名>|删除 <名>]',
-  '/pet 记忆 [状态|清空] —— 清空需二次确认',
+  '/pet 记忆 [状态|提炼|清空] —— 提炼=手动蒸馏（M1.5）；清空需二次确认',
   '/pet 状态 —— 当前档、人设、模型、能力开关',
   '/pet 搜索 [关|自动|总是|清除] —— 本入口联网搜索（§9.4，粘性；清除=回通道默认）',
   '/pet 推理 [默认|低|中|高|清除] —— 本入口推理等级（§9.4，粘性）',
@@ -113,6 +116,8 @@ interface PetDeps {
   /** §9.4 通道默认矩阵（D62）：搜索/推理的解析与 /pet 状态展示用。 */
   channelDefaults(): Record<string, import('./config.js').ChannelKnobs | undefined>
   entryOfSession(sessionId: string): EntryId | undefined
+  /** M1.5 蒸馏服务（core 挂载；缺失 = 提炼命令显式报错）。 */
+  distill?: import('./distill.js').DistillService
 }
 
 function handleRole(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
@@ -203,12 +208,42 @@ function handleMemory(deps: PetDeps, agent: PetAgentLike, input: string): Comman
     deps.slots.setEntryBinding(entry, deps.store.binding(entry), 'admin') // 仅触发审计留痕
     return { kind: 'success', text: `档「${resolved.slot.name}」的 L2/L3 记忆已清空（L1 对话历史不动；会话清理走删档）` }
   }
+  // M1.5：手动蒸馏（§10.1；enabled 只门控自动触发）。喂料只认 owner 入口——
+  // 群聊/直播入口的消息不进记忆（红线 3），在这里显式拒绝而不是跑出"无内容"。
+  if (input === '提炼' || input === '蒸馏') {
+    if (!deps.distill) return { kind: 'error', text: '蒸馏服务不可用（core 未挂载 DistillService）' }
+    if (!isOwnerEntry(entry)) {
+      return { kind: 'error', text: '群聊/直播入口的消息不进记忆（红线 3：他人消息永不进 L2/L3），无可蒸馏内容——请在桌宠或 QQ 私聊入口使用' }
+    }
+    if (isDistillRunning(resolved.slot.id)) {
+      return { kind: 'success', text: '该档蒸馏已在进行中，请稍后 /pet 记忆 状态 查看' }
+    }
+    void deps.distill
+      .runSlot(resolved.slot.id, { manual: true })
+      .then((outcome) => injectNote(agent, `【记忆蒸馏】${outcome.ok ? '完成' : '失败'}：${outcome.message}${outcome.warn ? `（${outcome.warn}）` : ''}`))
+      .catch((error) => injectNote(agent, `【记忆蒸馏】失败：${error instanceof Error ? error.message : String(error)}`))
+    return {
+      kind: 'success',
+      text: `已启动档「${resolved.slot.name}」蒸馏（含今天的增量；每次蒸馏是一次模型调用）。\n完成后 /pet 记忆 状态 查看，结果也会以系统注释留痕。`,
+    }
+  }
   const stats = deps.memory.stats(resolved.slot.id)
+  const st = deps.store.distillState(resolved.slot.id)
+  const distillDesc = isDistillRunning(resolved.slot.id)
+    ? '进行中'
+    : st.lastStatus
+      ? st.lastStatus === 'ok'
+        ? `上次成功（${st.lastDays?.join('、') ?? ''}，${new Date(st.lastRunAt ?? 0).toLocaleString('zh-CN')}）`
+        : st.lastStatus === 'empty'
+          ? '上次无新内容'
+          : `上次失败：${st.lastError ?? '未知错误'}`
+      : '未运行过（/pet 记忆 提炼 手动触发）'
   const lines = [
     `档「${resolved.slot.name}」记忆（L2/L3 按档分区）：`,
     `长期事实：${stats.facts} 条`,
     `日摘要：${stats.summaries} 天`,
     stats.latestSummary ? `最近：${stats.latestSummary}` : '最近：无摘要',
+    `蒸馏：${distillDesc}`,
   ]
   return { kind: 'success', text: lines.join('\n') }
 }

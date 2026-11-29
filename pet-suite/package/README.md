@@ -20,6 +20,13 @@ ffmpeg 管道（`ffmpegPath` 显式→PATH，零系统安装可用 .venv 内嵌 
 防成本攻击面）→「【语音转写】」进会话；语音输出 = 回复 → TTS（slotId 档映射）→ mp3 →
 ffmpeg → silk → record 段（text+voice 先文后语 / voice 纯语音），**任何语音失败显式
 降级补发文本**（红线 7）。官方 Bot 传输 / 命令解析留 M5 后续刀。
+**M1.5 第一刀（D63）：记忆蒸馏全链**——`src/distill.ts`（L2 日摘要 / L3 事实抽取写回
+MemoryStore）：喂料只认 owner 入口（pet-*/qq-private；群/dm/live 永不进——红线 3
+保守化）；自动触发 = `distill.enabled`（出厂 false）×（每日 04:00 / 攒够 40 条），
+手动 `/pet 记忆 提炼` 不受门控；每档常驻**隐藏蒸馏会话**（「鲸鱼娘｜<档>｜记忆蒸馏」，
+绑 chatChain 链首）；**注入面** = persona 区尾部【记忆】段（昨日+今日摘要 + 近 5 条
+事实，空零噪音）；设置页「记忆蒸馏」页签（六页签）。平台事实：slash 命令不经 prompt
+通道（#60）、`ctx.interval` 需 inject 'timer'（#61）。
 live 仍为显式"未实现"桩（M6）。
 
 设计权威：[docs/DSH原生人格与多通道-设计稿-v1.0.md](../../docs/DSH原生人格与多通道-设计稿-v1.0.md)；
@@ -30,7 +37,7 @@ live 仍为显式"未实现"桩（M6）。
 | 文件 | 内容 |
 |---|---|
 | `$DSH_HOME/pet-suite/pet-data.json` | 档/卡/入口绑定/会话映射/频次/审计（单文档 JSON，原子写，version=1） |
-| `$DSH_HOME/pet-suite/memory/slot-<id>.mem.json` | L2 日摘要 / L3 长期事实（按档分区；M1.5 蒸馏 job 才写入） |
+| `$DSH_HOME/pet-suite/memory/slot-<id>.mem.json` | L2 日摘要 / L3 长期事实（按档分区；D63 蒸馏 job 写入） |
 
 入口绑定/档/卡**不进 config**——config（设置卡）只有链与白名单等部署面键。
 
@@ -57,7 +64,7 @@ Whisper 类转写端点）。旧 id `openai-chat-audio` 自动归一为 `openai-
 ```
 /pet 角色 [列表|卡名]        同档轻切换人设（记忆不动）
 /pet 档位 [列表|档名|临时 <名>|回|新建 <名>|删除 <名>]
-/pet 记忆 [状态|清空]        清空需二次确认（确认码 60s）
+/pet 记忆 [状态|提炼|清空]   提炼=手动蒸馏（D63）；清空需二次确认（确认码 60s）
 /pet 状态                    当前档/人设/模型/能力开关
 （ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status）
 ```
@@ -105,8 +112,9 @@ SSE 事件：`token` `{text}` / `tool` `{phase:call|result, name?, callId, argum
 
 ## 已知限制（M1）
 
-- L2/L3 记忆只读（蒸馏写入 = M1.5）；设置页 UI 部分落地（2026-11-25：STT 链配置页已做，
-  D43；其余键仍靠 profile patch + 命令 + debug API，随 M1.5 补齐）
+- ~~L2/L3 记忆只读~~（**D63 已接蒸馏**：自动触发出厂关、手动 `/pet 记忆 提炼` 常开；
+  真蒸馏落盘待账户额度恢复）；设置页 UI 部分落地（2026-11-29：蒸馏页签已做 D63，
+  档/卡编辑器随 M1.5 第二刀）
 - TTS：合成链路与缓存已落地（D53）；档级 ttsBinding 的"渠道+音色"选择 UI 随 M4 收尾补齐
 - 删档清映射/频次/绑定/档记忆；**DSH 会话日志暂保留在工作区**（会话清理随 M2 接入）
 - 工具白名单与宿主工具名取交集（M2.2 修复）：探针 profile 下交集为空 = **显式零工具**；

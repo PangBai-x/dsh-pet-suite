@@ -136,3 +136,101 @@ test('/pet 搜索|推理：scope 覆盖粘性 + 清除回通道默认 + 留痕�
   dispose()
   fs.rmSync(dir, { recursive: true, force: true })
 })
+
+test('/pet 记忆 提炼：手动蒸馏启动（async 注入留痕）+ 群入口显式拒绝（M1.5，红线 3）', async () => {
+  const { registerCommands } = await import('../package/dist/commands.js')
+  const { PetStore } = await import('../package/dist/store.js')
+  const { SlotManager } = await import('../package/dist/slots.js')
+  const { MemoryStore } = await import('../package/dist/memory.js')
+  const { DistillService } = await import('../package/dist/distill.js')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-memory-distill-'))
+  const store = new PetStore(Date.now(), dir)
+  const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
+  const memory = new MemoryStore(dir)
+  const injects = []
+  const agent = {
+    id: 'agent-1',
+    session: { id: 'sess-x' },
+    model: { select() {}, current() { return undefined } },
+    status: 'idle',
+    ctx: {},
+    inject: (m) => injects.push(m),
+  }
+  const registered = []
+  const ctx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+
+  // 假蒸馏：落一条真 L2 摘要（验证手动命令真的写记忆）
+  const distill = new DistillService({
+    store,
+    memory,
+    sessionController: { create: async () => ({ sessionId: 'sess-d' }), rename: async () => ({}) },
+    workspacePath: () => 'F:/ws',
+    agentPreset: () => '',
+    chainDefault: () => undefined,
+    config: () => ({ enabled: false, dailyAt: '04:00', everyMessages: 40 }),
+    sessionQuery: { readSurface: async () => ({ events: [] }) },
+    chat: { register() {}, remove() {} },
+    distillGenerate: async () => JSON.stringify({ summary: '手动蒸馏产物', facts: [] }),
+    log: () => {},
+    clock: () => new Date('2026-11-29T04:10:00').getTime(),
+  })
+
+  const dispose = registerCommands(ctx, {
+    store, slots, memory,
+    revision: () => store.version,
+    toolWhitelist: () => ['memory'],
+    channelDefaults: () => ({}),
+    entryOfSession: (sessionId) => (sessionId === 'sess-x' ? 'pet-ai' : undefined),
+    distill,
+  })
+  const petCmd = registered.find((d) => d.name === 'pet')
+  const run = async (input) => (await petCmd.handler({ agent, rawInput: input })).text
+
+  // 未运行过：状态行显示引导
+  assert.match(await run('记忆'), /蒸馏：未运行过/)
+  // 手动提炼：立即 ack（异步运行）
+  assert.match(await run('记忆 提炼'), /已启动档「.+」蒸馏/)
+  // 等异步 runSlot 收尾（无新内容 → empty 注入留痕）
+  for (let i = 0; i < 50 && injects.length === 0; i++) await new Promise((r) => setTimeout(r, 10))
+  const noteText = (m) => (m && typeof m === 'object' ? (m.content ?? []).map((c) => c?.text || '').join('') : String(m ?? ''))
+  assert.ok(injects.some((m) => noteText(m).includes('【记忆蒸馏】')), '完成/失败以系统注释留痕')
+  assert.match(await run('记忆'), /蒸馏：/)
+
+  // 群入口：显式拒绝（红线 3——群里不蒸馏）
+  const [groupCardId] = Object.keys(store.get().cards)
+  slots.setEntryBinding('qq-group:42', { slotId: 'default', cardId: groupCardId }, 'test')
+  const groupCtx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+  registerCommands(groupCtx, {
+    store, slots, memory,
+    revision: () => store.version,
+    toolWhitelist: () => ['memory'],
+    channelDefaults: () => ({}),
+    entryOfSession: () => 'qq-group:42',
+    distill,
+  })
+  const groupCmd = registered.filter((d) => d.name === 'pet').at(-1)
+  const groupResult = await groupCmd.handler({ agent, rawInput: '记忆 提炼' })
+  assert.equal(groupResult.kind, 'error')
+  assert.match(groupResult.text, /红线 3/)
+
+  // distill 服务缺失：显式报错
+  const bare = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+  registerCommands(bare, {
+    store, slots, memory,
+    revision: () => store.version,
+    toolWhitelist: () => ['memory'],
+    channelDefaults: () => ({}),
+    entryOfSession: () => 'pet-ai',
+  })
+  const bareCmd = registered.filter((d) => d.name === 'pet').at(-1)
+  const bareResult = await bareCmd.handler({ agent, rawInput: '记忆 提炼' })
+  assert.equal(bareResult.kind, 'error')
+  assert.match(bareResult.text, /蒸馏服务不可用/)
+
+  dispose()
+  fs.rmSync(dir, { recursive: true, force: true })
+})

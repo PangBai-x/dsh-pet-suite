@@ -1270,4 +1270,33 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **行为变化提示**：pet/web 通道出厂 = search auto → 桌宠会话的搜索工具从「白名单不可见」变「可见（按需）」——这是 §9.4 矩阵的本意（可用性再由宿主凭据门控；无 DeepSeek 凭据时 web_search 自动撤下）。
 
+## D63（2026-11-29，插件侧）：M1.5 记忆蒸馏全链（L2/L3 蒸馏 job + 注入面 + 设置页）
+
+**范围**（用户裁定「蒸馏全链先行」，档/卡编辑器下一刀）：M1.5 = 蒸馏 job（L2 日摘要 / L3 事实抽取写回 MemoryStore）+ 记忆注入面 + 手动命令 + 蒸馏设置键。设计权威 = 设计稿 **§10.1**（本刀先补写——设计稿此前只有三层语义表、无落地方式）。
+
+**改动面（插件 `pet-suite/package`）**：
+
+- **`src/chat.ts`**：`TurnCollector` + `CollectorResult` 从 qq.ts **迁入**（SSE 之外的生成消费方共用同一收集语义：token 累积 / done·error·看门狗·绝对时限；qq.ts 改 import，行为零变化）。
+- **`src/distill.ts`（新）**：`DistillService.runSlot` 全管线——
+  - **喂料**：只认 owner 入口（`pet-*` / `qq-private`）会话（`ownerSessionsForSlot`；L1 事件无 trust 标记 → 入口静态判定，qq-group/dm/live 永不进喂料——红线 3 保守化）；`sessionQuery.readSurface` → `projectEvent`（wire.ts 现成投影）→ 增量（seq 游标**按会话记**，`DistillState.cursors`）→ 按本地日分组。
+  - **日窗语义**：自动触发只处理**今天之前**的日（「次日凌晨补昨日」口径，今天未完的日留到明天整日蒸馏）；手动命令显式含今天；跨 7 天积压按最老优先处理（游标只随处理过的日推进，剩余下次继续——不静默丢弃）；单日 200 行上限（截断写进 prompt 尾注）。
+  - **生成通道**：每档常驻**隐藏蒸馏会话**（`sessionController.create` + rename「鲸鱼娘｜<档>｜记忆蒸馏」，丢失自动重建），模型 `agent.model.select(chatChain 链首)`（resolveAgent 优先，agents.list 有界轮询兜底），`TurnCollector + sc.prompt(requestId=pet-distill-<slot>-<day>-<rand>)`；**生成器注入缝 `distillGenerate`**（测试假生成器零出网）。
+  - **产物**：单次调用 JSON 双产物 `{"summary","facts"}`，容忍解析（首 `{` 到末 `}`）；`putDailySummary`（同日覆盖）+ `putFact(ownerSourced=true)`（superseded 时间新者胜）。解析失败/生成失败 = `lastStatus:'error'` + `lastError` 落 store + 审计 `memory.distill`（红线 7），**不写任何产物**。
+  - **自动触发**（`autoDueSlots`）：`distill.enabled`（**出厂 false**，用户裁定——每次蒸馏是一次模型调用）+（dailyAt 过点 || owner 增量攒够 `everyMessages` 条）；失败后 6h 静默窗（防 15min tick 刷审计，手动不受限）；tick = `setInterval 15min + unref + disposer`（localstt 纪律；**不用 ctx.interval**——见 DEVELOPMENT §9 #61）。
+- **`src/model.ts` / `src/store.ts`**：PetData 加 `distill: Record<slotId, DistillState>`（cursors/distillSessionId/lastRunAt/lastStatus/lastError/lastDays）；`store.distillState(slotId)`。
+- **`src/commands.ts`**：`/pet 记忆 提炼`（手动 runSlot，立即 ack + 完成后 `injectNote` 系统注释留痕；**群/直播入口显式拒绝**「红线 3」；busy 提示）；`/pet 记忆 状态` 加「蒸馏：进行中/上次成功/上次无新内容/上次失败：<错误>」行。
+- **`src/agentbind.ts`**：deps 加 `memoryOf()`（避开 CommandDeps.memory 撞名）；`personaTextFor` 尾部**【记忆】段** = `recall(slotId, {summaryDays:2, factLimit:5})`（昨日+今日摘要 + 近 5 条未取代事实），空记忆零噪音，text() 现算 → 蒸馏写入下一轮自动生效。
+- **`src/config.ts`**：`distill: {enabled:false, dailyAt:'04:00', everyMessages:40}` 全 volatile + normalize 钳制（HH:MM 校验、5..500 条）。
+- **`client/voice.mjs`**：设置页五页签 → **六页签**（新增「记忆蒸馏」）：开关 + 时刻 + 条数 + 边界口径文案（「群聊/直播/陌生人私聊的消息永不进蒸馏（红线 3）」），保存写 `config.distill`（volatile 热更新）。
+- **`src/core.ts`**：DistillService 组装（sessionQuery/chat/agents/workspace 全复用）+ 15min tick + registerCommands 传 `distill` + bindDeps 传 `memoryOf`。
+
+**单测**：`node --test pet-suite/test/` **243/243**（D62 基线 226 + distill 14：owner 过滤/增量游标幂等/includeToday 语义/7 天截断不丢/JSON 解析与落盘/生成器抛错与坏 JSON 显式留痕/busy 并发/会话重建/workspacePath 空显式报错/passedDaily/autoDueSlots 三态；commands 1（提炼 ack + 群拒绝 + 服务缺失报错）；agentbind 1（【记忆】段出现/空不加）；client-ui 1（蒸馏页签护栏））。
+
+**活宿主 E2E（whale 宿主 0.2.2-rc.5，真浏览器）**：
+
+- **命令接口事实（§9 #60）**：slash 命令**不经 prompt 通道**——`POST /pet/v1/sessions/{id}/messages` 发 `/pet 状态` 直接进 LLM 生成路径（连同 `/help` 同样如此）；命令只在 GUI「/ 调用指令」RPC 通道生效（M1 以来「Web GUI 命令实测」的真正原因）。
+- 手动蒸馏全链：GUI 聊天框 `/pet 记忆 提炼` → ack「已启动档「default」蒸馏」→ 异步 runSlot → **隐藏蒸馏会话真实创建**（侧边栏出现「鲸鱼娘｜default｜记忆蒸馏」会话，标题正确）→ prompt 遇 **ACCOUNT_QUOTA** → `lastStatus:'error'`（lastError「回合结束（reason=error）」）+ 审计 `memory.distill error` 落盘（红线 7 显式错误路径，红线对用户可见 = `/pet 记忆 状态` 显示「蒸馏：上次失败：…」）。
+- 设置页：六页签渲染（蒸馏页签开关/时刻/条数/文案全在位）→ 保存往返 → profile patch 落 `distill.enabled: true` → **health.revision 0→4**（volatile 热更新）→ 关回 false 复原出厂语义。
+- 真蒸馏落盘（摘要/事实条数增长）待账户充值额度恢复（§17-35 同口径）；管线其余环节（喂料/日窗/会话/收集/留痕/注入）已全链实测或单测锁定。
+
 ### （待续）

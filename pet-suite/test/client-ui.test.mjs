@@ -142,3 +142,14 @@ test('QQ 语音链配置面（D61）：群语音转写上限 + ffmpeg 路径 + �
   assert.match(source, /任何语音失败都会自动降级补发文本/, '降级口径写进页面文案（红线 7）')
   assert.match(source, /voiceGroups\.length > 0 \? `群语音窗口：/, '状态卡展示群语音窗口（D21）')
 })
+
+test('记忆蒸馏页签（M1.5）：独立页签 + 开关/时刻/条数字段 + 保存落 distill 路径', () => {
+  assert.match(source, /id: 'distill',/, '蒸馏页签必须在顶部导航里')
+  assert.match(source, /function DistillFields/, 'DistillFields 组件必须存在')
+  assert.match(source, /active === 'distill'/, '页签切换必须接上 DistillFields')
+  assert.match(source, /自动蒸馏（每日定时 \/ 攒够条数）/, '自动触发开关字段（出厂关，用户裁定）')
+  assert.match(source, /每日触发时刻（HH:MM）/, 'dailyAt 字段')
+  assert.match(source, /攒够条数（提前触发）/, 'everyMessages 字段')
+  assert.match(source, /path: \['distill'\]/, '保存写 config.distill（volatile 热更新）')
+  assert.match(source, /永不进蒸馏（红线 3）/, '喂料边界口径写进页面文案')
+})

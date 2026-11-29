@@ -155,7 +155,22 @@ export interface PetData {
   frequency: Record<string, FrequencyState>
   /** §9.4 scope 级旋钮覆盖（/搜索 /推理 粘性写入；D62）。键 = 入口，只存显式键。 */
   knobs: Record<string, import('./knobs.js').KnobOverride>
+  /** M1.5 蒸馏作业状态（§10.1）：键 = 档 id。游标按会话记（seq 是会话内语义）。 */
+  distill: Record<string, DistillState>
   audit: AuditRecord[]
+}
+
+/** 单档蒸馏游标与最近运行留痕（红线 7：错误显式落盘，不静默）。 */
+export interface DistillState {
+  /** 每会话喂料游标：已蒸馏到的最大事件 seq（档可挂多个 owner 会话）。 */
+  cursors: Record<string, number>
+  /** 常驻隐藏蒸馏会话（§10.1：鲸鱼娘｜<档>｜记忆蒸馏）。 */
+  distillSessionId?: string
+  lastRunAt?: number
+  lastStatus?: 'ok' | 'error' | 'empty'
+  lastError?: string
+  /** 最近一次运行处理的本地日（dayKey）。 */
+  lastDays?: string[]
 }
 
 // ── 纯函数：会话映射键 ────────────────────────────────────────────────────
@@ -359,6 +374,7 @@ export function factoryData(now: number): PetData {
     sessionMap: {},
     frequency: {},
     knobs: {},
+    distill: {},
     audit: [],
   }
 }

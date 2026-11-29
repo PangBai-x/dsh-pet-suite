@@ -40,6 +40,7 @@ function normalize(raw: unknown): PetData {
     sessionMap: d.sessionMap ?? {},
     frequency: d.frequency ?? {},
     knobs: d.knobs ?? {},
+    distill: d.distill ?? {},
     audit: Array.isArray(d.audit) ? d.audit : [],
   }
 }
@@ -135,6 +136,11 @@ export class PetStore {
 
   knob(entry: EntryId): import('./knobs.js').KnobOverride | undefined {
     return this.data.knobs[entry]
+  }
+
+  /** M1.5 蒸馏状态只读（缺档 = 空游标，不落盘）。 */
+  distillState(slotId: string): import('./model.js').DistillState {
+    return this.data.distill[slotId] ?? { cursors: {} }
   }
 
   audit(record: AuditRecord): void {

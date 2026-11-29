@@ -33,6 +33,9 @@ export interface AgentBindDeps {
   chainDefault?(): { provider: string; model: string } | undefined
   /** §9.4 通道默认矩阵（D62；config.channelDefaults，热更新随 revision 走）。 */
   channelDefaults(): Record<string, import('./config.js').ChannelKnobs | undefined>
+  /** M1.5 记忆注入面（§10.1）：persona 区【记忆】段读这里；缺失 = 不注入。
+   *  （命名避开 CommandDeps.memory——那边是 MemoryStore 实例本身。） */
+  memoryOf?(): import('./memory.js').MemoryStore | undefined
   /** 显式日志（红线 7：绑定失败绝不静默）。 */
   log?(level: 'info' | 'warn' | 'error', message: string): void
 }
@@ -153,12 +156,30 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // §9.4 search=always：每轮提示词注入「先搜索再回答」指令（persona 区每次
     // 组装现算，开关下一轮生效；off/auto 不加话）。
     const knobs = knobsForEntry(sessionId, deps).knobs
-    if (knobs?.search === 'always') {
-      return `${block}\n【搜索策略】本入口要求先联网搜索、再回答（/搜索 自动 可改回按需搜索）。`
-    }
-    return block
+    const searchLine = knobs?.search === 'always' ? '\n【搜索策略】本入口要求先联网搜索、再回答（/搜索 自动 可改回按需搜索）。' : ''
+    // M1.5 记忆注入面（§10.1）：recall 现算——蒸馏写入下一轮自动生效；空记忆不加段。
+    const memoryLine = memoryBlockFor(resolved.slot.id, deps)
+    return `${block}${searchLine}${memoryLine}`
   }
   return ''
+}
+
+/** 【记忆】段（M1.5 §10.1）：最近 2 天 L2 摘要 + 近 5 条未被取代的 L3 事实；空 = 不加段。 */
+function memoryBlockFor(slotId: string, deps: AgentBindDeps): string {
+  const memory = deps.memoryOf?.()
+  if (!memory) return ''
+  try {
+    const { summaries, facts } = memory.recall(slotId, { summaryDays: 2, factLimit: 5 })
+    const lines: string[] = []
+    for (const s of summaries) lines.push(`${s.day}：${s.text}`)
+    for (const f of facts) lines.push(`${f.key}：${f.value}`)
+    if (!lines.length) return ''
+    return `\n【记忆】以下是关于这段关系的长期记忆（供自然延续对话，不必逐条回应）：\n${lines.join('\n')}`
+  } catch (error) {
+    // 注入失败不拖垮提示词（红线 7：显式日志；不留半截 persona）
+    deps.log?.('warn', `[pet-suite] 记忆注入失败：${error instanceof Error ? error.message : String(error)}`)
+    return ''
+  }
 }
 
 function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentBindDeps, state: AppliedState): void {

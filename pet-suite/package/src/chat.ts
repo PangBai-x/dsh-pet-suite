@@ -478,6 +478,94 @@ export class ChatSubscriber {
   }
 }
 
+// ── TurnCollector：非 HTTP 收集器（ChatSink；token 累积 / done·error·看门狗收尾）
+// M1.5 从 qq.ts 迁入：SSE 之外的生成消费方（QQ 通道、记忆蒸馏）共用同一收集语义。
+
+export interface CollectorResult {
+  ok: boolean
+  text: string
+  code: string
+  message: string
+}
+
+const COLLECTOR_TICK_MS = 5_000
+
+export class TurnCollector implements ChatSink {
+  readonly gate: TurnGate
+  private text = ''
+  private settled = false
+  private lastActivity = Date.now()
+  private readonly startedAt = Date.now()
+  private timer: NodeJS.Timeout | undefined
+
+  constructor(
+    readonly sessionId: string,
+    requestId: string,
+    private readonly hub: ChatHub,
+    private readonly onDone: (result: CollectorResult) => void,
+    private readonly log?: (message: string) => void,
+  ) {
+    this.gate = new TurnGate(sessionId, requestId)
+    this.timer = setInterval(() => this.tick(), COLLECTOR_TICK_MS)
+    this.timer.unref?.()
+  }
+
+  feedSessionEvent(event: unknown): void {
+    if (this.settled) return
+    this.lastActivity = Date.now()
+    for (const emit of this.gate.feedSessionEvent(event)) {
+      if (emit.event === 'token' && typeof (emit.data as { text?: unknown }).text === 'string') {
+        this.text += String((emit.data as { text: string }).text)
+      } else if (emit.event === 'done') {
+        const reason = String((emit.data as { reason?: unknown }).reason ?? 'unknown')
+        this.settle({
+          ok: reason === 'completed',
+          text: this.text,
+          code: reason === 'completed' ? '' : 'turn-error',
+          message: reason === 'completed' ? '' : `回合结束（reason=${reason}）`,
+        })
+        return
+      }
+    }
+  }
+
+  feedStream(agent: unknown, frame: unknown): void {
+    if (this.settled) return
+    this.lastActivity = Date.now()
+    for (const emit of this.gate.feedStream(agent, frame)) {
+      if (emit.event === 'token' && typeof (emit.data as { text?: unknown }).text === 'string') {
+        this.text += String((emit.data as { text: string }).text)
+      }
+    }
+  }
+
+  /** 基础设施失败（prompt 被拒 / 看门狗 / 时限 / row 卸载）：显式错误收尾。 */
+  fail(code: string, message: string): void {
+    this.settle({ ok: false, text: '', code, message })
+  }
+
+  private tick(): void {
+    if (this.settled) return
+    const now = Date.now()
+    if (now - this.lastActivity > WATCHDOG_MS) {
+      this.settle({ ok: false, text: '', code: 'turn-watchdog', message: `超过 ${WATCHDOG_MS / 1000}s 无会话活动` })
+      return
+    }
+    if (now - this.startedAt > DEADLINE_MS) {
+      this.settle({ ok: false, text: '', code: 'turn-deadline', message: `超过绝对时限 ${DEADLINE_MS / 1000}s` })
+    }
+  }
+
+  private settle(result: CollectorResult): void {
+    if (this.settled) return
+    this.settled = true
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+    this.hub.remove(this)
+    this.onDone(result)
+  }
+}
+
 // ── 全局监听接线（core row apply 调用一次；返回聚合 disposer） ───────────────
 
 type CtxLike = {

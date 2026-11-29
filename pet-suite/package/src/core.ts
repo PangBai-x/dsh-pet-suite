@@ -18,6 +18,7 @@ import { registerApi } from './api.js'
 import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
+import { DistillService, autoDueSlots, isDistillRunning, DISTILL_TICK_MS, type DistillDeps } from './distill.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
 import type { PetAgentLike, HostContext } from './hostservices.js'
@@ -183,6 +184,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     chainDefault: () => cfgRef().chatChain[0],
     // §9.4 通道旋钮默认矩阵（D62）：agentbind 按入口解析（scope 覆盖存 store.knobs）
     channelDefaults: () => cfgRef().channelDefaults,
+    // M1.5 记忆注入面（§10.1）：persona 区【记忆】段
+    memoryOf: () => memory,
     log: (level, message) => {
       if (level === 'info') logger?.info?.(message)
       else if (level === 'warn') logger?.warn?.(message)
@@ -215,6 +218,49 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     logger?.warn?.('[pet-suite] agents 服务缺失：persona/模型/工具绑定未挂载（petCore 数据面仍可用）')
   }
 
+  // M1.5 记忆蒸馏（§10.1）：隐藏蒸馏会话 + 定时触发。enabled 出厂 false 只门控
+  // 自动触发；手动 /pet 记忆 提炼 走同一个 DistillService.runSlot（不受门控）。
+  const distillDeps: DistillDeps = {
+    store,
+    memory,
+    sessionController: ctx.sessionController!,
+    workspaceController: ctx.workspaceController,
+    workspacePath: () => cfgRef().workspacePath,
+    agentPreset: () => cfgRef().agentPreset,
+    chainDefault: () => cfgRef().chatChain[0],
+    config: () => cfgRef().distill,
+    sessionQuery: ctx.sessionQuery as DistillDeps['sessionQuery'],
+    chat,
+    agents,
+    log: (level, message) => {
+      if (level === 'info') logger?.info?.(message)
+      else if (level === 'warn') logger?.warn?.(message)
+      else logger?.error?.(message)
+    },
+  }
+  const distill = new DistillService(distillDeps)
+  const distillTick = (): void => {
+    void autoDueSlots(distillDeps, Date.now())
+      .then((due) => {
+        for (const slotId of due) {
+          if (isDistillRunning(slotId)) continue
+          void distill.runSlot(slotId).then((outcome) => {
+            // 'empty' 是日窗尚无新内容的常态（enabled 全天 tick），只有真实失败才显式日志
+            if (!outcome.ok && outcome.code !== 'busy' && outcome.code !== 'empty') {
+              logger?.warn?.(`[pet-suite] 自动蒸馏未完成（slot=${slotId}）：${outcome.message}`)
+            }
+          })
+        }
+      })
+      .catch((error) => logger?.error?.(`[pet-suite] 蒸馏 tick 失败：${error instanceof Error ? error.message : String(error)}`))
+  }
+  // 周期 tick：setInterval + unref + effect 清理（localstt 下载任务同款纪律）。
+  // 不用 ctx.interval —— 它内部读 cordis timer 服务，要求 inject 'timer'
+  //（0.2.2-rc.5 实测：不声明 = boot 抛 "cannot get property timer without inject"）。
+  const distillTimer = setInterval(distillTick, DISTILL_TICK_MS)
+  distillTimer.unref?.()
+  disposers.push(() => clearInterval(distillTimer))
+
   // 管理员命令（直播间不注册任何命令 —— 红线 3，本文件不区分：命令挂在 Web/桌宠
   // 可达的 agent 上，直播档的会话里命令同样可用，但直播入口的消息不解析指令由
   // live row 闸门负责，M6 落地）
@@ -231,6 +277,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       toolWhitelist: () => cfgRef().toolWhitelist,
       channelDefaults: () => cfgRef().channelDefaults,
       entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, store),
+      // M1.5：手动蒸馏（/pet 记忆 提炼）走同一 DistillService
+      distill,
     }) as unknown as () => void,
   )
 

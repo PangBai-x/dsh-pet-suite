@@ -1086,6 +1086,63 @@ window.__ModuleLoader__.load({
           !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
       }
 
+      /** 记忆蒸馏（M1.5 §10.1）：自动触发默认关（每次蒸馏是一次模型调用）；
+       *  手动 /pet 记忆 提炼 不受开关门控。喂料只认 owner 入口（桌宠 + QQ 私聊）。 */
+      function DistillFields(props) {
+        return guarded('记忆蒸馏', () => DistillFieldsInner(props))
+      }
+
+      function DistillFieldsInner({ snapshot, mutate }) {
+        const value = snapshot?.value || {}
+        const writable = Boolean(snapshot?.writable)
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const distillValue = value.distill && typeof value.distill === 'object' ? value.distill : {}
+        const base = draft ?? {
+          enabled: distillValue.enabled === true,
+          dailyAt: String(distillValue.dailyAt || '04:00'),
+          everyMessages: String(distillValue.everyMessages ?? 40),
+        }
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const save = async () => {
+          if (!writable) return
+          setStatus('保存中…')
+          try {
+            const ops = [
+              {
+                op: 'set',
+                path: ['distill'],
+                value: {
+                  enabled: base.enabled === true,
+                  dailyAt: /^\d{1,2}:\d{2}$/.test(String(base.dailyAt || '').trim()) ? String(base.dailyAt).trim() : '04:00',
+                  everyMessages: Math.max(5, Math.min(500, Math.floor(Number(base.everyMessages) || 40))),
+                },
+              },
+            ]
+            const ok = await mutate(ops, snapshot?.revision)
+            if (ok) { setDraft(null); setStatus('已保存（下一轮生效）') }
+            else setStatus('保存失败：宿主拒绝了这次配置')
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          }
+        }
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
+            '蒸馏 = LLM 把该档（桌宠 + QQ 私聊）的新对话提炼成 L2 日摘要（≤300 字）与 L3 长期事实，写入记忆后每轮自动注入【记忆】段。群聊/直播/陌生人私聊的消息永不进蒸馏（红线 3）。'),
+          h('div', { style: { display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' } },
+            h('label', { style: { ...fieldStyle, flexDirection: 'row', alignItems: 'center', gap: 8 } },
+              h('input', { type: 'checkbox', checked: base.enabled, disabled: !writable, onChange: (e) => patch({ enabled: e.target.checked }) }),
+              h('span', { style: { ...labelStyle, margin: 0 } }, '自动蒸馏（每日定时 / 攒够条数）')),
+            field('每日触发时刻（HH:MM）', textInput(base.dailyAt, (v) => patch({ dailyAt: v }), { placeholder: '04:00', disabled: !writable })),
+            field('攒够条数（提前触发）', textInput(base.everyMessages, (v) => patch({ everyMessages: v }), { placeholder: '40', disabled: !writable }))),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
+            '自动触发只处理今天之前的对话（「次日凌晨补昨日」口径）；手动 /pet 记忆 提炼 会连今天的一起提炼，且不受上面的开关限制。蒸馏失败会显式留痕（/pet 记忆 状态 可见），不会静默。'),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存蒸馏设置'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
+      }
+
       function ChatModelFields(props) {
         return guarded('聊天模型', () => ChatModelFieldsInner(props))
       }
@@ -1448,6 +1505,11 @@ window.__ModuleLoader__.load({
             desc: 'workspace、agent preset、工具白名单、管理口令',
           },
           {
+            id: 'distill',
+            title: '记忆蒸馏',
+            desc: 'L2 日摘要 / L3 长期事实的定时提炼（自动触发默认关；手动 /pet 记忆 提炼）',
+          },
+          {
             id: 'model',
             title: '模型配置',
             desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）',
@@ -1508,6 +1570,7 @@ window.__ModuleLoader__.load({
         })()
         const panel = (() => {
           if (active === 'core') return h(CoreFields, { snapshot, mutate })
+          if (active === 'distill') return h(DistillFields, { snapshot, mutate })
           if (active === 'model') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
               h('div', { role: 'tablist', 'aria-label': '模型配置', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
