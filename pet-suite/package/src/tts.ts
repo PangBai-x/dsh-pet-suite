@@ -389,18 +389,18 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
   return { ttsChain }
 }
 
-export const name = 'dsh-pet-suite-tts'
-export const inject: string[] = []
-
-export function apply(ctx: HostContext, rawConfig: unknown): void {
-  const core = getPetCore()
-  if (!core) {
-    ctx.logger?.warn?.('[pet-suite:tts] core row 未装载 —— 本行拒绝挂载（缺 core 硬依赖，D8）')
-    throw new Error('dsh-pet-suite-tts: core row 未装载（缺 petCore）')
-  }
-  let cfg = normalizeTtsConfig(rawConfig)
+/**
+ * TTS 服务装载（D74）：tts row 退役——服务随 core 常驻，由 core.ts 的 apply 在
+ * core 就绪后调用一次。cfg getter 读 core config 的 `ttsChain`（volatile 引用，
+ * 热更新时 bump 即可）。
+ */
+export function installTts(
+  core: NonNullable<ReturnType<typeof getPetCore>>,
+  ctx: HostContext,
+  cfgGetter: () => { ttsChain: TtsRingConfig[] },
+): void {
   const impl = new TtsServiceImpl(
-    () => cfg.ttsChain,
+    () => cfgGetter().ttsChain,
     (slotId) => core.checkSlotFrequency(slotId, 'tts'),
     (slotId) => core.commitSlotFrequency(slotId, 'tts'),
     // D64：档级绑定执行面（D20）——绑定环提尝试序列首位 + voiceIds[0] 覆盖音色
@@ -409,15 +409,12 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   )
   setTtsService(impl)
   // volatile 字段热更新：配置 revision 供设置页/健康检查观测，不重挂 fiber。
-  ctx.on('loader/volatile-update', () => {
-    cfg = normalizeTtsConfig(rawConfig)
-    impl.bump()
-  })
+  ctx.on('loader/volatile-update', () => impl.bump())
   ctx.effect(() => () => {
     if (getTtsService() === impl) setTtsService(undefined)
   }, 'dsh-pet-suite-tts: service')
 
-  const rings = cfg.ttsChain.length
+  const rings = cfgGetter().ttsChain.length
   ctx.logger?.info?.(
     `[pet-suite:tts] 语音合成已就绪（${rings} 个供应商）` +
       (rings === 0 ? ' —— 设置 → 鲸鱼娘 → 模型配置 → 语音合成 里添加供应商' : ''),

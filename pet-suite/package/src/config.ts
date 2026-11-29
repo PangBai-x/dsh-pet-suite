@@ -10,6 +10,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
 import { canonicalSttProtocol } from './stt.js'
 import type { DistillConfig } from './distill.js'
+import type { TtsRingConfig } from './tts.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
@@ -53,6 +54,9 @@ export interface CoreConfig {
   /** M1.5 记忆蒸馏（§10.1）：enabled 出厂 false（自动触发烧模型额度，用户裁定）；
    *  手动 /pet 记忆 提炼 不受门控。 */
   distill: DistillConfig
+  /** D74：TTS 供应商链（自 tts row 归并——服务随 core 常驻，组件清单不再出现）。
+   *  环形状与 tts.ts TtsRingConfig 同源（id/channelId/baseUrl/apiKey/apiKeyEnv/model/voice/speed）。 */
+  ttsChain: TtsRingConfig[]
   /** D14：/pet/v1 管理级 token。空 = 同机开发开放；跨机/组网场景必须配（D14 硬基线）。 */
   localToken: string
 }
@@ -111,6 +115,22 @@ export const ConfigSchema = z.object({
     })
     .volatile(),
   localToken: z.string().default('').volatile(),
+  ttsChain: z
+    .array(
+      // D74：TTS 供应商链（自 tts row 归并进 core config；环形状与 TtsRingConfig 同源）
+      z.object({
+        id: z.string().default('openai-speech').description('合成协议：openai-speech'),
+        channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
+        baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
+        apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
+        apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据文件 / 环境变量）'),
+        model: z.string().default('tts-1').description('模型 id'),
+        voice: z.string().default('alloy').description('默认音色 id（档级绑定可覆盖）'),
+        speed: z.number().default(1).description('语速倍率（0.5–2.0）'),
+      }),
+    )
+    .default([])
+    .volatile(),
 })
 
 /** 读一个配置字段：volatile 字段是 cordis 的 `{ get() }` 引用，普通配置是原值。
@@ -174,5 +194,11 @@ export function normalizeConfig(raw: unknown): CoreConfig {
         : 40,
     },
     localToken: typeof localToken === 'string' ? localToken : '',
+    // D74：ttsChain 归并进 core config——宽容归一（环对象收 id/baseUrl/model/voice/speed/凭据）
+    ttsChain: Array.isArray(valueOf<unknown>(cfg.ttsChain))
+      ? ((valueOf<unknown>(cfg.ttsChain) as unknown[]).filter(
+          (r): r is TtsRingConfig => r != null && typeof r === 'object' && typeof (r as TtsRingConfig).baseUrl === 'string',
+        ) as TtsRingConfig[])
+      : [],
   }
 }

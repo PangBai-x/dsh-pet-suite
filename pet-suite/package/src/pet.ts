@@ -52,10 +52,43 @@ function readConfig(raw: unknown): PetConfig {
 export function apply(ctx: HostContext, rawConfig: unknown): void {
   const core = getPetCore()
   if (!core) {
-    ctx.logger?.warn?.('[pet-suite:pet] core row 未装载 —— 本行拒绝挂载（缺 core 硬依赖，D8）')
-    throw new Error('dsh-pet-suite-pet: core row 未装载（缺 petCore）')
+    // D74：boot 装载竞态同款治理（§9 #56，qq/live 同款）——cordis 并行 fiber 下本行
+    // 可能先于 core 跑，同步 throw 会把「竞态」变成「本行永久未激活」。有界轮询等
+    // core 出现（100ms × 50 = 5s），等不到才显式放弃（红线 7 留痕）。
+    let disposed = false
+    let timer: NodeJS.Timeout | undefined
+    let started = false
+    ctx.effect(() => () => {
+      disposed = true
+      if (timer) clearTimeout(timer)
+    }, 'dsh-pet-suite-pet: boot-wait')
+    ctx.logger?.warn?.('[pet-suite:pet] core 行尚未装载（boot 装载竞态）——100ms 轮询等待，至多 5s')
+    let attempt = 0
+    const wait = (): void => {
+      if (disposed) return
+      const c = getPetCore()
+      if (c) {
+        started = true
+        applyStarted(ctx, rawConfig, c)
+        return
+      }
+      attempt += 1
+      if (attempt >= 50) {
+        ctx.logger?.warn?.('[pet-suite:pet] 等待 core 行装载超时（5s）——本行未挂载；检查 core 行是否激活后重启')
+        return
+      }
+      timer = setTimeout(wait, 100)
+      timer.unref?.() // 不拖测试套件事件循环；宿主 fiber 长生命周期不受影响
+    }
+    wait()
+    if (!started) return
+    return
   }
 
+  applyStarted(ctx, rawConfig, core)
+}
+
+function applyStarted(ctx: HostContext, rawConfig: unknown, core: NonNullable<ReturnType<typeof getPetCore>>): void {
   let cfg = readConfig(rawConfig)
   ctx.on('loader/volatile-update', () => {
     cfg = readConfig(rawConfig)

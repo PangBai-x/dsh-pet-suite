@@ -21,6 +21,8 @@
           # D49：环级不再设推理等级（按通道配，见 channelDefaults）
           - { provider: apiling, model: glm-5.3-flash }
         sttChain: []
+        # D74：ttsChain 归并进 core config（tts row 退役，服务随 core 常驻）
+        ttsChain: []
         channelDefaults:
           pet: { search: auto, reasoning: default }
           web: { search: auto, reasoning: default }
@@ -34,17 +36,9 @@
       config:
         clientToken: ""
         presenceTtlSec: 60
-    - id: pet-suite-tts
-      name: dsh-pet-suite/tts
-      disabled: true
-      config:
-        # M4 / D53：TTS 配置只在这里（红线 8）。链序 = 主备顺序，链首优先；
-        # 协议目前只有 openai-speech（OpenAI /audio/speech 兼容面）。
-        # 出厂空链 = 显式「未配置」（桌宠会退回本地 TTS 兜底，DSH 侧 503 说清原因）。
-        ttsChain: []
     - id: pet-suite-qq
       name: dsh-pet-suite/qq
       disabled: true
-    - id: pet-suite-live
-      name: dsh-pet-suite/live
+    - id: pet-suite-bilibili
+      name: dsh-pet-suite/bilibili
       disabled: true

@@ -584,11 +584,33 @@ window.__ModuleLoader__.load({
             : null)
       }
 
+      /** dsh-pet-suite 组件行配置页（D74）：全局配置三件套 = 聊天模型 / STT / TTS，
+       *  与设置 → 鲸鱼娘 → 模型配置三子页签读写同一份 core config（volatile 互通）。 */
+      function CoreRowConfigPage({ view, form }) {
+        if (view === 'summary') {
+          return h('span', null, '全局配置三件套：聊天模型 / STT / TTS（桌面、Web、QQ、直播共用同一份）')
+        }
+        const snapshot = form?.state
+        const mutate = (ops, rev) => form?.mutate(ops, rev)
+        const sectionTitle = (label, desc) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
+          h('strong', { style: { fontSize: 13.5 } }, label),
+          desc ? h('span', { style: { fontSize: 11.5, opacity: 0.6 } }, desc) : null)
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.6 } },
+            '三项为**全局配置**：桌面 / Web / QQ / 直播共用同一份，修改即热更新（与 设置 → 鲸鱼娘 → 模型配置 是同一份数据的两处编辑面）。'),
+          sectionTitle('聊天模型', '供应商链（链首 = 档未绑定时回退）+ 各通道联网/推理默认'),
+          h(ChatModelFields, { snapshot, mutate }),
+          sectionTitle('语音识别（STT）', 'API 地址 + 协议 + 模型 + 凭据；主备链可增删、上下移'),
+          h(SttConfigPage, { view: 'page', form }),
+          sectionTitle('语音合成（TTS）', '供应商链（OpenAI 兼容 /audio/speech），链首优先失败顺延'),
+          h(TtsConfigPage, { view: 'page', form }))
+      }
+
       ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
         name: 'plugins.row.config',
         // keyed 槽位用 `key`（不是 id）：<包名>#<row id>
         key: 'dsh-pet-suite#pet-suite-core',
-      }, SttConfigPage))
+      }, CoreRowConfigPage))
       // ── 插件配置页：语音合成（TTS，M4 / D53）─────────────────────────────
       // 用户口径（2026-11-27）：「语音设置项里为什么还有 tts 的配置」→ TTS 的
       // 供应商/凭据/音色配置搬到 DSH 这里（红线 8）；桌宠只保留本地兜底。
@@ -739,11 +761,8 @@ window.__ModuleLoader__.load({
             ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
             : null)
       }
-
-      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-        name: 'plugins.row.config',
-        key: 'dsh-pet-suite#pet-suite-tts',
-      }, TtsConfigPage))
+      // D74：TtsConfigPage 不再注册独立行配置页（tts row 退役）——由 CoreRowConfigPage
+      // 与设置 → 鲸鱼娘 → 模型配置 TTS 子页签复用同一组件。
 
       // ── 插件配置页：QQ OneBot 传输（M5 第一刀 / D60 + D61 语音链）─────────
       // 照 TtsConfigPage 同构：Plugins 页行配置槽，键 = <包名>#<row id>。
@@ -1114,7 +1133,7 @@ window.__ModuleLoader__.load({
         key: 'dsh-pet-suite#pet-suite-qq',
       }, QqConfigPage))
 
-      // ── 直播（B 站弹幕）配置页（M6 前置 / D66）────────────────────────────
+      // ── 直播（BiliBili / B 站弹幕）配置页（M6 前置 / D66；D74 组件改名 bilibili）──
       // 三窗管线 + 敏感词/抽样/冷却节流 + 桌宠在线门；回复落会话（桌宠半消费）。
       const LIVE_STATUS_POLL_MS = 5_000
 
@@ -1344,7 +1363,7 @@ window.__ModuleLoader__.load({
 
       ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
         name: 'plugins.row.config',
-        key: 'dsh-pet-suite#pet-suite-live',
+        key: 'dsh-pet-suite#pet-suite-bilibili',
       }, LiveConfigPage))
 
 
@@ -1712,18 +1731,13 @@ window.__ModuleLoader__.load({
         return guarded('语音合成', () => TtsFieldsInner(props))
       }
 
-      /** TTS：组件状态 + 各档语音绑定（真实渠道/音色配置随 M4 的 tts row 落地）。 */
-      function TtsFieldsInner({ overview }) {
+      /** TTS（D74）：供应商链编辑器（真编辑，本页即权威面）+ 各档语音绑定。 */
+      function TtsFieldsInner({ overview, snapshot, mutate }) {
         if (!overview) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
-        const component = (overview.components || []).find((c) => c.id === 'pet-suite-tts')
-        const enabled = Boolean(component?.enabled)
         const bound = (overview.slots || []).filter((slot) => slot.ttsBinding)
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
-          h('div', { style: { fontSize: 12 } },
-            'TTS 组件：',
-            h('span', { style: { color: enabled ? '#2e9e5b' : 'inherit', opacity: enabled ? 1 : 0.6 } }, enabled ? '已启用' : '未启用'),
-            enabled ? null : h('span', { style: { opacity: 0.6 } }, '（在「可选组件」页或插件页启用）')),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+          h(TtsConfigPage, { view: 'page', form: { state: snapshot, mutate } }),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
             h('span', { style: labelStyle }, '各档语音绑定'),
             bound.length === 0
               ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '各档尚未绑定音色')
@@ -1731,7 +1745,7 @@ window.__ModuleLoader__.load({
                 // TtsBinding 形状 = {channelId, voiceIds}（model.ts）——旧代码读 voiceId/channel 恒落「已绑定」（D64 修）
                 `${slot.name || slot.id}：${slot.ttsBinding.channelId}${(slot.ttsBinding.voiceIds || []).length ? `（音色 ${slot.ttsBinding.voiceIds.join('/')}）` : ''}`))),
           h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7, lineHeight: 1.6 } },
-            '供应商链 / 凭据 / 音色在 Plugins → dsh-pet-suite → pet-suite-tts 行配置里设置（桌宠、QQ、Web 共用这一份）；档级绑定在「档与入口」页签编辑（D64 起合成会优先走绑定渠道）。'))
+            '档级绑定在「档与入口」页签编辑（D64 起合成会优先走绑定渠道）。'))
       }
 
       // ── 档/卡编辑器（M1.5 第二刀 / D64，设计稿 §9.2.1） ─────────────────────
@@ -2228,6 +2242,20 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [snapshot?.revision])
         const petEnabled = Boolean((overview?.components || []).find((c) => c.id === 'pet-suite-pet' && c.enabled))
+        // D74：QQ / BiliBili 两行配置表单（configForms 按 row id 取；行未装载 = null →
+        // 页面里给指引）。与 settings 前例（configForms.get('pet-suite-core')）同款。
+        let qqForm = null
+        let liveForm = null
+        try { qqForm = ctx.configForms?.get?.('pet-suite-qq') ?? null } catch { /* 行未装载 */ }
+        try { liveForm = ctx.configForms?.get?.('pet-suite-bilibili') ?? null } catch { /* 行未装载 */ }
+        const [qqSnapshot, setQqSnapshot] = useState(qqForm?.getSnapshot() ?? null)
+        const [liveSnapshot, setLiveSnapshot] = useState(liveForm?.getSnapshot() ?? null)
+        useEffect(() => {
+          const unsubs = []
+          if (qqForm && typeof qqForm.subscribe === 'function') unsubs.push(qqForm.subscribe(() => setQqSnapshot(qqForm.getSnapshot())))
+          if (liveForm && typeof liveForm.subscribe === 'function') unsubs.push(liveForm.subscribe(() => setLiveSnapshot(liveForm.getSnapshot())))
+          return () => unsubs.forEach((u) => { if (typeof u === 'function') u() })
+        }, [])
         // 顶部按钮导航 + 下方内容（2026-11-26 用户口径）：默认展开「必备配置」，
         // 点其它按钮切换下面显示哪一块，不再把五块全挤在一页。
         // 模型相关的三块（聊天模型 / STT / TTS）收进「模型配置」一个页签，进去后再分三个按钮。
@@ -2249,7 +2277,17 @@ window.__ModuleLoader__.load({
           {
             id: 'model',
             title: '模型配置',
-            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）',
+            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）——三段全局配置（Plugins core 行配置页同面）',
+          },
+          {
+            id: 'qq',
+            title: '聊天软件 · QQ',
+            desc: '官方 Bot（appid+secret）/ OneBot 11 双传输、群闸门、计数分账（D72）',
+          },
+          {
+            id: 'live',
+            title: '直播 · BiliBili',
+            desc: 'B 站弹幕三窗管线、弹幕气泡合并、分源样式（组件自 live 改名 bilibili，D74）',
           },
           {
             id: 'slots',
@@ -2259,7 +2297,7 @@ window.__ModuleLoader__.load({
           {
             id: 'components',
             title: '可选组件',
-            desc: '桌宠 / TTS / QQ / 直播：默认关闭，按需启用',
+            desc: '桌宠 / QQ / BiliBili：默认关闭，按需启用（TTS 已随 core 常驻，不再单列——D74）',
           },
           {
             id: 'pet',
@@ -2281,7 +2319,7 @@ window.__ModuleLoader__.load({
           {
             id: 'tts',
             title: '语音合成（TTS）',
-            desc: 'TTS 组件状态与各档语音绑定（渠道 / 音色配置随 M4 落地）',
+            desc: '供应商链（添加/删除/上下移）+ 各档语音绑定（D74 起为本页权威编辑面；tts row 已退役）',
           },
         ]
         const tabButton = (item, isActive, onPick) => h('button', {
@@ -2303,7 +2341,7 @@ window.__ModuleLoader__.load({
         const modelPanel = (() => {
           if (modelTab === 'chat') return h(ChatModelFields, { snapshot, mutate })
           if (modelTab === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
-          return h(TtsFields, { overview: overviewOf() })
+          return h(TtsFields, { overview: overviewOf(), snapshot, mutate })
         })()
         const panel = (() => {
           if (active === 'core') return h(CoreFields, { snapshot, mutate })
@@ -2315,6 +2353,12 @@ window.__ModuleLoader__.load({
               h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6 } },
                 modelTabs.find((tab) => tab.id === modelTab)?.desc || ''),
               modelPanel)
+          }
+          if (active === 'qq') {
+            return h(QqConfigPage, { view: 'page', form: { state: qqSnapshot, mutate: (ops, rev) => qqForm?.mutate(ops, rev) } })
+          }
+          if (active === 'live') {
+            return h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) } })
           }
           if (active === 'slots') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },

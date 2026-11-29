@@ -55,10 +55,15 @@ test('pet row：两处都没配 → tokenSource=none（同机开放语义由 cor
   assert.deepEqual(getPetSurface().connection(), { entries: ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'], tokenConfigured: false, tokenSource: 'none' })
 })
 
-test('pet row：缺 core 硬依赖 → 显式拒绝挂载（D8）', () => {
+test('pet row：缺 core 硬依赖 → 不挂 surface、显式留痕等待（D74 有界轮询，替代同步 throw）', () => {
   setPetCore(undefined)
   setPetSurface(undefined)
-  assert.throws(() => applyPet(fakeCtx(), {}), /core row 未装载/)
+  const log = []
+  const ctx = fakeCtx(log)
+  assert.doesNotThrow(() => applyPet(ctx, {}), 'D74 起不再同步 throw（boot 竞态治理，§9 #56 同款）')
+  assert.equal(getPetSurface(), undefined, 'core 缺席期间不挂 surface')
+  assert.ok(log.some(([, m]) => m.includes('core 行尚未装载')), '显式留痕（红线 7）')
+  assert.ok(log.some(([, m]) => m.includes('100ms 轮询等待')), '有界轮询口径可见')
 })
 
 test('pet Config：字段默认值与 volatile 元数据（设置面可写的前提）', () => {
@@ -118,9 +123,8 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
     [
       ['pet-suite-core', true],
       ['pet-suite-pet', false],
-      ['pet-suite-tts', false],
       ['pet-suite-qq', false],
-      ['pet-suite-live', false],
+      ['pet-suite-bilibili', false],
     ],
   )
   assert.deepEqual(out.counts, { slots: 1, cards: 1, sessions: 3 })

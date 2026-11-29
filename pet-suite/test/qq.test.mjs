@@ -961,8 +961,9 @@ test('D73 lastOpenids 上限 10 条且重见置顶（面板数据源）', async 
   await waitFor(() => h.impl.status().official.lastOpenids.length === 10)
   const ids = h.impl.status().official.lastOpenids.map((r) => r.openid)
   assert.deepEqual(ids, ['openid-11', 'openid-10', 'openid-9', 'openid-8', 'openid-7', 'openid-6', 'openid-5', 'openid-4', 'openid-3', 'openid-2'], '新者在前、裁到 10 条')
-  // 重见（第 12 条的作者再发）→ 挪到最新位并刷新时间
+  // 重见（第 12 条的作者再发）→ 挪到最新位并刷新时间（间隔 10ms 保证时间戳严格递增）
   const before = h.impl.status().official.lastOpenids[0]
+  await new Promise((r) => setTimeout(r, 10))
   await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm-again', author: { user_openid: 'openid-11' }, content: 'x' }, 99)
   await waitFor(() => h.impl.status().official.lastOpenids.length === 10
     && h.impl.status().official.lastOpenids[0].at > before.at)

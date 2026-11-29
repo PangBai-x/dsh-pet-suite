@@ -1479,4 +1479,22 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 - **测试**：`qq.test.mjs` +1（lastOpenids 新形状/新者在前/来源标记/cap 10/重见置顶去重）+ D70 用例断言更新；`client-ui.test.mjs` 重写 D72 断言段（轮询上提/添加按钮/从新到旧/已在列表标灰/状态卡纯展示）。插件 **335/335**（中间两次括号语法错被 `node --check` 当场拦下——D69 的教训已内化为流程）。**活宿主重验**：重启后官方传输 2s 重连（token 复用真凭据），`qq/status` 下发新形状 `lastOpenids`。
 - 用户私聊机器人一句 → 表单「添加」面板即可见自己（或群成员）的 openid，一键添加为主人。
 
+## D74（2026-11-30，插件侧）：设置/组件结构重构——tts row 退役归并 core + live 改名 BiliBili + 鲸鱼娘八页签（用户三点）
+
+**用户三点**：① `dsh-pet-suite` 组件行配置页只有 STT——TTS 配置归进来、取消 `dsh-pet-suite/tts` 独立组件、补聊天模型（三者皆全局）；② 设置 → 鲸鱼娘 → 模型配置 → TTS 缺「添加供应商」；③ QQ/直播配置进鲸鱼娘分区（聊天软件 · QQ / 直播 · BiliBili），`dsh-pet-suite/live` 改名 `dsh-pet-suite/bilibili`。
+
+**改动**：
+- **tts row 退役**：`ttsChain` schema 并进 core `ConfigSchema`（config.ts）+ `normalizeConfig` 宽容归一；`tts.ts` `apply` → `installTts(core, ctx, cfgGetter)`（服务随 core 常驻：构造 impl/setTtsService/volatile bump/effect 卸载），core.ts start 后调 `installTts(service, ctx, cfgRef)`；包 cordis.patch.yml 删 tts insert 行（ttsChain 出厂 `[]` 进 core）；api.ts known 清单删 tts；`/pet/v1/tts` 503 防御分支保留。**profile patch 迁移**：用户层删 `- id: pet-suite-tts` 行（ttsChain 无数据需迁移）。
+- **live 改名 bilibili**：live.ts name/effect label、api.ts known（`pet-suite-bilibili`/`dsh-pet-suite/bilibili`）、package.json exports 加 `./bilibili`（保留 `./live` 兼容）、包 patch 行 id、client key `dsh-pet-suite#pet-suite-bilibili`、profile patch 行 id；**入口 id `live:<房>:pX` 不变**（会话语义不属组件名）。
+- **core 行配置页三段**：新 `CoreRowConfigPage`（key `pet-suite-core`）= 聊天模型（ChatModelFields 复用）+ STT（SttConfigPage 复用）+ TTS（TtsConfigPage 复用）——三面同写 core config（volatile 互通）。
+- **settings TTS 子页签真编辑器**：`TtsFields` 从只读指路改为 `TtsConfigPage` 编辑器 + 档级绑定列表（「添加供应商」随之就位——探查实证编辑器本就在 Plugins tts 行配置页，只是没搬进 settings）。
+- **设置八页签**：六段 → 八段（`聊天软件 · QQ` / `直播 · BiliBili` 顶替单层分组前缀 label）——`QqConfigPage`/`LiveConfigPage` 以 `{view:'page', form:{state: qqSnapshot, mutate}}` 复用；**轮询状态上提**：两行的 configForms 快照订阅进 PetSuiteSettings（qqForm/liveForm 缺席给 null）。
+- **webtts 预检退役**：tts 组件开关不存在 → 按钮恒渲染（点击时 503 显式报错兜底，红线 7）。
+- **pet.ts boot 竞态治理**（真浏览器抓到的真问题）：组件清单里 pet 行「异常：core row 未装载」——cordis 并行 fiber 下 pet 先于 core 跑且同步 throw（§9 #56 同族，qq/live 已治理、pet 漏网）→ 同款有界轮询（100ms×50，timer unref 不拖套件）；`pet.test.mjs` D8 用例更新为新语义（不抛 + surface 缺席 + 显式留痕）。
+- **测试**：`pet.test.mjs` 组件清单更新（无 tts、live→bilibili）；`client-ui.test.mjs` live 键断言改名 + webtts 断言更新。插件 **335/335**。
+
+**活宿主真浏览器验收**：组件清单 `core/pet/qq/bilibili` 四行全运行中（tts 消失、pet 行竞态修复后恢复）；core 行配置页三段全渲染（三件套标题/添加供应商/STT/TTS）；设置页（合成 Ctrl+Alt+, 事件导航）八页签全在；QQ 页签渲染官方 Bot 卡 + OneBot 表单、BiliBili 页签渲染 B 站弹幕连接卡 + 表单、TTS 子页签渲染「＋ 添加供应商」编辑器 + 档级绑定列表；`/pet/v1/tts` 502（链空显式报错，非 503 组件缺失）= 服务常驻实证。
+
+**验收过程导航备忘**（下次真浏览器验收设置页直接可用）：设置入口 = 账号菜单（aria-label 账号）→ menuitem「设置」（菜单 portal 异步渲染，**必须 click 后分开等待再枚举**）；合成 KeyboardEvent（Ctrl+Alt+,，keydown dispatch on window+document）可直达设置面；左侧分区按钮文本精确「鲸鱼娘」。
+
 ### （待续）

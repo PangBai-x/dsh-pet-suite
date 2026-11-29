@@ -20,27 +20,14 @@
 import { cleanForSpeech, splitSpeechChunks } from '/pet/v1/client/speech-text.mjs'
 
 const TTS_API = '/pet/v1/tts'
-const OVERVIEW_API = '/pet/v1/admin/overview'
-const OVERVIEW_TTL_MS = 30_000
 
 /* ------------------------------------------------------------ 组件预检 */
 
-let overviewCache = { at: 0, enabled: true }
 
 async function ttsComponentEnabled() {
-  const now = Date.now()
-  if (now - overviewCache.at < OVERVIEW_TTL_MS) return overviewCache.enabled
-  try {
-    const res = await fetch(OVERVIEW_API, { credentials: 'same-origin', cache: 'no-store' })
-    const body = await res.json().catch(() => null)
-    const components = Array.isArray(body?.components) ? body.components : []
-    const tts = components.find((item) => item && item.id === 'pet-suite-tts')
-    overviewCache = { at: now, enabled: Boolean(tts?.enabled) }
-  } catch {
-    // 预检失败不判死：按钮照常渲染，点击后的显式错误路径兜底（红线 7）
-    overviewCache = { at: now, enabled: true }
-  }
-  return overviewCache.enabled
+  // D74：tts row 退役（服务随 core 常驻）——不再有组件开关可查，按钮恒渲染；
+  // 服务不可用时点击后的显式错误路径兜底（红线 7：503 tts-unavailable 带原因）。
+  return true
 }
 
 /* ------------------------------------------------------------ 播放器单例 */

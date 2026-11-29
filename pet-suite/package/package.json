@@ -4,13 +4,14 @@
   "private": true,
   "type": "module",
   "license": "MIT",
-  "description": "鲸鱼娘 × DSH 多通道组合包（设计稿 v1.0 §3）：core/tts/qq/live 四 row + web-tts 独立包。M1 交付 core row：人格档（D22）/ 会话映射（D24）/ 档级模型绑定（D20）/ 记忆分区 / 管理员骨架 / /pet/v1 API。",
+  "description": "鲸鱼娘 × DSH 多通道组合包（设计稿 v1.0 §3）：core/qq/bilibili/pet 四 row（tts 自 D74 归并进 core 常驻）。M1 交付 core row：人格档（D22）/ 会话映射（D24）/ 档级模型绑定（D20）/ 记忆分区 / 管理员骨架 / /pet/v1 API。",
   "main": "dist/core.js",
   "exports": {
     ".": "./dist/core.js",
     "./pet": "./dist/pet.js",
     "./tts": "./dist/tts.js",
     "./qq": "./dist/qq.js",
+    "./bilibili": "./dist/live.js",
     "./live": "./dist/live.js",
     "./client": {
       "default": "./client/voice.mjs"

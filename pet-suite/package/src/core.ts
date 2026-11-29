@@ -19,6 +19,7 @@ import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { DistillService, autoDueSlots, isDistillRunning, DISTILL_TICK_MS, type DistillDeps } from './distill.js'
+import { installTts } from './tts.js'
 import { getLiveService } from './live.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
@@ -204,6 +205,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
   const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill)
   setPetCore(service)
+
+  // D74：TTS 服务随 core 常驻（tts row 退役）——installTts 自带 volatile bump 与
+  // effect 卸载；cfgRef 的 ttsChain 即唯一配置面（设置页三处编辑面同写它）。
+  installTts(service, ctx, cfgRef)
 
   // 设置面声明：本行有自定义页面（设置 → 鲸鱼娘），不要让宿主再自动生成一份
   // （D44；autoGenerate 本版本客户端不消费，仅语义声明，与官方插件同款写法）。

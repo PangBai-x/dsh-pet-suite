@@ -478,7 +478,7 @@ export class LiveServiceImpl {
 
 // ── row 装配 ─────────────────────────────────────────────────────────────────
 
-export const name = 'dsh-pet-suite-live'
+export const name = 'dsh-pet-suite-bilibili'
 export const inject = ['sessionController']
 
 export function apply(ctx: HostContext, rawConfig: unknown): void {
@@ -510,7 +510,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     if (timer) clearTimeout(timer)
     impl?.stop()
     if (impl && getLiveService() === impl) setLiveService(undefined)
-  }, 'dsh-pet-suite-live: lifecycle')
+  }, 'dsh-pet-suite-bilibili: lifecycle')
 
   const core = getPetCore()
   if (core) {

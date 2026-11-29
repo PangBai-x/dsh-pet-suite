@@ -119,9 +119,9 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
     const known: Array<{ id: string; module: string; enabled: boolean; optional: boolean }> = [
       { id: 'pet-suite-core', module: 'dsh-pet-suite', enabled: true, optional: false },
       { id: 'pet-suite-pet', module: 'dsh-pet-suite/pet', enabled: false, optional: true },
-      { id: 'pet-suite-tts', module: 'dsh-pet-suite/tts', enabled: false, optional: true },
+      // D74：tts row 退役（服务随 core 常驻）——组件清单不再出现。
       { id: 'pet-suite-qq', module: 'dsh-pet-suite/qq', enabled: false, optional: true },
-      { id: 'pet-suite-live', module: 'dsh-pet-suite/live', enabled: false, optional: true },
+      { id: 'pet-suite-bilibili', module: 'dsh-pet-suite/bilibili', enabled: false, optional: true },
     ]
     try {
       const rows = (ctx.loader?.entries?.() ?? []).filter((entry) => String(entry.options?.name ?? '').startsWith('dsh-pet-suite'))

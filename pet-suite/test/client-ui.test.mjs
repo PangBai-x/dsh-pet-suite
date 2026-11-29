@@ -83,10 +83,9 @@ test('朗读按钮：挂 assistant-actions 槽、同源调 /pet/v1/tts、再点�
   assert.match(webtts, /splitSpeechChunks/, '长回复必须按句切段（服务端 600 字截断不能丢内容）')
 })
 
-test('朗读按钮：tts 组件未启用 = 不渲染；失败显式报错（D22 / 红线 7）', () => {
-  assert.match(webtts, /pet\/v1\/admin\/overview/, '必须用组件预检决定按钮显隐')
-  assert.match(webtts, /pet-suite-tts/, '预检对象是 tts 组件')
-  assert.match(webtts, /if \(!visible\) return null/, '组件关闭 = 按钮不渲染')
+test('朗读按钮：服务常驻（D74 tts row 退役）恒渲染；失败显式报错（红线 7）', () => {
+  assert.match(webtts, /tts row 退役（服务随 core 常驻）/, 'D74 口径：不再做组件预检')
+  assert.match(webtts, /if \(!visible\) return null/, '显隐面保留（点击失败路径用）')
   assert.match(webtts, /error\?\.code/, '错误必须带 code（显式，不静默）')
   assert.match(webtts, /role:\s*'status'/, '错误文案必须可被读屏/状态区捕获')
 })
@@ -240,8 +239,8 @@ test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名�
 
 /* ---------------------------------------------------------------- D66 直播配置页 */
 
-test('直播配置页（D66）：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-live', () => {
-  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-live'/, 'live 行配置页必须注册到 plugins.row.config 槽')
+test('直播配置页（D74 改名 BiliBili）：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-bilibili', () => {
+  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-bilibili'/, 'bilibili 行配置页必须注册到 plugins.row.config 槽（D74 由 live 改名）')
   assert.match(source, /function LiveConfigPage/, 'LiveConfigPage 必须存在')
   assert.match(source, /function LiveStatusCard/, '连接状态卡必须存在')
   assert.match(source, /function normalizeLiveDraft/, '草稿归一（字段白名单）必须存在')
