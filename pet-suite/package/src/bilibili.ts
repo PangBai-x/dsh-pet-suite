@@ -24,6 +24,9 @@ export const OP_AUTH_REPLY = 8
 /** blivedm 同款心跳体（浏览器实现的 `[object Object]` 惯例，服务端只看头不看体）。 */
 const HEARTBEAT_BODY = new TextEncoder().encode('[object Object]')
 const DEFAULT_BACKOFF_MS = [1_000, 2_000, 5_000, 10_000, 30_000, 60_000]
+/** D75 守候模式：-352 指纹风控的分钟级慢速退避（独立于普通断线表；ws 一旦建立
+ *  即长连接不再受指纹风控，D66 曾实证真连上收弹幕——守候 = 等间歇窗口自动抓住）。 */
+const RISK_BACKOFF_MS = [60_000, 120_000, 300_000, 600_000, 900_000]
 const AUTH_TIMEOUT_MS = 10_000
 const UA =
   'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'
@@ -81,6 +84,8 @@ export interface BiliClientOptions extends BiliApiOpts {
   onStateChange?: (state: BiliState, detail?: string) => void
   WebSocketImpl?: (new (url: string) => BiliWsLike) | null
   backoffMs?: readonly number[]
+  /** D75 守候模式：-352 风控的分钟级退避表（默认 1/2/5/10/15 分钟）。 */
+  riskBackoffMs?: readonly number[]
   heartbeatMs?: number
   clock?: () => number
   setTimeoutImpl?: (cb: () => void, ms: number) => unknown
@@ -420,6 +425,13 @@ export class BiliDanmakuClient {
   private authTimer: unknown = null
   private backoffIndex = 0
   private brotliWarned = false
+  /** D75 守候模式：-352 风控失败后切分钟级慢速退避（不打高频撞墙，保 IP 信用；
+   *  ws 一旦建立即长连接不再受指纹风控）。auth 成功或非风控失败即退出守候。
+   *  patrolling/nextRetryAt 公开只读（live.ts status 投影）。 */
+  patrolling = false
+  private riskIndex = 0
+  /** 下一次连接尝试时间戳（clock 口径；0 = 无在途等待）。 */
+  nextRetryAt = 0
 
   constructor(private readonly opts: BiliClientOptions) {}
 
@@ -450,6 +462,8 @@ export class BiliDanmakuClient {
       /* 已断开 */
     }
     this.ws = null
+    this.patrolling = false
+    this.nextRetryAt = 0
     this.setState('disconnected')
   }
 
@@ -556,15 +570,39 @@ export class BiliDanmakuClient {
   }
 
   private scheduleReconnect(reason: string): void {
+    // D75 防重入：新一次调度前清掉在途的重连定时器（旧表在异常路径下可能连排
+    // 多次调度——泄漏的定时器既重复 connect 又吊住事件循环）。
+    if (this.reconnectTimer !== null) {
+      const clearOld = this.opts.clearTimeoutImpl ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
+      clearOld(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
     this.setState('connecting', reason)
-    const schedule = this.opts.backoffMs ?? DEFAULT_BACKOFF_MS
-    const delay = schedule[Math.min(this.backoffIndex, schedule.length - 1)] ?? 60_000
-    this.backoffIndex += 1
+    // D75 守候模式：-352 指纹风控 → 分钟级慢速退避（独立分账，不打高频撞墙）；
+    // 其它失败（网络/断线）走原表。auth 成功（OP_AUTH_REPLY）双表全清零。
+    const isRiskControl = reason.includes('-352') || reason.includes('风控')
+    const clock = this.opts.clock ?? Date.now
+    let delay: number
+    if (isRiskControl) {
+      this.patrolling = true
+      const schedule = this.opts.riskBackoffMs ?? RISK_BACKOFF_MS
+      delay = schedule[Math.min(this.riskIndex, schedule.length - 1)] ?? 900_000
+      this.riskIndex += 1
+    } else {
+      this.patrolling = false
+      const schedule = this.opts.backoffMs ?? DEFAULT_BACKOFF_MS
+      delay = schedule[Math.min(this.backoffIndex, schedule.length - 1)] ?? 60_000
+      this.backoffIndex += 1
+    }
+    this.nextRetryAt = clock() + delay
     this.reconnects += 1
-    this.opts.log?.(`[pet-suite:live] ${delay}ms 后重连（第 ${this.reconnects} 次）`)
+    this.opts.log?.(
+      `[pet-suite:live] ${isRiskControl ? '风控守候' : ''} ${delay / 1000}s 后重连（第 ${this.reconnects} 次）`,
+    )
     const setT = this.opts.setTimeoutImpl ?? ((cb: () => void, ms: number) => setTimeout(cb, ms))
     this.reconnectTimer = setT(() => {
       this.reconnectTimer = null
+      this.nextRetryAt = 0
       if (!this.stopped) void this.connect()
     }, delay)
   }
@@ -600,10 +638,19 @@ export class BiliDanmakuClient {
     if (pkt.op === OP_AUTH_REPLY) {
       this.authenticated = true
       this.backoffIndex = 0
+      // D75：连接成功 = 退出守候（ws 长连接不再受指纹风控），风控分账清零；
+      // 在途重连定时器一并清掉（auth 后它是废弃空转，且会吊住事件循环）。
+      this.patrolling = false
+      this.riskIndex = 0
+      this.nextRetryAt = 0
       const clearT = this.opts.clearTimeoutImpl ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
       if (this.authTimer !== null) {
         clearT(this.authTimer)
         this.authTimer = null
+      }
+      if (this.reconnectTimer !== null) {
+        clearT(this.reconnectTimer)
+        this.reconnectTimer = null
       }
       this.setState('connected', `房间 ${this.realRoomId} 弹幕连接就绪`)
       this.scheduleHeartbeat()

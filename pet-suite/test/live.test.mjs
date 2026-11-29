@@ -299,7 +299,8 @@ test('status：连接/在线门/计数/窗口/最近回复全字段', async (t) 
   assert.deepEqual(st.connection, {
     state: 'disconnected', roomid: 0, lastError: '', reconnects: 0,
     popularity: 0, lastHeartbeatAt: 0, authenticated: false,
-  }, 'ws 客户端未启动（单测直接驱动 handleEvent）')
+    patrolling: false, nextRetryAt: 0,
+  }, 'ws 客户端未启动（单测直接驱动 handleEvent；D75 守候字段默认关）')
   assert.equal(typeof st.online, 'boolean')
   assert.equal(typeof st.speak, 'boolean', 'D67：speak 元数据随状态面回传')
   assert.deepEqual(st.presentation, {

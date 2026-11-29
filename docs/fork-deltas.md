@@ -1497,4 +1497,17 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **验收过程导航备忘**（下次真浏览器验收设置页直接可用）：设置入口 = 账号菜单（aria-label 账号）→ menuitem「设置」（菜单 portal 异步渲染，**必须 click 后分开等待再枚举**）；合成 KeyboardEvent（Ctrl+Alt+,，keydown dispatch on window+document）可直达设置面；左侧分区按钮文本精确「鲸鱼娘」。
 
+## D75（2026-11-30，插件侧）：B 站守候模式——-352 风控分钟级慢速退避（§17-36 判决落地）
+
+**背景**：schannel 探针判决（D74 尾注）——Node/OpenSSL 与 Qt/schannel 同 -352，token 中继证伪；非浏览器指纹全灭，剩余可做项 = 守候模式。**核心洞察**：-352 只拦 getDanmuInfo（HTTP 握手前置），**ws 一旦建立即长连接不再受指纹风控**（D66 实证真连上收 5 条弹幕）——守候 = 低频等间歇窗口自动抓住。
+
+**改动（`src/bilibili.ts`）**：
+- 新 `RISK_BACKOFF_MS = [1/2/5/10/15 分钟]`（独立于普通断线表 `DEFAULT_BACKOFF_MS`）；`scheduleReconnect` 按 reason 分账——含 `-352/风控` → `patrolling=true` + 风险分账递增，否则走原表；`nextRetryAt = clock()+delay`（公开只读）；auth 成功（OP_AUTH_REPLY）= 退出守候 + 双表清零 + **清掉废弃的在途重连定时器**；stop() 清守候态。
+- **防重入加固**：scheduleReconnect 先清在途 reconnectTimer（异常路径连排调度曾泄漏定时器——重复 connect + 吊住事件循环，测试抓出）。
+- **status 透传**：`LiveStatus.connection` 加 `patrolling/nextRetryAt`；客户端 LiveStatusCard 守候态显示「守候中（下次尝试 HH:MM）」+ 口径说明（D75）。
+- **测试**：`bilibili.test.mjs` +3（-352 风险分账起步 1min 且独立于 backoffMs/非风控失败走原表退出守候/**守候窗口抓取**——10ms 风险档到点 connect 重试 fetch 翻转放行 auth 成功全清/风险档 15min 封顶）。插件 **338/338**。
+
+**实做两抓**：① 连排调度泄漏定时器（见防重入加固）；② auth 成功不清废弃重连定时器（生产面有守卫的空转，测试面吊住事件循环 60s）——两处都是守候模式新路径才暴露的清理缺口。
+**活宿主实证**：重启后 `live/status` → `patrolling:true`、`nextRetryAt` 为真实 +1min 时刻——守候态在真风控环境直接生效。
+
 ### （待续）

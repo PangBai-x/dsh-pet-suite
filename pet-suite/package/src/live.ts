@@ -163,6 +163,10 @@ export interface LiveStatus {
     popularity: number
     lastHeartbeatAt: number
     authenticated: boolean
+    /** D75 守候模式：-352 风控失败后分钟级慢速退避中（放行即自动连回）。 */
+    patrolling: boolean
+    /** 下一次连接尝试时间戳（0 = 无在途等待）。 */
+    nextRetryAt: number
   }
   /** 桌宠在线门（§13：clients(30) 空 = 暂停全部生成）。 */
   online: boolean
@@ -301,6 +305,8 @@ export class LiveServiceImpl {
         popularity: c?.popularity ?? 0,
         lastHeartbeatAt: c?.lastHeartbeatAt ?? 0,
         authenticated: c?.authenticated ?? false,
+        patrolling: c?.patrolling ?? false,
+        nextRetryAt: c?.nextRetryAt ?? 0,
       },
       online: this.petOnline(),
       speak: this.config.speak,

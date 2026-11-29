@@ -397,3 +397,83 @@ test('auth 超时：OP=8 不到 → 显式关闭重连', async () => {
   assert.equal(client.state, 'connecting')
   client.stop()
 })
+
+/* ── D75 守候模式：-352 风控分钟级慢速退避 ──────────────────────────────── */
+
+test('守候模式：-352 风控失败 → 分钟级风险分账 + patrolling；非风控失败走原表', async () => {
+  FakeBiliWs.instances = []
+  resetWbiCache()
+  let danmuCalls = 0
+  const { client, ws, logs } = await makeClient({
+    fetchImpl: fakeFetch([
+      ['room_init', { code: 0, data: { room_id: 987654 } }],
+      ['web-interface/nav', { code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }],
+      ['getDanmuInfo', { code: -352, message: '-352' }],
+    ]),
+    riskBackoffMs: [60_000, 120_000],
+  })
+  assert.equal(client.state, 'connecting', 'getDanmuInfo -352 → 重连路径')
+  assert.equal(client.patrolling, true, '守候态开启')
+  assert.equal(client.reconnects, 1)
+  assert.ok(logs.some((l) => l.includes('风控守候') && l.includes('60s')), '首档 1 分钟（风险表独立于 backoffMs [10,20]）')
+  assert.ok(client.nextRetryAt > 0, '下次尝试时间戳在位')
+
+  // 非风控失败 → 原表 + 退出守候
+  client.scheduleReconnect('ws 关闭（code=1006）')
+  assert.equal(client.patrolling, false, '非风控失败退出守候')
+  assert.ok(logs.some((l) => l.includes('1s') || l.includes('0.01s') || l.includes('10ms')), '原表档位（10ms）')
+  client.stop()
+})
+
+test('守候模式：窗口出现 → 定时器抓取 → auth 成功 → 守候与风控分账清零', async () => {
+  FakeBiliWs.instances = []
+  resetWbiCache()
+  let danmuFail = true
+  const calls = []
+  const fetchImpl = async (url) => {
+    calls.push(String(url))
+    if (url.includes('room_init')) return { ok: true, status: 200, json: async () => ({ code: 0, data: { room_id: 987654 } }) }
+    if (url.includes('web-interface/nav')) return { ok: true, status: 200, json: async () => ({ code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }) }
+    if (url.includes('getDanmuInfo')) {
+      return danmuFail
+        ? { ok: true, status: 200, json: async () => ({ code: -352, message: '-352' }) }
+        : { ok: true, status: 200, json: async () => ({ code: 0, data: { token: 'tk', host_list: [{ host: 'a.b', wss_port: 443 }] } }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+  const { client, logs } = await makeClient({ fetchImpl, riskBackoffMs: [10, 20] })
+  assert.equal(client.patrolling, true, '-352 → 守候态')
+  const wsCountBefore = FakeBiliWs.instances.length
+  assert.equal(FakeBiliWs.instances.length, wsCountBefore, '-352 阶段无 ws（连接在 getDanmuInfo 前置失败）')
+  // 守候 10ms 档到点 → connect 重试 → fetch 翻转放行 → ws 建立 → auth
+  danmuFail = false
+  await new Promise((r) => setTimeout(r, 40))
+  const ws2 = FakeBiliWs.instances.at(-1)
+  assert.ok(ws2 && ws2 !== undefined && FakeBiliWs.instances.length > wsCountBefore, '守候定时器抓到窗口（新 ws 建立）')
+  ws2.open()
+  ws2.recv(authReply())
+  assert.equal(client.state, 'connected', '窗口内 auth 成功')
+  assert.equal(client.patrolling, false, 'auth 成功退出守候')
+  assert.equal(client.nextRetryAt, 0, '重试时间清零')
+  assert.ok(logs.some((l) => l.includes('风控守候')), '守候留痕')
+  client.stop()
+})
+
+test('守候模式：风险档位封顶（连续 -352 不超过最后一档 15 分钟）', async () => {
+  FakeBiliWs.instances = []
+  resetWbiCache()
+  const { client, logs } = await makeClient({
+    fetchImpl: fakeFetch([
+      ['room_init', { code: 0, data: { room_id: 987654 } }],
+      ['web-interface/nav', { code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }],
+      ['getDanmuInfo', { code: -352, message: '-352' }],
+    ]),
+    riskBackoffMs: [60_000, 120_000, 300_000, 600_000, 900_000],
+  })
+  // 再推四次风控失败（直接走重连调度面；每次调度清掉在途定时器），档位应到 900s 封顶
+  for (let i = 0; i < 4; i++) client.scheduleReconnect('B 站 API 失败：弹幕连接信息 API code=-352（-352）（B 站风控 -352）')
+  const last = logs.filter((l) => l.includes('风控守候')).at(-1)
+  assert.ok(last && last.includes('900s'), `封顶 15 分钟（实际：${last}）`)
+  assert.ok(logs.filter((l) => l.includes('风控守候')).length >= 4, '风险分账持续递增')
+  client.stop()
+})

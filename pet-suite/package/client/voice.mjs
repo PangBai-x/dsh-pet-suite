@@ -1214,11 +1214,18 @@ window.__ModuleLoader__.load({
         },
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
           h('strong', { style: { fontSize: 13 } }, 'B 站弹幕连接'),
-          h('span', { style: { fontSize: 12.5, color: stateColor, fontWeight: 600 } }, QQ_STATE_LABELS[conn.state] || conn.state || '未知'),
+          h('span', { style: { fontSize: 12.5, color: stateColor, fontWeight: 600 } },
+            conn.patrolling
+              ? `守候中（下次尝试 ${conn.nextRetryAt ? new Date(conn.nextRetryAt).toLocaleTimeString() : '—'}）`
+              : QQ_STATE_LABELS[conn.state] || conn.state || '未知'),
           h('span', { style: { fontSize: 12, color: data.online ? '#2e9e5b' : '#c07f00', fontWeight: 600 } }, data.online ? '桌宠在线' : '桌宠离线（暂停生成）'),
           h('span', { style: { flex: 1 } }),
           h('span', { style: { fontSize: 11, opacity: 0.6 } },
             `房间 ${conn.roomid || '—'} · 人气 ${conn.popularity ?? 0} · 重连 ${conn.reconnects ?? 0} 次 · 每 5s 刷新`)),
+        conn.patrolling
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.75 } },
+            '守候模式：-352 指纹风控期间按分钟级慢速重试（不撞墙，保连接信用）；风控放行即自动连回，弹幕链无需人工干预（D75）。')
+          : null,
         conn.lastError
           ? h('div', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)', wordBreak: 'break-all' } }, `最近错误：${conn.lastError}`)
           : null,
