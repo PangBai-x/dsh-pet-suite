@@ -1459,4 +1459,14 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **验收**：切片（chat_service/lifetime/file_interpret/vision/chat_reply_voice/screen_capture_ask_dialog）**104 passed + 1 skipped** + ruff 净；裸全量 **`7107 passed / 16 skipped`（18:01 零失败零原生崩溃）** = 7104 基线 + 3 条新压测。
 
+## D72（2026-11-30，插件侧）：QQ 双传输计数分账 + 主人 openid 一键填入（真机第一轮用户反馈两件）
+
+**用户反馈驱动**（§17-37 真机第一轮后）：① 状态卡的计数行渲染在 OneBot 块下，但官方传输的消息也计入同一 counters——两条传输应**各记各的**；② 主人识别的体验面——openid 怎么来、能否填 QQ 号、多主人是否共用档。
+
+**改动**：
+- **`src/qq.ts` 计数分账**：`countersOnebot`/`countersOfficial` 两桶 + `bumpCounters(source, key)`；`status()` 回传 `counters`（聚合 = 之和，兼容面不破——现有测试/渲染零改动）+ `onebotCounters`（新）+ `official.counters`（新）。管线 10 个计数点全部分账。
+- **客户端 `voice.mjs`**：OneBot 块计数行改读 `onebotCounters`、`officialCard` 读 `official.counters`（文案「各自分账，D72」）；**最近 openid 一键填入**——`QqStatusCard({ onPickOpenid })`，officialCard 把 lastOpenids 渲染成可点按钮 → 回调进 QqConfigPage 草稿 `ownerOpenidsText`（去重 + 显式状态提示「已把 openid 加进主人列表（记得点保存）」/「该 openid 已在主人列表里」）；无 openid 时的指引文案。官方卡说明补口径：**openid 是平台按「机器人 appid+用户」生成的匿名稳定 ID（拿不到 QQ 号，与 OneBot 管理员 QQ 号是两套——平台隐私设计）；主人支持填多个；所有主人（OneBot QQ 号 + 官方 openid）私聊共用 `qq-private` 同一档同一份对话记忆**（D70 入口裁定的用户可见面）。
+- **测试**：`qq.test.mjs` +1（官方一条 + OneBot 一条 → 两桶互不污染、聚合 = 之和）；`client-ui.test.mjs` +1（分账渲染/一键填入/多主人口径）。插件 **334/334**。
+- **活宿主重验**：重启装载 → `qq/status` 出现 `onebotCounters` 与 `official.counters` 两个独立桶；真浏览器官方卡「各自分账」计数行 + openid 指引文案渲染；官方传输 2s 内重连（token 复用）；一键填入按钮随首条新消息出现（内存态，重启即清——openid 已在配置里的主人不受影响）。
+
 ### （待续）

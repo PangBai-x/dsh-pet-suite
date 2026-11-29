@@ -136,8 +136,24 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   // 状态卡 official 行
   assert.match(source, /function officialCard/, 'officialCard 必须存在')
   assert.match(source, /官方 Bot 传输/, '状态卡 official 标题')
-  assert.match(source, /最近 openid：/, '最近 openid 展示（ownerOpenids 联动）')
   assert.match(source, /token 剩余 /, 'token 有效期展示')
+})
+
+test('QQ 双传输分账与 openid 一键填入（D72）', () => {
+  // 计数分账：OneBot 块显 onebotCounters，official 块显 official.counters
+  assert.match(source, /const c = data\.onebotCounters \|\| counters/, 'OneBot 块用 onebotCounters（分账）')
+  assert.match(source, /const c = official\.counters \|\| \{\}/, 'official 块用 official.counters（分账）')
+  assert.match(source, /各自分账，D72/, '分账口径写进页面')
+  // 最近 openid 一键填入（状态卡 → 表单 ownerOpenidsText）
+  assert.match(source, /function QqStatusCard\(\{ onPickOpenid \} = \{\}\)/, '状态卡接收 onPickOpenid')
+  assert.match(source, /onClick: \(\) => onPickOpenid\?\.\(oid\)/, 'openid 渲染为可点按钮')
+  assert.match(source, /最近 openid（点击填入主人列表）：/, '有 openid 时展示可点列表')
+  assert.match(source, /最近 openid：—（收到第一条私聊\/群消息后出现在这里/, '无 openid 时的指引文案')
+  assert.match(source, /已把 openid 加进主人列表（记得点保存）/, '一键填入的显式状态提示')
+  assert.match(source, /该 openid 已在主人列表里/, '重复填入显式提示')
+  // 多主人口径（qq-private 共用）
+  assert.match(source, /主人支持填多个（逗号分隔）/, '多主人口径可见')
+  assert.match(source, /私聊共用 qq-private 同一档同一份对话记忆/, '共用档/会话语义可见')
 })
 
 test('QQ 状态卡：10s 轮询 /pet/v1/qq/status 且带同源凭据；失败显式报错', () => {

@@ -203,21 +203,40 @@ export interface QqStatus {
     pendingReplies: number
     /** 最近收到事件的 openid（ownerOpenids 配置面：状态卡显示供复制）。 */
     lastOpenids: string[]
+    /** 官方传输单独计数（D72：与 OneBot 各记各的）。 */
+    counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
   }
   counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
+  /** OneBot 传输单独计数（D72：两条传输各记各的；counters = 两者之和，兼容面）。 */
+  onebotCounters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
   gate: ReturnType<QqGate['snapshot']>
 }
+
+export type QqCounterKey = 'received' | 'replied' | 'dropped' | 'unbound' | 'failed' | 'commands'
 
 export class QqServiceImpl {
   /** 双传输（D9/D70）：OneBot 与官方 Bot 可并存，回复按 msg.source 路由。 */
   private transports: { onebot: OnebotTransport | null; official: OfficialTransport | null } = { onebot: null, official: null }
   private gate: QqGate
-  private counters = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }
+  /** 计数按传输分账（D72）：聚合 counters = 两者之和。 */
+  private countersOnebot = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }
+  private countersOfficial = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }
   private config: QqConfig
   private lastTransportKey = ''
   private lastOfficialKey = ''
   /** 官方传输最近事件的 openid（状态卡显示供 ownerOpenids 复制；≤5 条去重）。 */
   private readonly recentOpenids: string[] = []
+
+  /** 按传输分账计数（D72）：聚合 counters = 两者之和。 */
+  private bumpCounters(source: 'onebot' | 'official', key: QqCounterKey): void {
+    const bucket = source === 'official' ? this.countersOfficial : this.countersOnebot
+    bucket[key] += 1
+  }
+
+  private sumCounters(): QqStatus['counters'] {
+    const sum = (key: QqCounterKey) => this.countersOnebot[key] + this.countersOfficial[key]
+    return { received: sum('received'), replied: sum('replied'), dropped: sum('dropped'), unbound: sum('unbound'), failed: sum('failed'), commands: sum('commands') }
+  }
 
   constructor(
     private readonly core: NonNullable<ReturnType<typeof getPetCore>>,
@@ -390,10 +409,12 @@ export class QqServiceImpl {
               tokenExpiresAt: o.tokenExpiresAt,
               pendingReplies: o.pendingReplies,
               lastOpenids: [...this.recentOpenids],
+              counters: { ...this.countersOfficial },
             },
           }
         : {}),
-      counters: { ...this.counters },
+      counters: this.sumCounters(),
+      onebotCounters: { ...this.countersOnebot },
       gate: this.gate.snapshot(),
     }
   }
@@ -437,7 +458,7 @@ export class QqServiceImpl {
   /** 归一后的消息 → 全管线（OneBot 与官方传输共用；D70 双传输接缝）。 */
   private async handleMessage(msg: ParsedQqMessage, { pending = false }: { pending?: boolean } = {}): Promise<void> {
     if (!msg.senderId || (msg.isGroup && msg.groupId === null)) return
-    if (!pending) this.counters.received += 1
+    if (!pending) this.bumpCounters(msg.source, 'received')
     if (msg.source === 'official') this.recordOfficialOpenid(msg)
 
     const trust = this.trustOf(msg)
@@ -450,7 +471,7 @@ export class QqServiceImpl {
     if (trust === 'owner' && (!msg.isGroup || msg.atMe)) {
       const commandInput = matchPetCommandText(msg.text ?? '')
       if (commandInput !== undefined) {
-        this.counters.commands += 1
+        this.bumpCounters(msg.source, 'commands')
         const transport = this.transportOf(msg.source)
         if (!transport) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，命令回复未发送`)
         const result = runPetCommand(this.commandDeps(), { entry: entry as EntryId }, commandInput)
@@ -468,7 +489,7 @@ export class QqServiceImpl {
     const isVoice = !msg.text && Boolean(msg.voice)
     const decision = this.gate.decide(msg, trust, entry, { isVoice })
     if (!decision.reply) {
-      this.counters.dropped += 1
+      this.bumpCounters(msg.source, 'dropped')
       this.log(`丢弃消息（entry=${entry} reason=${decision.reason}${decision.pending ? ' owner待办' : ''}）`)
       if (!decision.pending) return
       // 主人待办：endTurn 时由收尾逻辑接手，这里不占冷却不占窗口。
@@ -482,14 +503,14 @@ export class QqServiceImpl {
       sessionId = resolved.sessionId
     } catch (error) {
       if (error instanceof SlotNotConfiguredError) {
-        this.counters.unbound += 1
+        this.bumpCounters(msg.source, 'unbound')
         this.warn(`入口未绑档（entry=${entry}）——消息丢弃（D22 零自动建档）`)
         if (this.config.unboundNotice && trust === 'owner' && !msg.isGroup) {
           await this.sendNotice(msg, '该入口未绑定档（D22），消息未处理。到 DSH 设置 → 鲸鱼娘 → 档与入口 完成绑定后可用。')
         }
         return
       }
-      this.counters.failed += 1
+      this.bumpCounters(msg.source, 'failed')
       this.warn(`会话解析失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
       await this.sendNotice(msg, `会话创建失败：${clampReply(error instanceof Error ? error.message : String(error), 80)}`)
       return
@@ -568,14 +589,14 @@ export class QqServiceImpl {
   private async deliver(entry: string, msg: ParsedQqMessage, sessionId: string, trust: import('./memory.js').MessageTrust, result: CollectorResult): Promise<void> {
     try {
       if (!result.ok) {
-        this.counters.failed += 1
+        this.bumpCounters(msg.source, 'failed')
         // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ（≤50 字）；错误分支不语音化。
         await this.reply(msg, `生成失败：${result.message || result.code}`)
         return
       }
       const text = result.text.trim()
       if (!text) {
-        this.counters.failed += 1
+        this.bumpCounters(msg.source, 'failed')
         await this.reply(msg, '生成失败：本轮没有产出文本（回复为空）')
         return
       }
@@ -598,11 +619,11 @@ export class QqServiceImpl {
         }
       }
       if (!delivered) await this.reply(msg, text)
-      this.counters.replied += 1
+      this.bumpCounters(msg.source, 'replied')
       if (trust !== 'owner') this.gate.commitReply(msg, trust)
       this.log(`已回复（entry=${entry} mode=${mode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
     } catch (error) {
-      this.counters.failed += 1
+      this.bumpCounters(msg.source, 'failed')
       this.warn(`回复发送失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
     }
   }

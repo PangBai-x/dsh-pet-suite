@@ -948,3 +948,23 @@ test('D70 幂等重放 + 未绑档静默 + 状态面 official 块', async (t2) =
   assert.ok(official.tokenExpiresAt > 0, 'token 有效期记账')
   assert.ok(official.lastOpenids.includes('openid-zz'), '最近 openid 供 ownerOpenids 复制')
 })
+
+test('D72 计数分账：官方与 OneBot 各记各的（聚合 = 两者之和，兼容面不破）', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  // 官方进一条
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-owner' }, content: '在吗' })
+  await waitFor(() => h.prompts.length === 1)
+  driveGeneration(h.hub, 'sess-1', h.prompts[0].requestId)
+  await waitFor(() => h.impl.status().counters.replied === 1)
+  const official = h.impl.status().official.counters
+  const onebot = h.impl.status().onebotCounters
+  assert.deepEqual(official, { received: 1, replied: 1, dropped: 0, unbound: 0, failed: 0, commands: 0 }, '官方计数独立')
+  assert.deepEqual(onebot, { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }, 'OneBot 计数零污染')
+  assert.equal(h.impl.status().counters.received, 1, '聚合 = 分账之和（兼容面）')
+  // OneBot 进一条 → 只进 OneBot 分账
+  await h.impl.handleFrame(privFrame(10000, 900, '主人私聊'))
+  await waitFor(() => h.impl.status().onebotCounters.received === 1)
+  assert.equal(h.impl.status().official.counters.received, 1, '官方计数不被 OneBot 消息污染')
+  assert.equal(h.impl.status().counters.received, 2, '聚合随之增长')
+})
