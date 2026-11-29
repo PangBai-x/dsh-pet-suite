@@ -19,6 +19,7 @@ import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { DistillService, autoDueSlots, isDistillRunning, DISTILL_TICK_MS, type DistillDeps } from './distill.js'
+import { getLiveService } from './live.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
 import type { PetAgentLike, HostContext } from './hostservices.js'
@@ -220,6 +221,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     channelDefaults: () => cfgRef().channelDefaults,
     // M1.5 记忆注入面（§10.1）：persona 区【记忆】段
     memoryOf: () => memory,
+    // D66 直播弹幕窗口（§13 跨会话上下文）：persona 区【弹幕】段（只 live:* 入口）
+    liveWindowOf: () => getLiveService()?.danmakuWindow() ?? '',
     log: (level, message) => {
       if (level === 'info') logger?.info?.(message)
       else if (level === 'warn') logger?.warn?.(message)

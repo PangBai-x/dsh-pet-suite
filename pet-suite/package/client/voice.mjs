@@ -979,6 +979,215 @@ window.__ModuleLoader__.load({
         key: 'dsh-pet-suite#pet-suite-qq',
       }, QqConfigPage))
 
+      // ── 直播（B 站弹幕）配置页（M6 前置 / D66）────────────────────────────
+      // 三窗管线 + 敏感词/抽样/冷却节流 + 桌宠在线门；回复落会话（桌宠半消费）。
+      const LIVE_STATUS_POLL_MS = 5_000
+
+      function normalizeLiveDraft(value) {
+        const v = value && typeof value === 'object' ? value : {}
+        const num = (raw, d) => (Number.isFinite(Number(raw)) ? Number(raw) : d)
+        const words = Array.isArray(v.sensitiveWords)
+          ? v.sensitiveWords.map((w) => String(w ?? '').trim()).filter(Boolean)
+          : []
+        return {
+          enabled: v.enabled === true,
+          roomId: typeof v.roomId === 'string' ? v.roomId : '',
+          ownerUid: num(v.ownerUid, 0),
+          thanksGift: v.thanksGift !== false,
+          thanksGuard: v.thanksGuard !== false,
+          thanksFollow: v.thanksFollow === true,
+          speak: v.speak !== false,
+          sampleRate: num(v.sampleRate, 0.25),
+          userCooldownSec: num(v.userCooldownSec, 60),
+          maxReplyChars: num(v.maxReplyChars, 50),
+          sensitiveWords: words,
+          danmakuWindow: num(v.danmakuWindow, 10),
+        }
+      }
+
+      /** 连接状态卡：5s 轮询 /pet/v1/live/status（弹幕节奏快，比 QQ 的 10s 密）。 */
+      function LiveStatusCard() {
+        const [state, setState] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          const load = async () => {
+            try {
+              const res = await fetch('/pet/v1/live/status', { credentials: 'same-origin', cache: 'no-store' })
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) {
+                setState({ status: 'error', code: body?.error?.code ?? `HTTP ${res.status}`, message: body?.error?.message || `HTTP ${res.status}` })
+              } else {
+                setState({ status: 'ready', data: body })
+              }
+            } catch (error) {
+              if (alive) setState({ status: 'error', code: 'network', message: error?.message || '网络错误' })
+            }
+          }
+          load()
+          const timer = setInterval(load, LIVE_STATUS_POLL_MS)
+          return () => { alive = false; clearInterval(timer) }
+        }, [])
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '直播状态读取中…')
+        if (state.status === 'error') {
+          const hint = state.code === 'live-component-disabled'
+            ? '（到 Plugins → dsh-pet-suite → 包含的组件 开启 live 后可用）'
+            : ''
+          return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } },
+            `直播状态读取失败：${state.message}${state.code ? `（${state.code}）` : ''}${hint}`)
+        }
+        const data = state.data || {}
+        const conn = data.connection || {}
+        const counters = data.counters || {}
+        const stateColor = conn.state === 'connected'
+          ? '#2e9e5b'
+          : conn.state === 'error' ? 'var(--destructive, #d9534f)' : 'inherit'
+        const windowLines = Array.isArray(data.window) ? data.window : []
+        const replies = Array.isArray(data.recentReplies) ? data.recentReplies : []
+        return h('div', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 10, padding: 12,
+            display: 'flex', flexDirection: 'column', gap: 6,
+          },
+        },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('strong', { style: { fontSize: 13 } }, 'B 站弹幕连接'),
+          h('span', { style: { fontSize: 12.5, color: stateColor, fontWeight: 600 } }, QQ_STATE_LABELS[conn.state] || conn.state || '未知'),
+          h('span', { style: { fontSize: 12, color: data.online ? '#2e9e5b' : '#c07f00', fontWeight: 600 } }, data.online ? '桌宠在线' : '桌宠离线（暂停生成）'),
+          h('span', { style: { flex: 1 } }),
+          h('span', { style: { fontSize: 11, opacity: 0.6 } },
+            `房间 ${conn.roomid || '—'} · 人气 ${conn.popularity ?? 0} · 重连 ${conn.reconnects ?? 0} 次 · 每 5s 刷新`)),
+        conn.lastError
+          ? h('div', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)', wordBreak: 'break-all' } }, `最近错误：${conn.lastError}`)
+          : null,
+        h('div', { style: { fontSize: 12 } },
+          `计数：收 ${counters.received ?? 0} · 生成 ${counters.generated ?? 0} · 抽样丢 ${counters.sampled ?? 0}`
+          + ` · 节流丢 ${counters.dropped ?? 0} · 离线丢 ${counters.unavailable ?? 0} · 未绑档 ${counters.unbound ?? 0} · 失败 ${counters.failed ?? 0}`),
+        windowLines.length > 0
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
+            `弹幕窗口（注入 ${windowLines.length} 条）：\n${windowLines.slice(-5).join('\n')}`)
+          : null,
+        replies.length > 0
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
+            `最近回复：\n${replies.slice(-3).join('\n')}`)
+          : null)
+      }
+
+      function LiveConfigPage({ view, form }) {
+        const snapshot = form?.state
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const [saving, setSaving] = useState(false)
+        if (view === 'summary') {
+          return h('span', null, '直播（B 站弹幕）：三窗管线 + 抽样/冷却/敏感词节流 + 桌宠在线门；未绑档静默丢弃（D22）')
+        }
+        const saved = normalizeLiveDraft(snapshot?.value)
+        // sensitiveWords 在草稿里是逗号分隔文本（编辑面），保存时才解析回数组
+        const base = draft ?? { ...saved, sensitiveWordsText: saved.sensitiveWords.join(', ') }
+        const writable = Boolean(snapshot?.writable) && !saving
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const save = async () => {
+          if (!form || !writable) return
+          setSaving(true)
+          setStatus('保存中…')
+          try {
+            const clampNum = (v, d, min, max) => {
+              const n = Number(v)
+              return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : d
+            }
+            const clampFloat = (v, d, min, max) => {
+              const n = Number(v)
+              return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d
+            }
+            const words = String(base.sensitiveWordsText || '')
+              .split(/[,，;；\s]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
+            const roomId = String(base.roomId || '').trim()
+            const ops = [
+              { op: 'set', path: ['enabled'], value: base.enabled === true && roomId !== '' },
+              { op: 'set', path: ['roomId'], value: roomId },
+              { op: 'set', path: ['ownerUid'], value: clampNum(base.ownerUid, 0, 0, 9007199254740991) },
+              { op: 'set', path: ['thanksGift'], value: base.thanksGift !== false },
+              { op: 'set', path: ['thanksGuard'], value: base.thanksGuard !== false },
+              { op: 'set', path: ['thanksFollow'], value: base.thanksFollow === true },
+              { op: 'set', path: ['speak'], value: base.speak !== false },
+              { op: 'set', path: ['sampleRate'], value: clampFloat(base.sampleRate, 0.25, 0, 1) },
+              { op: 'set', path: ['userCooldownSec'], value: clampNum(base.userCooldownSec, 60, 0, 3600) },
+              { op: 'set', path: ['maxReplyChars'], value: clampNum(base.maxReplyChars, 50, 10, 500) },
+              { op: 'set', path: ['sensitiveWords'], value: words },
+              { op: 'set', path: ['danmakuWindow'], value: clampNum(base.danmakuWindow, 10, 0, 50) },
+            ]
+            const ok = await form.mutate(ops, snapshot?.revision)
+            if (ok) {
+              setDraft(null)
+              setStatus('已保存（房间号变更即热重连，节流参数即时生效）')
+            } else {
+              setStatus('保存失败：宿主拒绝了这次配置（请检查字段）')
+            }
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          } finally {
+            setSaving(false)
+          }
+        }
+        const numberField = (label, value, onChange, opts = {}) => h('div', { style: { flex: opts.flex || '1 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
+          h('label', { style: labelStyle }, label),
+          h('input', {
+            type: 'number', style: inputStyle, value, min: opts.min, max: opts.max, step: opts.step,
+            disabled: !writable, onChange: (e) => onChange(e.currentTarget.value),
+          }))
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
+          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '直播（B 站弹幕）'),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
+            '插件以匿名身份连 B 站弹幕 ws（社区通用协议）。弹幕进「直播·弹幕」窗（抽样 + 冷却 + 敏感词节流），'
+            + '主人 UID 的弹幕进「直播·主人」窗（绕节流），礼物/上舰/关注进「直播·互动」窗（谢礼文案由 LLM 生成）。'
+            + '三窗出厂不绑档（D22 零自动建档）——到「档与入口」给 live 入口绑档后才会生成。'
+            + '桌宠离线时暂停全部生成（桌宠是唯一投递面）；回复直接落会话，桌宠半负责气泡/朗读。'),
+          h(LiveStatusCard),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.enabled, disabled: !writable, onChange: (e) => patch({ enabled: e.target.checked }) }),
+              '启用 B 站弹幕接入（需填房间号）'),
+            field('房间号（短号或真实号）', textInput(base.roomId, (v) => patch({ roomId: v }), { placeholder: '如 21452505', disabled: !writable })),
+            h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              numberField('主人 B 站 UID（0 = 未配）', base.ownerUid, (v) => patch({ ownerUid: v }), { min: 0 }),
+              numberField('弹幕抽样率（0~1）', base.sampleRate, (v) => patch({ sampleRate: v }), { min: 0, max: 1, step: 0.05 }),
+              numberField('同用户冷却（秒）', base.userCooldownSec, (v) => patch({ userCooldownSec: v }), { min: 0, max: 3600 }),
+              numberField('回复单条上限（字）', base.maxReplyChars, (v) => patch({ maxReplyChars: v }), { min: 10, max: 500 }),
+              numberField('弹幕窗口条数（注入）', base.danmakuWindow, (v) => patch({ danmakuWindow: v }), { min: 0, max: 50 }))),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.thanksGift, disabled: !writable, onChange: (e) => patch({ thanksGift: e.target.checked }) }),
+              '收到礼物时生成谢礼（互动窗）'),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.thanksGuard, disabled: !writable, onChange: (e) => patch({ thanksGuard: e.target.checked }) }),
+              '开通舰长/提督/总督时生成感谢（互动窗）'),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.thanksFollow, disabled: !writable, onChange: (e) => patch({ thanksFollow: e.target.checked }) }),
+              '新关注时生成欢迎（互动窗，默认关）'),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.speak, disabled: !writable, onChange: (e) => patch({ speak: e.target.checked }) }),
+              '朗读直播回复（元数据；桌宠半消费）')),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            field('附加敏感词（逗号分隔；在内置底表之上叠加，只拦弹幕文本）',
+              textInput(base.sensitiveWordsText, (v) => patch({ sensitiveWordsText: v }), { placeholder: '词1, 词2', disabled: !writable })),
+            h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
+              '敏感词命中的弹幕直接丢弃不进生成链；内置底表（广告/诱导/违法类）不可关闭，此表为用户追加。')),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, saving ? '保存中…' : '保存'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          snapshot && !snapshot.writable
+            ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
+            : null)
+      }
+
+      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+        name: 'plugins.row.config',
+        key: 'dsh-pet-suite#pet-suite-live',
+      }, LiveConfigPage))
+
+
       // ── 设置 → 鲸鱼娘（D44）────────────────────────────────────────────
       // 四段：必备配置 / 档与入口（只读）/ 可选组件 / 桌宠连接。
       // 组件启用/停用仍在 Plugins 页的「包含的组件」开关（DSH 原生语义）。

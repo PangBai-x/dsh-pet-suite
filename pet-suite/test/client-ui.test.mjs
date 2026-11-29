@@ -193,3 +193,43 @@ test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名�
   assert.doesNotMatch(source, /slot\.ttsBinding\.voiceId\b/, '旧字段名 voiceId 已退役')
   assert.doesNotMatch(source, /slot\.ttsBinding\.channel\b/, '旧字段名 channel 已退役')
 })
+
+/* ---------------------------------------------------------------- D66 直播配置页 */
+
+test('直播配置页（D66）：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-live', () => {
+  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-live'/, 'live 行配置页必须注册到 plugins.row.config 槽')
+  assert.match(source, /function LiveConfigPage/, 'LiveConfigPage 必须存在')
+  assert.match(source, /function LiveStatusCard/, '连接状态卡必须存在')
+  assert.match(source, /function normalizeLiveDraft/, '草稿归一（字段白名单）必须存在')
+  // 表单面字段齐全（红线 8：直播配置全在 DSH 插件设置）
+  assert.match(source, /房间号（短号或真实号）/, '房间号字段')
+  assert.match(source, /主人 B 站 UID（0 = 未配）/, '主人 UID 字段（p1 判定）')
+  assert.match(source, /弹幕抽样率（0~1）/, '抽样旋钮（§13 一处）')
+  assert.match(source, /同用户冷却（秒）/, '冷却字段')
+  assert.match(source, /附加敏感词（逗号分隔；在内置底表之上叠加，只拦弹幕文本）/, '敏感词字段（用户裁定：可配 + 内置底表）')
+  assert.match(source, /弹幕窗口条数（注入）/, '弹幕窗口注入条数（§13 跨会话上下文）')
+})
+
+test('直播状态卡（D66）：5s 轮询 /pet/v1/live/status + 在线门显式可见', () => {
+  assert.match(source, /fetch\('\/pet\/v1\/live\/status',\s*\{\s*credentials:\s*'same-origin'/, '状态轮询必须带 same-origin 凭据')
+  assert.match(source, /LIVE_STATUS_POLL_MS = 5_000/, '轮询间隔常量必须存在（5s）')
+  assert.match(source, /setInterval\(load, LIVE_STATUS_POLL_MS\)/, '必须用定时轮询')
+  assert.match(source, /直播状态读取失败：/, '轮询失败必须显式显示（红线 7）')
+  assert.match(source, /live-component-disabled/, '组件未启用（404）必须给出去处提示')
+  assert.match(source, /桌宠离线（暂停生成）/, '桌宠在线门（§13 唯一投递面）必须显式可见')
+})
+
+test('直播保存面（D66）：全字段落 patch + sensitiveWords 数组化', () => {
+  assert.match(source, /\{ op: 'set', path: \['roomId'\], value: roomId \}/, 'roomId 落配置')
+  assert.match(source, /\{ op: 'set', path: \['ownerUid'\]/, 'ownerUid 落配置')
+  assert.match(source, /\{ op: 'set', path: \['sampleRate'\]/, 'sampleRate 落配置')
+  assert.match(source, /\{ op: 'set', path: \['sensitiveWords'\], value: words \}/, 'sensitiveWords 保存时解析回数组')
+  assert.match(source, /\{ op: 'set', path: \['danmakuWindow'\]/, 'danmakuWindow 落配置')
+  assert.match(source, /value: base\.enabled === true && roomId !== ''/, 'enabled 与房间号联动（空房间号不启用）')
+})
+
+test('直播页面文案（D66）：三窗 + D22 + 在线门口径写进页面', () => {
+  assert.match(source, /「直播·主人」窗/, '主人窗口径')
+  assert.match(source, /三窗出厂不绑档（D22 零自动建档）/, 'D22 口径')
+  assert.match(source, /桌宠离线时暂停全部生成（桌宠是唯一投递面）/, '在线门口径')
+})

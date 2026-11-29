@@ -55,6 +55,7 @@ import { getPetSurface } from './coreregistry.js'
 import { getTtsService } from './tts.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin.js'
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
+import { getLiveService } from './live.js'
 import { getQqService } from './qq.js'
 import { PET_ENTRIES } from './model.js'
 
@@ -565,6 +566,14 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       const qq = getQqService()
       if (!qq) return sendError(res, 404, 'qq-component-disabled', 'QQ 组件未启用（插件页「包含的组件」里开启 qq）')
       return sendJson(res, 200, { ok: true, ...qq.status() }, echo)
+    }
+
+    // GET /pet/v1/live/status —— 直播组件运行状态（M6 前置/D66）：B 站连接/在线门/
+    // 计数/弹幕窗口/最近回复。组件未启用 → 显式 404（与 qq 同口径）。
+    if (req.method === 'GET' && normalized === '/pet/v1/live/status') {
+      const live = getLiveService()
+      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 live）')
+      return sendJson(res, 200, { ok: true, ...live.status() }, echo)
     }
 
     // GET /pet/v1/stt/local —— 本地 FunASR 模型状态（2026-11-26，D46）：
