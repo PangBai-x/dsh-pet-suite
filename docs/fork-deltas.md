@@ -1379,4 +1379,24 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **留后续刀**：① §17-36 风控路径裁定后的真房间端到端（弹幕→生成→桌宠气泡+朗读真机）；② 弹幕气泡多用户合并旋钮（裁定 4 后置）；③ 分源样式配置面（三套出厂配色写死后置项）；④ 真机（带窗）功能卡开关 + F 区回归（M4 前置清单已有）。
 
+## D68（2026-11-29，vendor `v4.4.0-whale.20`）：quick_chat 切角色悬垂引用根治（gc.freeze 拐杖摘除）
+
+**背景**：D54 记录「全量跑在 `test_quick_chat::test_switch_character_*` 的 `close()/processEvents` 处 4/4 崩原生（无父子、只被 Python 持有的 QObject 被 GC 回收后，processEvents 派发指向它的排队事件即崩）」，conftest `gc.freeze()` 绕过，**悬垂引用本体待根治**。本刀两份只读探索（崩溃面全链 + 全库无父 QObject 模式扫描）交汇定位，与仓库三个已根治先例同族（`agent_link._adopt_to_app_for_gc`、`chat/lifecycle.py`、`frameseq_clip.py` 钉表；机理模板 = `docs/PR-REPORT-QT-LIFETIME-CRASH-FAMILY-2026-10-04.md` 的 `sendPostedEvents → qtPythonMetacall → KERN_INVALID_ADDRESS` 实锤栈 + `agent_link/__init__.py` 对「跨线程 GC 删带连接的 QObject 腐化事件队列」的结论）。
+
+**改动面（全部对象生命周期治理，产品行为零变化）**：
+
+- **`pet/chat/service.py`（核心）**：① `_Worker` 加 `parent` 形参，`send()` 创建时 **`parent=QApplication.instance()` 过继给 app**（C++ 持有；刻意不 parent 到 service——避免「service 被销毁连带删仍在收尾的 QThread」的新风险面）；② `finished` 的 discard lambda 改 `_release_worker(w)`：`isRunning→wait(300)（finished 已发、线程仍在收尾的微秒窗口，有界等不赌）→ discard → deleteLater()`——**DeferredDelete 排在该对象全部已排队事件之后按 FIFO 送达**，销毁时序安全。**实证修正**：PySide6 的 functor 连接被 GlobalReceiver 强持（`lambda w=worker` → wrapper），释放后的 worker wrapper 经该链仍可达——修复前它既不被 GC 收也不被引用计数删，是**僵尸永生**（每条消息漏一只 QThread，全量套件累积成百上千只）；D54 的「GC 收走 worker」假设不成立于 worker 本体（判别矩阵见台账），但「无父 + 无 deleteLater → C++ 生命周期完全悬空 + 与崩溃家族同形状」成立，治理等效正确。
+- **`pet/harness_launcher.py`（真 UAF 形，非概率）**：`_launch_harness_action` 的 `bridge = QObject()`（4 个 `singleShot(0, bridge, …)` 的 context）原在 `_show()` 第一行 `holders.clear()`——**在自己的 timer 事件派发栈内清零最后一个 Python 引用 → shiboken 立即删 C++ bridge → 连带删正在派发该事件的 QSingleShotTimer 子对象 → 返回 `QObject::event` 即访问已释放内存**（1091-1092 注释只防了「GC 丢回调」的一半）。修 = bridge 过继 app + `_show()` 改先 `bridge.deleteLater()`（DeferredDelete 下轮事件环安全销毁）再 `holders.clear()`（清 Python 引用只丢 wrapper）。
+- **`pet/app.py`**：`_UpdateBridge` 创建后过继 app + 换新时旧 bridge 显式 `deleteLater()`（跨线程排队 done 事件的接收者不再由 Python 引用计数决定生死；重入防护已保证旧 bridge 事件先送达，此处是守卫 belt）。
+- **`tests/conftest.py`**：**D54 的 `gc.freeze() + gc.set_threshold(...)` 块摘除**（注释改指 D68）——裸全量不再需要拐杖是本次根治的验收标准。
+- **`pet/__init__.py`** → `4.4.0-whale.20`。
+
+**测试（新 `tests/test_chat_worker_lifetime.py` 4 条，offscreen，`shiboken6.isValid` + `destroyed` 信号 + `sendPostedEvents(None, DeferredDelete)` 定向冲刷）**：① GC 后 C++ 必须存活且 DeferredDelete 送达后必真删（判别「僵尸永生」→「受控释放」）；② 业务回调（delta/finished/_cleanup）先于释放派发 + 冲刷后无泄漏；③ worker 必须有 Qt 父（形状守卫）；④ cancel/stop 在途丢弃路径同样走完释放链。
+
+**复现实测（P0，旧代码 + 无 freeze 裸全量）**：D54 的崩点**今日不复现**——裸全量 7087 passed / 16 skipped / 1 failed（`test_menu_outside_dismiss::test_tray_menu_gets_the_guard`，验收跑证实为并发负载下的时序 flake：单跑 + 连跑全过），**全程零原生崩溃**。与 D54 当年「分配计数被改变才踩中」的判定一致：崩溃对分配序列敏感、会漂移。因此本刀的判据 = 确定性回归测试（4 条，判别「僵尸 QThread 永生」→「受控释放」）+ 修复后裸全量无 freeze 全绿。
+
+**验收实测（P6，修复后代码 + 无 freeze 裸全量）**：**7092 passed / 16 skipped（= 7088 基线 + 4 条新回归），20 分 29 秒全程无崩、零失败**——gc.freeze 拐杖正式退役。
+
+**留后续**：中风险家族成员（AppShell `_config_reload_timer`/`_settings_watch_timer`/`QFileSystemWatcher` 无父、festival/todo/divination/chime/sound_winmm/webm_clip 的无主 QTimer——现状「C++ 连接钉住到进程退出」，有 `_LIVE_SHELLS`/`_shutdown_live_for_tests` 每测收口防线）暂不 blanket 治理，留证据驱动：若裸全量仍现漂移崩，按同模式（过继 app / 注册收口）逐个补修。
+
 ### （待续）
