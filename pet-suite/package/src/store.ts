@@ -39,6 +39,7 @@ function normalize(raw: unknown): PetData {
     bindings: d.bindings ?? {},
     sessionMap: d.sessionMap ?? {},
     frequency: d.frequency ?? {},
+    knobs: d.knobs ?? {},
     audit: Array.isArray(d.audit) ? d.audit : [],
   }
 }
@@ -112,6 +113,28 @@ export class PetStore {
     this.data.frequency[key] = state
     this.save()
     this.versionCounter += 1
+  }
+
+  /** §9.4 scope 旋钮覆盖（D62）：patch 只合入显式键；val 清空 = 删键（回通道默认）。 */
+  putKnob(entry: EntryId, patch: import('./knobs.js').KnobOverride): void {
+    const prev = this.data.knobs[entry] ?? {}
+    const next = { ...prev }
+    if ('search' in patch) {
+      if (patch.search === undefined) delete next.search
+      else next.search = patch.search
+    }
+    if ('reasoning' in patch) {
+      if (patch.reasoning === undefined) delete next.reasoning
+      else next.reasoning = patch.reasoning
+    }
+    this.mutate((draft) => {
+      if (Object.keys(next).length === 0) delete draft.knobs[entry]
+      else draft.knobs[entry] = next
+    })
+  }
+
+  knob(entry: EntryId): import('./knobs.js').KnobOverride | undefined {
+    return this.data.knobs[entry]
   }
 
   audit(record: AuditRecord): void {

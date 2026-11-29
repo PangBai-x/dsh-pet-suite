@@ -21,6 +21,7 @@ import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
 import type { PetStore } from './store.js'
 import type { PetAgentLike, SystemPromptServiceLike, ToolsServiceLike } from './hostservices.js'
+import { resolveKnobs, sanitizeOverride, type ResolvedKnobs } from './knobs.js'
 
 export interface AgentBindDeps {
   store: PetStore
@@ -30,6 +31,8 @@ export interface AgentBindDeps {
   /** D20 链首默认（chatChain[0]）：档未绑模型时回退，避免会话残留上档记录模型。
    *  D49：链环不再带推理等级（按通道配），档级绑定仍可带。 */
   chainDefault?(): { provider: string; model: string } | undefined
+  /** §9.4 通道默认矩阵（D62；config.channelDefaults，热更新随 revision 走）。 */
+  channelDefaults(): Record<string, import('./config.js').ChannelKnobs | undefined>
   /** 显式日志（红线 7：绑定失败绝不静默）。 */
   log?(level: 'info' | 'warn' | 'error', message: string): void
 }
@@ -41,6 +44,9 @@ interface AppliedState {
   /** 最近一次成功应用的白名单（debug/bindings 观测面；红线 5 验收用）。 */
   toolAllow?: string[]
 }
+
+/** 宿主搜索工具注册名（dsh-tool-web；§9.4 search 旋钮的执行对象）。 */
+const SEARCH_TOOLS: readonly string[] = ['web_search', 'web_fetch']
 
 /** agent.id → 已应用状态。agent 销毁由 disposeRegistry 清理（WeakRef 不必要：量小）。 */
 const applied = new Map<string, AppliedState>()
@@ -119,6 +125,17 @@ export function onPreStep(agent: PetAgentLike, deps: AgentBindDeps): void {
   }
 }
 
+function knobsForEntry(sessionId: string, deps: AgentBindDeps): { entry?: EntryId; knobs?: ResolvedKnobs } {
+  const data = deps.store.get()
+  for (const [key, rec] of Object.entries(data.sessionMap)) {
+    if (rec.sessionId !== sessionId) continue
+    const entry = key.slice(0, key.indexOf('|')) as EntryId
+    const override = sanitizeOverride(data.knobs[entry])
+    return { entry, knobs: resolveKnobs(entry, deps.channelDefaults(), override) }
+  }
+  return {}
+}
+
 function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
   const data = deps.store.get()
   // 会话映射键反查：sessionMap 是 (entry|slot) 键，找含本 sessionId 的记录
@@ -127,12 +144,19 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     const entry = key.slice(0, key.indexOf('|')) as EntryId
     const resolved = resolveEntry(entry, data)
     if (!resolved.ok) return ''
-    return composePersonaBlock({
+    const block = composePersonaBlock({
       slot: resolved.slot,
       card: resolved.card,
       entryLabel: entryLabel(entry),
       temporary: resolved.temporary,
     })
+    // §9.4 search=always：每轮提示词注入「先搜索再回答」指令（persona 区每次
+    // 组装现算，开关下一轮生效；off/auto 不加话）。
+    const knobs = knobsForEntry(sessionId, deps).knobs
+    if (knobs?.search === 'always') {
+      return `${block}\n【搜索策略】本入口要求先联网搜索、再回答（/搜索 自动 可改回按需搜索）。`
+    }
+    return block
   }
   return ''
 }
@@ -159,26 +183,42 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
   }
   const { slot } = resolved
 
+  // §9.4 通道旋钮（D62）：reasoning = 档级绑定显式 effort > 通道默认 > 出厂矩阵。
+  const knobState = knobsForEntry(sessionId, deps)
+  const knobs = knobState.knobs
+
   // 2. 模型绑定（D20）：档绑定 > 链首默认；select 写会话级持久投影，下一轮生效
   const target = slot.chatModel ?? deps.chainDefault?.()
   try {
     if (target) {
       const selection = { provider: target.provider, model: target.model }
-      // D49：推理等级只在**档级绑定**上可能带（链环已无该字段）
-      const effort = (target as { reasoningEffort?: 'default' | 'low' | 'medium' | 'high' }).reasoningEffort
+      // D49：推理等级在档级绑定上可能带；D62：档级没带（或链首回退）时按
+      // §9.4 通道默认补（scope 覆盖已并入 knobs）。'default' = 不传参。
+      const slotEffort = (target as { reasoningEffort?: 'default' | 'low' | 'medium' | 'high' }).reasoningEffort
+      const effort = slotEffort ?? knobs?.reasoning
       agent.model.select(
         effort && effort !== 'default' ? { ...selection, reasoningEffort: effort } : selection,
       )
-      deps.log?.('info', `[pet-suite] 模型已绑定 ${target.provider}/${target.model}${slot.chatModel ? '（档绑定）' : '（链首回退）'}（session=${sessionId}）`)
+      deps.log?.(
+        'info',
+        `[pet-suite] 模型已绑定 ${target.provider}/${target.model}` +
+          `${slot.chatModel ? '（档绑定）' : '（链首回退）'}` +
+          `${effort && effort !== 'default' ? `，推理=${effort}（${slotEffort ? '档级' : `通道${knobs?.reasoningSource === 'scope' ? '/scope' : ''}`}）` : ''}` +
+          `（session=${sessionId}）`,
+      )
     }
   } catch (error) {
     deps.log?.('warn', `[pet-suite] 模型 select 失败（不阻塞对话）: ${error instanceof Error ? error.message : String(error)}`)
   }
 
-  // 3. 工具裁剪（红线 5 + D22）：换 restriction = dispose 旧 → 注册新。
+  // 3. 工具裁剪（红线 5 + D22 + §9.4）：换 restriction = dispose 旧 → 注册新。
   //    M2.2 实测：宿主 restrict 对 allow 未知名 throw（整条失效 → 全工具裸奔），
   //    故先与宿主已知全局工具名取交集，dropped 名显式日志；交集为空仍 restrict
   //    到零工具（fail-closed，绝不跳过）。
+  //    §9.4 search 旋钮（D62 宿主实证：无 searchMode 概念，per-agent 控搜索唯一面
+  //    就是 tools.restrict）：off = allow 摘除 + 显式 deny（双保险）；auto/always =
+  //    搜索工具进 allow（可用性再由宿主 searchReady 按凭据门控）；always 另由
+  //    persona 区每轮注入指令。
   try {
     state.restrictDisposer?.()
     state.restrictDisposer = undefined
@@ -186,17 +226,27 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
     const anyCtx = agent.ctx as unknown as Record<string, unknown>
     const tools = (anyCtx?.tools ?? agent.ctx.get?.('tools')) as ToolsServiceLike | undefined
     if (tools?.restrict) {
-      const composed = composeToolAllowlist(deps.toolWhitelist(), slot)
       const known = ((tools.definitions?.() ?? []) as unknown[])
         .map((d) => (d as { name?: unknown } | null | undefined)?.name)
         .filter((n): n is string => typeof n === 'string')
+      const knownNames = new Set(known)
+      let composed = composeToolAllowlist(deps.toolWhitelist(), slot)
+      const deny: string[] = []
+      if (knobs?.search === 'off') {
+        composed = composed.filter((n) => !SEARCH_TOOLS.includes(n))
+        deny.push(...SEARCH_TOOLS.filter((t) => knownNames.has(t)))
+      } else if (knobs) {
+        for (const t of SEARCH_TOOLS) {
+          if (!composed.includes(t)) composed.push(t)
+        }
+      }
       const { allow, dropped } = intersectKnownTools(composed, known)
       if (dropped.length > 0) {
         deps.log?.('warn', `[pet-suite] 白名单含宿主未知工具名，已丢弃 [${dropped.join(', ')}]（宿主现有 [${known.join(', ')}]）`)
       }
-      state.restrictDisposer = tools.restrict({ allow })
+      state.restrictDisposer = tools.restrict(deny.length > 0 ? { allow, deny } : { allow })
       state.toolAllow = allow
-      deps.log?.('info', `[pet-suite] 工具白名单已应用 [${allow.join(', ')}]（session=${sessionId}）`)
+      deps.log?.('info', `[pet-suite] 工具白名单已应用 [${allow.join(', ')}]${deny.length > 0 ? `（显式 deny [${deny.join(', ')}]）` : ''}（search=${knobs?.search ?? 'off'}，session=${sessionId}）`)
     } else {
       deps.log?.('warn', `[pet-suite] tools 服务不可用，白名单未应用（session=${sessionId}）`)
     }

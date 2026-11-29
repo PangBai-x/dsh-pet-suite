@@ -181,6 +181,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     revision,
     toolWhitelist: () => cfgRef().toolWhitelist,
     chainDefault: () => cfgRef().chatChain[0],
+    // §9.4 通道旋钮默认矩阵（D62）：agentbind 按入口解析（scope 覆盖存 store.knobs）
+    channelDefaults: () => cfgRef().channelDefaults,
     log: (level, message) => {
       if (level === 'info') logger?.info?.(message)
       else if (level === 'warn') logger?.warn?.(message)
@@ -227,6 +229,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       memory,
       revision,
       toolWhitelist: () => cfgRef().toolWhitelist,
+      channelDefaults: () => cfgRef().channelDefaults,
       entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, store),
     }) as unknown as () => void,
   )

@@ -4,6 +4,11 @@
 档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
 `openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
 内容哈希缓存、档级 D22 闸门；配置页 = Plugins → dsh-pet-suite → pet-suite-tts。
+**§9.4 通道旋钮已接线（D62）**：channelDefaults（search/reasoning 按通道）经 agentbind
+落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
+每轮注入先搜后答指令；reasoning = 档级显式 effort > 通道默认 > 出厂矩阵（走
+`agent.model.select`）；scope 覆盖（粘性）= `/pet 搜索`、`/pet 推理`（平台拒中文
+命令名，故挂 /pet 子命令 + /pet-search /pet-reasoning ASCII 别名）。
 **qq 子行已落地第一刀（M5 / D60）：OneBot 11 文本闭环**——正向 ws 客户端连 NotRainMeow 类
 协议端、D23 群闸门（@ 触发 / 冷却 / 单群窗口 / 忙线 owner 待办）、D22 未绑档静默丢、
 群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 行配置页

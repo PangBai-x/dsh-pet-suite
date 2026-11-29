@@ -153,6 +153,8 @@ export interface PetData {
   bindings: Record<string, EntryBinding>
   sessionMap: Record<string, SessionMapRecord>
   frequency: Record<string, FrequencyState>
+  /** §9.4 scope 级旋钮覆盖（/搜索 /推理 粘性写入；D62）。键 = 入口，只存显式键。 */
+  knobs: Record<string, import('./knobs.js').KnobOverride>
   audit: AuditRecord[]
 }
 
@@ -356,6 +358,7 @@ export function factoryData(now: number): PetData {
     bindings,
     sessionMap: {},
     frequency: {},
+    knobs: {},
     audit: [],
   }
 }

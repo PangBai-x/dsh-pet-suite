@@ -1241,4 +1241,33 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **待办（§17-26 / §17-35）**：真机 NotRainMeow 语音形态对比（silk 原始 vs 已解码 / record file 形态 / silk 采样率）；TTS 链配好后 record 路径活宿主验证（当前额度 + 无 TTS 凭据，单测真 ffmpeg 全覆盖）。
 
+## D62（2026-11-29，插件侧）：§9.4 通道旋钮接入生成链
+
+**范围**：`channelDefaults`（config 字段早已有、此前无人消费）真正生效——search/reasoning 按通道落到 live agent，加 scope 级粘性覆盖与管理命令。
+
+**宿主调研（0.2.2-rc.5 dist 实证，推翻设计稿两处原文假设）**：
+
+- **宿主没有 searchMode 概念、没有 per-session/per-agent 搜索开关**：grep 全库 `searchMode` 只命中 UI 弹窗过滤；`dsh-tool-web` 的启用 = 注册层 Config（search/fetch 布尔）+ 步级准入门 `ctx.web.searchReady(provider)`（按凭据，无网络调用）+ `tools.restrict` 可见性。**`tools.restrict` 是唯一 per-agent 搜索控制面**。
+- **`SessionPromptRequest` 只有 5 字段**（requestId/sessionId/mode/content/clientTimeZone），不带 search/reasoning/附件字段（附件走 content parts）；reasoning 的插件级入口只有 `agent.model.select`，且步内再提会被拒（"use agent.model.select() before step preparation"）。
+- **官方 UI 的「网页搜索与获取」页只选 provider**（web/searchProvider），不是 on/off 开关；无 per-session 搜索持久化。
+- 结论沉淀为 DEVELOPMENT §9 **#59**。
+
+**改动面（插件 `pet-suite/package`）**：
+
+- **`src/knobs.ts`（新）**：`channelOfEntry`（qq-private/dm/qq-group→qq-onebot；qq-official:*；live:*；pet-*→pet）、`entryScene`、`factoryKnobs`（出厂矩阵兜底）、`resolveKnobs`（**逐键**解析：scope > channel > factory，来源标注 scope/channel/factory 供 /pet 状态留痕）、`sanitizeOverride`（宽容校验旧数据）。
+- **`src/store.ts` + `src/model.ts`**：PetData 加 `knobs: Record<entry, KnobOverride>` 分区（normalize 容错 `?? {}`）；`putKnob(entry, patch)`（显式 undefined = 删键；全清 = 删整条）+ `knob(entry)` 读取。
+- **`src/agentbind.ts`**：deps 加 `channelDefaults()`；`knobsForEntry`（sessionMap 反查 + resolve）；模型 select 的 effort 合并 = 档级显式 `reasoningEffort` > `knobs.reasoning`（'default' 不传参）；工具面 = search off → allow 摘除搜索工具 + 显式 `deny:['web_search','web_fetch']`（known 交集内才 deny）；auto/always → 搜索工具进 allow；`personaTextFor` 在 search=always 时每轮追加「【搜索策略】先联网搜索再回答」段（text() 现算，下一轮生效）。`SEARCH_TOOLS = ['web_search','web_fetch']`（dsh-tool-web 注册名）。
+- **`src/commands.ts`**：`/pet 搜索 [关|自动|总是|清除]` 与 `/pet 推理 [默认|低|中|高|清除]`（中文命令名被平台拒 → /pet 子命令 + `/pet-search` `/pet-reasoning` 别名；空参 = 查当前）；写 `store.putKnob`（粘性）+ `injectNote` 留痕（§9.2 硬规则 4）+ `store.audit(auditOf('admin', entry, 'knob.search|knob.reasoning', ...))`；`/pet 状态` 加「搜索：X（来源）· 推理：Y（来源）」行。
+- **`src/core.ts`**：bindDeps 与 registerCommands deps 都补 `channelDefaults: () => cfgRef().channelDefaults`（volatile 热更新自动跟随）。
+
+**单测**：`node --test pet-suite/test/` **226/226**（D61 基线 211 + knobs 8 + commands 旋钮 2 + agentbind 5：出厂矩阵 deny/allow、通道 auto、档级 effort 压通道、putKnob→revision→pre-step 重应用、always 的 persona 注入与解除）。`npx tsc -p .` 全绿。
+
+**活宿主实证（2026-11-29，whale host + 真浏览器）**：
+
+- patch 矩阵生效：QQ 私聊会话 `/pet 状态` → 「搜索：off（通道默认）· 推理：low（通道默认）」（whale patch `channelDefaults.qq-onebot = {search: off, reasoning: low}` 真实消费）。
+- scope 覆盖粘性：`/pet 推理 高` → 回执「来源 本入口覆盖，下一轮生效」+ 留痕注释 + 审计（`knob.reasoning`，detail `reasoning=high（scope）`）+ `pet-data.json` 落盘 → `/pet 状态` 显示「推理：high（本入口覆盖）」。
+- `清除` 回通道默认；`/pet 搜索 自动` 同链路；清空后 `knobs = {}`（零残留）。
+
+**行为变化提示**：pet/web 通道出厂 = search auto → 桌宠会话的搜索工具从「白名单不可见」变「可见（按需）」——这是 §9.4 矩阵的本意（可用性再由宿主凭据门控；无 DeepSeek 凭据时 web_search 自动撤下）。
+
 ### （待续）

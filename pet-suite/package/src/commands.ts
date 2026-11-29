@@ -15,9 +15,10 @@ import { resolveEntry } from './model.js'
 import type { EntryId } from './model.js'
 import { injectNote, type AgentBindDeps } from './agentbind.js'
 import { entryLabel } from './sessionmap.js'
-import type { SlotManager } from './slots.js'
+import { auditOf, type SlotManager } from './slots.js'
 import type { MemoryStore } from './memory.js'
 import type { PetStore } from './store.js'
+import { resolveKnobs, sanitizeOverride, type SearchMode } from './knobs.js'
 import type { CommandResultLike, HostContext, PetAgentLike } from './hostservices.js'
 
 export interface CommandDeps extends AgentBindDeps {
@@ -27,7 +28,7 @@ export interface CommandDeps extends AgentBindDeps {
   entryOfSession(sessionId: string): EntryId | undefined
 }
 
-export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status'
+export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status' | 'search' | 'reasoning'
 
 /** 中文子命令 → kind（/pet 后第一个词）。ASCII 同义词一并收口。 */
 const CHINESE_SUBCOMMANDS: Record<string, PetCommandKind> = {
@@ -40,6 +41,11 @@ const CHINESE_SUBCOMMANDS: Record<string, PetCommandKind> = {
   memory: 'memory',
   状态: 'status',
   status: 'status',
+  // §9.4（D62）：中文命令名被平台拒（小写 ASCII only），搜索/推理挂 /pet 子命令
+  搜索: 'search',
+  search: 'search',
+  推理: 'reasoning',
+  reasoning: 'reasoning',
 }
 
 /**
@@ -72,7 +78,9 @@ const PET_USAGE = [
   '/pet 档位 [列表|档名|临时 <名>|回|新建 <名>|删除 <名>]',
   '/pet 记忆 [状态|清空] —— 清空需二次确认',
   '/pet 状态 —— 当前档、人设、模型、能力开关',
-  '（ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status）',
+  '/pet 搜索 [关|自动|总是|清除] —— 本入口联网搜索（§9.4，粘性；清除=回通道默认）',
+  '/pet 推理 [默认|低|中|高|清除] —— 本入口推理等级（§9.4，粘性）',
+  '（ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status /pet-search /pet-reasoning）',
 ].join('\n')
 
 /** 高危二次确认码：60 秒内有效（§9.3）。 */
@@ -102,6 +110,8 @@ interface PetDeps {
   memory: MemoryStore
   store: PetStore
   toolWhitelist(): readonly string[]
+  /** §9.4 通道默认矩阵（D62）：搜索/推理的解析与 /pet 状态展示用。 */
+  channelDefaults(): Record<string, import('./config.js').ChannelKnobs | undefined>
   entryOfSession(sessionId: string): EntryId | undefined
 }
 
@@ -212,6 +222,8 @@ function handleStatus(deps: PetDeps, agent: PetAgentLike): CommandResultLike {
   const caps = Object.entries(slot.capabilities)
     .map(([k, v]) => `${k}=${v.enabled ? '开' : '关'}${v.enabled && (v.cooldownSec > 0 || v.dailyLimit > 0) ? `(${v.cooldownSec}s/${v.dailyLimit}次)` : ''}`)
     .join(' ')
+  // §9.4（D62）：搜索/推理当前生效值 + 逐键来源（scope 覆盖 / 通道默认 / 出厂矩阵）
+  const knobs = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
   const lines = [
     `入口：${entryLabel(entry)}${temporary ? '（临时换档）' : ''}`,
     `档：${slot.name}${slot.factory ? '（出厂）' : ''}`,
@@ -219,9 +231,91 @@ function handleStatus(deps: PetDeps, agent: PetAgentLike): CommandResultLike {
     `模型：${slot.chatModel ? `${slot.chatModel.provider}/${slot.chatModel.model}（effort=${slot.chatModel.reasoningEffort ?? 'default'}）` : '链首默认'}`,
     `TTS：${slot.ttsBinding ? `${slot.ttsBinding.channelId} 音色 ${slot.ttsBinding.voiceIds.join('/')}` : '链首默认'}`,
     `能力：${caps}`,
+    `搜索：${knobs.search}（${SRC_LABEL[knobs.searchSource]}）· 推理：${knobs.reasoning}（${SRC_LABEL[knobs.reasoningSource]}）`,
     `工具白名单：${deps.toolWhitelist().join(', ')}`,
   ]
   return { kind: 'success', text: lines.join('\n') }
+}
+
+/** §9.4 搜索模式字面量（D62）：中文 UX → 枚举；'清除' = 删 scope 覆盖。 */
+function parseSearchMode(input: string): { mode?: SearchMode; clear?: boolean } | undefined {
+  const v = input.trim().toLowerCase()
+  if (!v) return {}
+  if (v === '关' || v === 'off') return { mode: 'off' }
+  if (v === '自动' || v === 'auto') return { mode: 'auto' }
+  if (v === '总是' || v === 'always') return { mode: 'always' }
+  if (v === '清除' || v === 'clear') return { clear: true }
+  return undefined
+}
+
+const SRC_LABEL: Record<string, string> = { scope: '本入口覆盖', channel: '通道默认', factory: '出厂矩阵' }
+
+const SEARCH_LABEL: Record<SearchMode, string> = { off: '关（工具表不可见）', auto: '自动（按需搜索）', always: '总是（先搜索再回答）' }
+
+function handleSearch(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
+  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
+  if (!entry) return { kind: 'error', text: NOT_PET }
+  if (!resolveEntry(entry, deps.store.get()).ok) return { kind: 'error', text: '入口未绑定档，先 /pet 档位 配置' }
+  const parsed = parseSearchMode(input)
+  if (parsed === undefined) {
+    return { kind: 'error', text: '用法：/pet 搜索 [关|自动|总是|清除]（清除 = 回通道默认）' }
+  }
+  const before = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
+  if (parsed.clear) {
+    if (before.searchSource !== 'scope') {
+      return { kind: 'success', text: `本入口没有搜索覆盖（当前 ${SEARCH_LABEL[before.search]} 来自${before.searchSource === 'channel' ? '通道默认' : '出厂矩阵'}），无需清除` }
+    }
+    deps.store.putKnob(entry, { search: undefined })
+  } else if (parsed.mode !== undefined) {
+    deps.store.putKnob(entry, { search: parsed.mode })
+  }
+  const after = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
+  injectNote(agent, `联网搜索 → ${SEARCH_LABEL[after.search]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.searchSource]}，下一轮生效）`)
+  deps.store.audit(auditOf('admin', entry, 'knob.search', 'ok', `search=${after.search}（${after.searchSource}）`))
+  return {
+    kind: 'success',
+    text: `本入口联网搜索：${SEARCH_LABEL[after.search]}（来源 ${SRC_LABEL[after.searchSource]}，下一轮生效）${parsed.mode === 'always' ? '\n⚠ always 每轮强制搜索：贵且慢，只建议临时用' : ''}`,
+  }
+}
+
+const REASONING_LABEL: Record<string, string> = { default: '默认', low: '低', medium: '中', high: '高' }
+
+/** §9.4 推理等级字面量（D62）：中文 UX → 枚举；'清除' = 删 scope 覆盖。 */
+function parseReasoningLevel(input: string): { level?: 'default' | 'low' | 'medium' | 'high'; clear?: boolean } | undefined {
+  const v = input.trim().toLowerCase()
+  if (!v) return {}
+  if (v === '默认' || v === 'default') return { level: 'default' }
+  if (v === '低' || v === 'low') return { level: 'low' }
+  if (v === '中' || v === 'medium') return { level: 'medium' }
+  if (v === '高' || v === 'high') return { level: 'high' }
+  if (v === '清除' || v === 'clear') return { clear: true }
+  return undefined
+}
+
+function handleReasoning(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
+  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
+  if (!entry) return { kind: 'error', text: NOT_PET }
+  if (!resolveEntry(entry, deps.store.get()).ok) return { kind: 'error', text: '入口未绑定档，先 /pet 档位 配置' }
+  const parsed = parseReasoningLevel(input)
+  if (parsed === undefined) {
+    return { kind: 'error', text: '用法：/pet 推理 [默认|低|中|高|清除]（清除 = 回通道默认）' }
+  }
+  const before = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
+  if (parsed.clear) {
+    if (before.reasoningSource !== 'scope') {
+      return { kind: 'success', text: `本入口没有推理覆盖（当前 ${REASONING_LABEL[before.reasoning]} 来自${before.reasoningSource === 'channel' ? '通道默认' : '出厂矩阵'}），无需清除` }
+    }
+    deps.store.putKnob(entry, { reasoning: undefined })
+  } else if (parsed.level !== undefined) {
+    deps.store.putKnob(entry, { reasoning: parsed.level })
+  }
+  const after = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
+  injectNote(agent, `推理等级 → ${REASONING_LABEL[after.reasoning]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.reasoningSource]}，下一轮生效）`)
+  deps.store.audit(auditOf('admin', entry, 'knob.reasoning', 'ok', `reasoning=${after.reasoning}（${after.reasoningSource}）`))
+  return {
+    kind: 'success',
+    text: `本入口推理等级：${REASONING_LABEL[after.reasoning]}（来源 ${SRC_LABEL[after.reasoningSource]}，下一轮生效）`,
+  }
 }
 
 export function registerCommands(ctx: HostContext, deps: CommandDeps): () => void {
@@ -238,6 +332,8 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
       case 'slot': return handleSlot(deps, agent, rest)
       case 'memory': return handleMemory(deps, agent, rest)
       case 'status': return handleStatus(deps, agent)
+      case 'search': return handleSearch(deps, agent, rest)
+      case 'reasoning': return handleReasoning(deps, agent, rest)
     }
   }
 
@@ -270,13 +366,15 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
     const routed = routePetInput(inv.rawInput)
     if (!routed) return { kind: 'success', text: PET_USAGE }
     return dispatch(inv.agent, routed.kind, routed.rest)
-  }, { hint: '角色|档位|记忆|状态 [参数]' })
+  }, { hint: '角色|档位|记忆|状态|搜索|推理 [参数]' })
 
   // ASCII 快捷别名（pet- 前缀避免与内置命令撞名）
   define('pet-role', '鲸鱼娘：切换/查看角色卡（= /pet 角色）', (inv) => handleRole(deps, inv.agent, inv.rawInput.trim()), { hint: '[列表|卡名]' })
   define('pet-slot', '鲸鱼娘：切换/查看人格档（= /pet 档位）', (inv) => handleSlot(deps, inv.agent, inv.rawInput.trim()), { hint: '[列表|档名|临时 <名>|回|新建 <名>|删除 <名>]' })
   define('pet-memory', '鲸鱼娘：查看/清空当前档记忆（= /pet 记忆）', (inv) => handleMemory(deps, inv.agent, inv.rawInput.trim()), { hint: '[状态|清空]' })
   define('pet-status', '鲸鱼娘：当前档、人设、模型、能力开关（= /pet 状态）', (inv) => handleStatus(deps, inv.agent), { hint: '（本命令无参数）' })
+  define('pet-search', '鲸鱼娘：本入口联网搜索开关（= /pet 搜索，§9.4 粘性）', (inv) => handleSearch(deps, inv.agent, inv.rawInput.trim()), { hint: '[关|自动|总是|清除]' })
+  define('pet-reasoning', '鲸鱼娘：本入口推理等级（= /pet 推理，§9.4 粘性）', (inv) => handleReasoning(deps, inv.agent, inv.rawInput.trim()), { hint: '[默认|低|中|高|清除]' })
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()
