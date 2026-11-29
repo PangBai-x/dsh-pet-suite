@@ -29,6 +29,8 @@ export interface PetCoreService {
   memory: MemoryStore
   slots: SlotManager
   sessions: SessionMap
+  /** 聊天流式管道 hub（M2.2）：子行（D60 QQ）register 非 HTTP 收集器复用同一分发/仲裁。 */
+  chat: ChatHub
   config(): CoreConfig
   revision(): number
   /** D22 频次闸门：调用方成功后 commit。 */
@@ -43,6 +45,8 @@ class PetCoreServiceImpl {
   private readonly seen = new Map<string, { lastSeen: number; version?: string }>()
   constructor(
     public readonly store: PetStore,
+    /** 聊天流式管道 hub（M2.2）：子行（D60 QQ）register 非 HTTP 收集器复用同一分发/仲裁。 */
+    public readonly chat: ChatHub,
     public readonly memory: MemoryStore,
     public readonly slots: SlotManager,
     public readonly sessions: SessionMap,
@@ -153,9 +157,15 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   })
   const revision = (): number => store.version + volatileBump
 
+  // 聊天流式管道（M2.2）：全局 session/event 监听 → hub 分发 → SSE 订阅；
+  // agent/assistant-stream 走 agent 作用域（agentbind 内注册，全局层收不到）。
+  // D60：hub 前移进 petCore 服务面 —— qq/live 子行 register 非 HTTP 收集器，
+  // 与 SSE 共用同一分发与 turn/start 仲裁（ChatSink 泛型面）。
+  const chat = new ChatHub()
+
   // petCore 服务提供（同进程模块单例：coreregistry；子行经 getPetCore() 读取，
   // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
-  const service = new PetCoreServiceImpl(store, memory, slots, sessions, cfgRef, revision)
+  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision)
   setPetCore(service)
 
   // 设置面声明：本行有自定义页面（设置 → 鲸鱼娘），不要让宿主再自动生成一份
@@ -163,10 +173,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   ctx.inject?.(['settings'], (child: HostContext) => {
     child.effect?.(() => child.settings?.configure?.({ auto: false }, ctx.fiber), 'dsh-pet-suite: settings page')
   })
-
-  // 聊天流式管道（M2.2）：全局 session/event 监听 → hub 分发 → SSE 订阅；
-  // agent/assistant-stream 走 agent 作用域（agentbind 内注册，全局层收不到）
-  const chat = new ChatHub()
 
   // agent 生命周期：pet 会话的 agent 创建即绑定（persona/模型/工具）
   const agents = ctx.agents

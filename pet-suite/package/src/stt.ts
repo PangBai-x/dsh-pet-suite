@@ -91,7 +91,8 @@ function credentialsFromDisk(): Record<string, string> {
 /** 环的有效凭据：明文 apiKey → 进程环境 → DSH 凭据文件（宿主同款）。
  *  宿主的 `apiKeyEnv` 由 provider 自己读凭据文件，不是把它导出成进程环境变量
  *  （2026-11-24 实测：只配 apiKeyEnv 时插件拿到空 key → 401），故这里补文件兜底。 */
-export function ringApiKey(ring: SttRingConfig, env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): string {
+/** 凭据解析只吃最小结构面（apiKey + apiKeyEnv），任何带这两个字段的环/传输都可传。 */
+export function ringApiKey(ring: { apiKey: string; apiKeyEnv?: string }, env: Record<string, string | undefined> = process.env as Record<string, string | undefined>): string {
   if (ring.apiKey) return ring.apiKey
   const name = (ring.apiKeyEnv ?? '').trim()
   if (!name) return ''

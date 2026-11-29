@@ -1,0 +1,263 @@
+/**
+ * QQ 闸门纯函数（M5 第一刀 / D60）：OneBot 11 事件解析、trust 分级、群节流。
+ *
+ * 设计依据：D23（同用户 60s 冷却 / 回复单条 ≤50 字 / 单群 ≤N 条每分钟滑动窗口 /
+ * 忙线抑制——主人不受抑制、入 depth-1 待办）、§12.3（owner 判定 = QQ 号 ∈ admin_qqs）、
+ * 红线 3（群内他人消息 <untrusted> 包裹，复用 memory.ts 的 wrapUntrusted）。
+ * 全部纯函数 / 显式状态机，注入 clock 可测（AGENTS 时序测试纪律）。
+ */
+
+import type { MessageTrust } from './memory.js'
+
+// ── OneBot 11 事件解析 ───────────────────────────────────────────────────────
+
+export type OnebotFrameKind = 'message' | 'meta' | 'other'
+
+export interface ParsedQqMessage {
+  kind: 'message'
+  /** 机器人自己的消息（回声）→ 调用方直接忽略，防自环。 */
+  self: boolean
+  isGroup: boolean
+  /** OneBot message_id（幂等键：requestId = pet-qq-<message_id>）。 */
+  messageId: string
+  selfId: number | null
+  senderId: number | null
+  groupId: number | null
+  /** 纯文本正文（CQ 码剥离 / segment 拼接）。 */
+  text: string
+  /** 群内 @ 了机器人（@全体成员不算，宁勿误）。 */
+  atMe: boolean
+}
+
+export interface ParsedQqMeta {
+  kind: 'meta'
+  type: string
+}
+
+export type ParsedQqFrame = ParsedQqMessage | ParsedQqMeta | { kind: 'other' }
+
+interface CqSegment {
+  type: string
+  data: Record<string, unknown>
+}
+
+/** 消息体两种形态都吃：CQ 码字符串（go-cqhttp 传统）与 segment 数组（OneBot 11 标准）。 */
+function messageSegments(message: unknown): CqSegment[] {
+  if (typeof message === 'string') {
+    const out: CqSegment[] = []
+    const re = /\[CQ:([a-zA-Z]+)((?:,[^\[\]]*)?)\]/g
+    let last = 0
+    for (const m of message.matchAll(re)) {
+      const text = message.slice(last, m.index ?? last)
+      if (text) out.push({ type: 'text', data: { text } })
+      const data: Record<string, unknown> = {}
+      for (const pair of (m[2] ?? '').split(',')) {
+        const idx = pair.indexOf('=')
+        if (idx > 0) data[pair.slice(0, idx).trim()] = pair.slice(idx + 1).trim()
+      }
+      out.push({ type: m[1] ?? '', data })
+      last = (m.index ?? last) + m[0].length
+    }
+    const tail = message.slice(last)
+    if (tail) out.push({ type: 'text', data: { text: tail } })
+    return out
+  }
+  if (Array.isArray(message)) {
+    return message
+      .filter((s): s is CqSegment => Boolean(s) && typeof s === 'object')
+      .map((s) => ({ type: String((s as CqSegment).type ?? ''), data: ((s as CqSegment).data ?? {}) as Record<string, unknown> }))
+  }
+  return []
+}
+
+function segmentText(segments: readonly CqSegment[]): string {
+  return segments
+    .filter((s) => s.type === 'text' && typeof s.data.text === 'string')
+    .map((s) => String(s.data.text))
+    .join('')
+    .trim()
+}
+
+function atTargets(segments: readonly CqSegment[]): string[] {
+  return segments
+    .filter((s) => s.type === 'at')
+    .map((s) => String(s.data.qq ?? ''))
+    .filter(Boolean)
+}
+
+/** 解析一条 OneBot 11 ws 帧；非消息/心跳帧归 `other`。 */
+export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
+  if (!frame || typeof frame !== 'object') return { kind: 'other' }
+  const f = frame as Record<string, unknown>
+  const postType = String(f.post_type ?? '')
+  if (postType === 'meta_event') {
+    return { kind: 'meta', type: String(f.meta_event_type ?? '') }
+  }
+  if (postType !== 'message') return { kind: 'other' }
+  const messageType = String(f.message_type ?? '')
+  if (messageType !== 'private' && messageType !== 'group') return { kind: 'other' }
+  const selfId = typeof f.self_id === 'number' ? f.self_id : null
+  const senderId = typeof f.user_id === 'number' ? f.user_id : null
+  const groupId = messageType === 'group' && typeof f.group_id === 'number' ? f.group_id : null
+  const segments = messageSegments(f.message)
+  const text = segmentText(segments)
+  const atMe = messageType === 'group'
+    && selfId !== null
+    && atTargets(segments).some((q) => q === String(selfId))
+  const self = selfId !== null && senderId !== null && senderId === selfId
+  const messageId = typeof f.message_id === 'number' || typeof f.message_id === 'string'
+    ? String(f.message_id)
+    : ''
+  return {
+    kind: 'message',
+    self,
+    isGroup: messageType === 'group',
+    messageId,
+    selfId,
+    senderId,
+    groupId,
+    text,
+    atMe,
+  }
+}
+
+// ── trust 分级（红线 3 + §9.3 管理员判定） ──────────────────────────────────
+
+/**
+ * 来源信任：owner = 发送者 ∈ admin_qqs（只看 QQ 号，群聊私聊同判）；
+ * 群内非 owner = group-other（<untrusted> 包裹、不进 L2/L3）；
+ * 私聊非 owner = dm-other（按人独立入口，M1.5 时不进 L2/L3）。
+ */
+export function classifyTrust(senderId: number | null, adminQqs: readonly number[], isGroup: boolean): MessageTrust {
+  if (senderId !== null && adminQqs.includes(senderId)) return 'owner'
+  return isGroup ? 'group-other' : 'dm-other'
+}
+
+// ── 群节流（D23） ────────────────────────────────────────────────────────────
+
+export interface QqGateParams {
+  requireAt: boolean
+  /** 单群每分钟回复上限（D23 出厂建议 6，M5 实测定）。 */
+  perGroupPerMinute: number
+  /** 同用户冷却秒数（D23：60s）。 */
+  userCooldownSec: number
+}
+
+export type GateReason =
+  | 'ok'
+  | 'at-required'
+  | 'user-cooldown'
+  | 'group-limit'
+  | 'busy'
+  | 'empty-text'
+
+export interface GateDecision {
+  reply: boolean
+  reason: GateReason
+  /** 仅 reason === 'busy' 且 trust === 'owner' 时为 true（主人消息入待办）。 */
+  pending: boolean
+}
+
+interface BusyWindow {
+  inFlight: boolean
+  ownerPending: ParsedQqMessage | null
+}
+
+/** 每入口一份的节流与忙线状态（QQ row 持有实例，测试注入 clock）。 */
+export class QqGate {
+  private readonly windows = new Map<number, number[]>()
+  private readonly userLast = new Map<number, number>()
+  private readonly busy = new Map<string, BusyWindow>()
+
+  constructor(
+    private readonly params: QqGateParams,
+    private readonly clock: () => number = Date.now,
+  ) {}
+
+  /** 判定该消息是否接话。唯一副作用：忙线窗口内主人的待办登记（depth-1）。 */
+  decide(msg: ParsedQqMessage, trust: MessageTrust, entryKey: string): GateDecision {
+    if (!msg.text) return { reply: false, reason: 'empty-text', pending: false }
+    if (msg.isGroup && this.params.requireAt && !msg.atMe) {
+      return { reply: false, reason: 'at-required', pending: false }
+    }
+    const window = this.busy.get(entryKey)
+    if (window?.inFlight) {
+      if (trust === 'owner') {
+        // 主人不受抑制（D23）：不丢弃，入 depth-1 待办（新覆盖旧），endTurn 取走
+        window.ownerPending = msg
+        return { reply: false, reason: 'busy', pending: true }
+      }
+      return { reply: false, reason: 'busy', pending: false }
+    }
+    if (trust !== 'owner') {
+      const last = this.userLast.get(msg.senderId ?? -1)
+      if (last !== undefined && this.clock() - last < this.params.userCooldownSec * 1000) {
+        return { reply: false, reason: 'user-cooldown', pending: false }
+      }
+      const stamps = this.windows.get(msg.groupId ?? -1) ?? []
+      const now = this.clock()
+      const recent = stamps.filter((t) => now - t < 60_000)
+      if (recent.length >= Math.max(1, this.params.perGroupPerMinute)) {
+        return { reply: false, reason: 'group-limit', pending: false }
+      }
+    }
+    return { reply: true, reason: 'ok', pending: false }
+  }
+
+  /** 开忙线窗（生成在途）；owner 待办随窗携带，endTurn 时取走。 */
+  beginTurn(entryKey: string, ownerPending: ParsedQqMessage | null = null): void {
+    this.busy.set(entryKey, { inFlight: true, ownerPending })
+  }
+
+  /** 回合收尾：关窗并取走主人待办（depth-1，新覆盖旧）。 */
+  endTurn(entryKey: string): { ownerPending: ParsedQqMessage | null } {
+    const window = this.busy.get(entryKey)
+    this.busy.delete(entryKey)
+    return { ownerPending: window?.ownerPending ?? null }
+  }
+
+  /** 回复发出后记账（冷却 + 群窗口）。owner 只记冷却，不占群窗口。 */
+  commitReply(msg: ParsedQqMessage, trust: MessageTrust): void {
+    if (msg.senderId !== null) this.userLast.set(msg.senderId, this.clock())
+    if (msg.groupId !== null && trust !== 'owner') {
+      const stamps = this.windows.get(msg.groupId) ?? []
+      stamps.push(this.clock())
+      this.windows.set(msg.groupId, stamps)
+    }
+  }
+
+  snapshot(): {
+    entries: Array<{ key: string; busy: boolean; ownerPending: boolean }>
+    groups: Array<{ groupId: number; windowCount: number }>
+    users: number
+  } {
+    return {
+      entries: [...this.busy.entries()].map(([key, w]) => ({
+        key,
+        busy: w.inFlight,
+        ownerPending: w.ownerPending !== null,
+      })),
+      groups: [...this.windows.entries()]
+        .map(([groupId, stamps]) => {
+          const now = this.clock()
+          return { groupId, windowCount: stamps.filter((t) => now - t < 60_000).length }
+        })
+        .filter((g) => g.windowCount > 0),
+      users: this.userLast.size,
+    }
+  }
+}
+
+/** 回复长度钳制（D23：回复单条 ≤50 字，群私同口径）：优先句边界，其次就近标点，最后硬切。 */
+export function clampReply(text: string, maxChars = 50): string {
+  const clean = text.trim()
+  if (clean.length <= maxChars) return clean
+  const window = clean.slice(0, maxChars)
+  const sentenceEnd = Math.max(window.lastIndexOf('。'), window.lastIndexOf('！'), window.lastIndexOf('？'),
+    window.lastIndexOf('.'), window.lastIndexOf('!'), window.lastIndexOf('?'))
+  if (sentenceEnd >= Math.floor(maxChars / 3)) return clean.slice(0, sentenceEnd + 1).trim()
+  const softBreak = Math.max(window.lastIndexOf('，'), window.lastIndexOf('、'), window.lastIndexOf('；'),
+    window.lastIndexOf(';'), window.lastIndexOf(' '), window.lastIndexOf(':'), window.lastIndexOf('：'))
+  if (softBreak >= Math.floor(maxChars / 3)) return clean.slice(0, softBreak + 1).trim()
+  return `${window}…`
+}

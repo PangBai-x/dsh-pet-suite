@@ -38,9 +38,9 @@ export interface SlotMemory {
 
 // ── 资格规则（纯函数，测试重点） ───────────────────────────────────────────
 
-export type MessageTrust = 'owner' | 'group-other' | 'danmaku' | 'system'
+export type MessageTrust = 'owner' | 'group-other' | 'danmaku' | 'dm-other' | 'system'
 
-/** 消息是否可进 L2/L3（§10 来源规则）：只有主人的消息有资格。 */
+/** 消息是否可进 L2/L3（§10 来源规则）：只有主人的消息有资格（dm 他人同样无资格，D12 §12.3）。 */
 export function eligibleForLongTerm(trust: MessageTrust): boolean {
   return trust === 'owner'
 }

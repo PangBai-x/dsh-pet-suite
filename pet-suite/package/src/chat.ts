@@ -110,6 +110,19 @@ export interface GateView {
   state: string
 }
 
+/**
+ * hub 的最小订阅面（D60）：SSE 的 ChatSubscriber 与非 HTTP 收集器（QQ row 的
+ * TurnCollector）同构 —— 只要求 sessionId / gate / 两条喂入方法，hub 分发与
+ * turn/start 仲裁对两者一视同仁。
+ */
+export interface ChatSink {
+  readonly sessionId: string
+  /** 完整 TurnGate（hub 的 turn/start 仲裁要 claim）。 */
+  readonly gate: TurnGate
+  feedSessionEvent(event: unknown): void
+  feedStream(agent: unknown, frame: unknown): void
+}
+
 /** hub 仲裁：turn/start 判给最老的 landed 且未认领订阅（数组序 = 订阅序）。 */
 export function pickClaimForTurn<T extends { gate: GateView }>(subs: readonly T[]): T | undefined {
   return subs.find((s) => s.gate.landed && s.gate.state === 'landed')
@@ -275,7 +288,7 @@ export class TurnGate {
 // ── ChatHub：会话 → 订阅注册表 + turn/start 仲裁 + 宿主事件分发 ─────────────
 
 export class ChatHub {
-  private readonly bySession = new Map<string, Set<ChatSubscriber>>()
+  private readonly bySession = new Map<string, Set<ChatSink>>()
   /** client_msg_id 内存去重表：sessionId → (clientMsgId → 首见时间)。重启即清。 */
   private readonly seen = new Map<string, Map<string, number>>()
 
@@ -309,8 +322,21 @@ export class ChatHub {
     return sub
   }
 
-  remove(sub: ChatSubscriber): void {
-    this.bySession.get(sub.sessionId)?.delete(sub)
+  /** 非 HTTP 收集器登记（D60 QQ row 等）：返回摘除 disposer。 */
+  register(sink: ChatSink): () => void {
+    let set = this.bySession.get(sink.sessionId)
+    if (!set) {
+      set = new Set()
+      this.bySession.set(sink.sessionId, set)
+    }
+    set.add(sink)
+    return () => {
+      this.remove(sink)
+    }
+  }
+
+  remove(sink: ChatSink): void {
+    this.bySession.get(sink.sessionId)?.delete(sink)
   }
 
   onSessionEvent(session: unknown, event: unknown): void {

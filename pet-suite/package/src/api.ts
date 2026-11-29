@@ -53,6 +53,7 @@ import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
 import { getTtsService } from './tts.js'
+import { getQqService } from './qq.js'
 import { PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
@@ -507,6 +508,14 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         return sendError(res, 500, 'client-asset-missing', error instanceof Error ? error.message : String(error))
       }
       return
+    }
+
+    // GET /pet/v1/qq/status —— QQ 组件运行状态（M5/D60）：连接/计数/闸门窗口。
+    // 组件未启用（row 未挂载）→ 显式 404，不静默（与 pet 组件同口径）。
+    if (req.method === 'GET' && normalized === '/pet/v1/qq/status') {
+      const qq = getQqService()
+      if (!qq) return sendError(res, 404, 'qq-component-disabled', 'QQ 组件未启用（插件页「包含的组件」里开启 qq）')
+      return sendJson(res, 200, { ok: true, ...qq.status() }, echo)
     }
 
     // GET /pet/v1/stt/local —— 本地 FunASR 模型状态（2026-11-26，D46）：

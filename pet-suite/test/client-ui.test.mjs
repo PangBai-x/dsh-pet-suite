@@ -101,3 +101,33 @@ test('package.json 必须注入 dsh-client-ui-chat（assistant-actions 插槽的
   const inject = pkgJson?.dsh?.client?.inject ?? []
   assert.ok(inject.includes('@deepseek-ai/dsh-client-ui-chat'), `实际 inject = ${JSON.stringify(inject)}`)
 })
+
+/* ---------------------------------------------------------------- D60 QQ 配置页 */
+
+test('QQ 配置页：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-qq（D60）', () => {
+  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-qq'/, 'QQ 行配置页必须注册到 plugins.row.config 槽')
+  assert.match(source, /function QqConfigPage/, 'QqConfigPage 必须存在')
+  assert.match(source, /function QqStatusCard/, '连接状态卡必须存在')
+  // 表单面字段齐全（红线 8：QQ 的 AI 相关配置全在 DSH 插件设置）
+  assert.match(source, /协议端 ws 地址/, 'ws 地址字段')
+  assert.match(source, /token 凭据名/, 'token 凭据名字段')
+  assert.match(source, /管理员 QQ 号/, '管理员 QQ（owner 判定）字段')
+  assert.match(source, /单群每分钟回复上限/, 'D23 群闸门：窗口')
+  assert.match(source, /同用户冷却（秒）/, 'D23 群闸门：冷却')
+  assert.match(source, /回复单条上限（字）/, 'D23 群闸门：回复钳制')
+})
+
+test('QQ 状态卡：10s 轮询 /pet/v1/qq/status 且带同源凭据；失败显式报错', () => {
+  assert.match(source, /fetch\('\/pet\/v1\/qq\/status',\s*\{\s*credentials:\s*'same-origin'/, '状态轮询必须带 same-origin 凭据')
+  assert.match(source, /QQ_STATUS_POLL_MS = 10_000/, '轮询间隔常量必须存在（10s）')
+  assert.match(source, /setInterval\(load, QQ_STATUS_POLL_MS\)/, '必须用定时轮询')
+  assert.match(source, /QQ 状态读取失败：/, '轮询失败必须显式显示（红线 7）')
+  assert.match(source, /qq-component-disabled/, '组件未启用（404）必须给出去处提示')
+})
+
+test('QQ 输出模式下拉：voice 选项禁用并标注 M5 后续刀（D60 范围裁定，红线 7）', () => {
+  const qq = source.slice(source.indexOf('const OUTPUT_MODES'), source.indexOf('function QqConfigPage'))
+  assert.match(qq, /id: 'text', label: '[^']*', disabled: false/, 'text 模式存在且可用')
+  assert.match(qq, /id: 'voice', label: '[^']*M5 后续刀[^']*', disabled: true/, 'voice 禁用 + 标注')
+  assert.match(qq, /id: 'text\+voice', label: '[^']*M5 后续刀[^']*', disabled: true/, 'text+voice 禁用 + 标注')
+})

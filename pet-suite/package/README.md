@@ -4,7 +4,11 @@
 档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
 `openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
 内容哈希缓存、档级 D22 闸门；配置页 = Plugins → dsh-pet-suite → pet-suite-tts。
-qq/live 仍为显式"未实现"桩（M5/M6）。
+**qq 子行已落地第一刀（M5 / D60）：OneBot 11 文本闭环**——正向 ws 客户端连 NotRainMeow 类
+协议端、D23 群闸门（@ 触发 / 冷却 / 单群窗口 / 忙线 owner 待办）、D22 未绑档静默丢、
+群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 行配置页
+（`dsh-pet-suite#pet-suite-qq`）；语音链（silk）/ 官方 Bot 传输 / 命令解析留 M5 后续刀。
+live 仍为显式"未实现"桩（M6）。
 
 设计权威：[docs/DSH原生人格与多通道-设计稿-v1.0.md](../../docs/DSH原生人格与多通道-设计稿-v1.0.md)；
 开发入口：[docs/DEVELOPMENT.md](../../docs/DEVELOPMENT.md)（§8 有 M1 平台事实 10 条，改代码前必读）。

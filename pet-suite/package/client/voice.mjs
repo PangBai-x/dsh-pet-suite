@@ -745,6 +745,228 @@ window.__ModuleLoader__.load({
         key: 'dsh-pet-suite#pet-suite-tts',
       }, TtsConfigPage))
 
+      // ── 插件配置页：QQ OneBot 传输（M5 第一刀 / D60）────────────────────
+      // 照 TtsConfigPage 同构：Plugins 页行配置槽，键 = <包名>#<row id>。
+      // 顶部连接状态卡 10s 轮询 /pet/v1/qq/status（qq row QqServiceImpl.status：
+      // 连接态 / 重连计数 / 收·回·丢·未绑档·失败计数 / 忙线与群窗口快照）；
+      // 表单 = ws 地址、token（凭据名或明文）、管理员 QQ（owner 判定，§9.3）、
+      // D23 群闸门三数值 + @ 触发开关、输出模式（voice 本刀未实现 = option
+      // 禁用 + 标注，红线 7 不静默）、未绑档提示开关。
+      const QQ_STATUS_POLL_MS = 10_000
+      const QQ_STATE_LABELS = { connected: '已连接', connecting: '连接中…', disconnected: '未连接', error: '出错' }
+      const OUTPUT_MODES = [
+        { id: 'text', label: '文本回复（本刀已实现）', disabled: false },
+        { id: 'voice', label: '纯语音（M5 后续刀：silk 链未实现）', disabled: true },
+        { id: 'text+voice', label: '文本 + 语音（M5 后续刀：silk 链未实现）', disabled: true },
+      ]
+
+      function normalizeQqDraft(value) {
+        const v = value && typeof value === 'object' ? value : {}
+        const ob = v.onebot && typeof v.onebot === 'object' ? v.onebot : {}
+        const g = v.gate && typeof v.gate === 'object' ? v.gate : {}
+        const num = (raw, d) => (Number.isFinite(Number(raw)) ? Number(raw) : d)
+        return {
+          onebot: {
+            enabled: ob.enabled === true,
+            wsUrl: typeof ob.wsUrl === 'string' ? ob.wsUrl : '',
+            token: typeof ob.token === 'string' ? ob.token : '',
+            tokenEnv: typeof ob.tokenEnv === 'string' ? ob.tokenEnv : '',
+          },
+          adminQqs: Array.isArray(v.adminQqs)
+            ? v.adminQqs.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
+            : [],
+          gate: {
+            requireAt: g.requireAt !== false,
+            perGroupPerMinute: num(g.perGroupPerMinute, 6),
+            userCooldownSec: num(g.userCooldownSec, 60),
+            maxReplyChars: num(g.maxReplyChars, 50),
+          },
+          outputMode: typeof v.outputMode === 'string' ? v.outputMode : 'text',
+          unboundNotice: v.unboundNotice === true,
+        }
+      }
+
+      /** 连接状态卡：10s 轮询 /pet/v1/qq/status，同源 cookie（§9 #48 纪律）。 */
+      function QqStatusCard() {
+        const [state, setState] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          const load = async () => {
+            try {
+              const res = await fetch('/pet/v1/qq/status', { credentials: 'same-origin', cache: 'no-store' })
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) {
+                setState({ status: 'error', code: body?.error?.code ?? `HTTP ${res.status}`, message: body?.error?.message || `HTTP ${res.status}` })
+              } else {
+                setState({ status: 'ready', data: body })
+              }
+            } catch (error) {
+              if (alive) setState({ status: 'error', code: 'network', message: error?.message || '网络错误' })
+            }
+          }
+          load()
+          const timer = setInterval(load, QQ_STATUS_POLL_MS)
+          return () => { alive = false; clearInterval(timer) }
+        }, [])
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, 'QQ 连接状态读取中…')
+        if (state.status === 'error') {
+          const hint = state.code === 'qq-component-disabled'
+            ? '（到 Plugins → dsh-pet-suite → 包含的组件 开启 qq 后可用）'
+            : ''
+          return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } },
+            `QQ 状态读取失败：${state.message}${state.code ? `（${state.code}）` : ''}${hint}`)
+        }
+        const data = state.data || {}
+        const conn = data.connection || {}
+        const counters = data.counters || {}
+        const busyEntries = (data.gate?.entries || []).filter((e) => e.busy)
+        const groups = data.gate?.groups || []
+        const stateColor = conn.state === 'connected'
+          ? '#2e9e5b'
+          : conn.state === 'error' ? 'var(--destructive, #d9534f)' : 'inherit'
+        return h('div', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 10, padding: 12,
+            display: 'flex', flexDirection: 'column', gap: 6,
+          },
+        },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('strong', { style: { fontSize: 13 } }, 'OneBot 传输'),
+          h('span', { style: { fontSize: 12.5, color: stateColor, fontWeight: 600 } }, QQ_STATE_LABELS[conn.state] || conn.state || '未知'),
+          h('span', { style: { flex: 1 } }),
+          h('span', { style: { fontSize: 11, opacity: 0.6 } },
+            `重连 ${conn.reconnects ?? 0} 次 · 心跳 ${conn.lastHeartbeatAt ? new Date(conn.lastHeartbeatAt).toLocaleTimeString() : '—'} · 每 10s 刷新`)),
+        h('div', { style: { fontSize: 11.5, opacity: 0.75, wordBreak: 'break-all' } }, `地址：${conn.url || '未配置'}`),
+        conn.lastError
+          ? h('div', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)', wordBreak: 'break-all' } }, `最近错误：${conn.lastError}`)
+          : null,
+        h('div', { style: { fontSize: 12 } },
+          `计数：收 ${counters.received ?? 0} · 回 ${counters.replied ?? 0} · 丢 ${counters.dropped ?? 0}`
+          + ` · 未绑档 ${counters.unbound ?? 0} · 失败 ${counters.failed ?? 0}`),
+        busyEntries.length > 0 || groups.length > 0
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.7 } },
+            busyEntries.length > 0 ? `忙线：${busyEntries.map((e) => e.key).join('、')}${groups.length > 0 ? '　' : ''}` : '',
+            groups.length > 0 ? `群窗口：${groups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '')
+          : null)
+      }
+
+      function QqConfigPage({ view, form }) {
+        const snapshot = form?.state
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const [saving, setSaving] = useState(false)
+        if (view === 'summary') {
+          return h('span', null, 'QQ（OneBot 11 正向 ws）：文本闭环 + D23 群闸门；未绑档静默丢弃（D22）')
+        }
+        const saved = normalizeQqDraft(snapshot?.value)
+        // adminQqs 在草稿里是逗号分隔文本（编辑面），保存时才解析回号码数组
+        const base = draft ?? { ...saved, adminQqsText: saved.adminQqs.join(', ') }
+        const writable = Boolean(snapshot?.writable) && !saving
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const patchOnebot = (next) => patch({ onebot: { ...base.onebot, ...next } })
+        const patchGate = (next) => patch({ gate: { ...base.gate, ...next } })
+        const save = async () => {
+          if (!form || !writable) return
+          setSaving(true)
+          setStatus('保存中…')
+          try {
+            const clampNum = (v, d, min, max) => {
+              const n = Number(v)
+              return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : d
+            }
+            const adminQqs = String(base.adminQqsText || '')
+              .split(/[,，;；\s]+/)
+              .map((s) => Number(s.trim()))
+              .filter((n) => Number.isSafeInteger(n) && n > 0)
+            const outputMode = ['text', 'voice', 'text+voice'].includes(String(base.outputMode))
+              ? String(base.outputMode) : 'text'
+            const ops = [
+              { op: 'set', path: ['onebot'], value: {
+                enabled: base.onebot.enabled === true,
+                wsUrl: String(base.onebot.wsUrl || '').trim(),
+                token: String(base.onebot.token || '').trim(),
+                tokenEnv: String(base.onebot.tokenEnv || '').trim(),
+              } },
+              { op: 'set', path: ['adminQqs'], value: adminQqs },
+              { op: 'set', path: ['gate'], value: {
+                requireAt: base.gate.requireAt !== false,
+                perGroupPerMinute: clampNum(base.gate.perGroupPerMinute, 6, 1, 60),
+                userCooldownSec: clampNum(base.gate.userCooldownSec, 60, 0, 3600),
+                maxReplyChars: clampNum(base.gate.maxReplyChars, 50, 10, 500),
+              } },
+              { op: 'set', path: ['outputMode'], value: outputMode },
+              { op: 'set', path: ['unboundNotice'], value: base.unboundNotice === true },
+            ]
+            const ok = await form.mutate(ops, snapshot?.revision)
+            if (ok) {
+              setDraft(null)
+              setStatus('已保存（传输即热重连，闸门参数即时生效）')
+            } else {
+              setStatus('保存失败：宿主拒绝了这次配置（请检查字段）')
+            }
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          } finally {
+            setSaving(false)
+          }
+        }
+        const numberField = (label, value, onChange, opts = {}) => h('div', { style: { flex: opts.flex || '1 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
+          h('label', { style: labelStyle }, label),
+          h('input', {
+            type: 'number', style: inputStyle, value, min: opts.min, max: opts.max,
+            disabled: !writable, onChange: (e) => onChange(e.currentTarget.value),
+          }))
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
+          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, 'QQ（OneBot 11）'),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
+            '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。'
+            + '群内默认仅 @ 触发；主人（管理员 QQ）不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。'
+            + '本刀只做文本：语音回复（silk）留 M5 后续刀。'),
+          h(QqStatusCard),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.onebot.enabled, disabled: !writable, onChange: (e) => patchOnebot({ enabled: e.target.checked }) }),
+              '启用 OneBot 传输'),
+            field('协议端 ws 地址', textInput(base.onebot.wsUrl, (v) => patchOnebot({ wsUrl: v }), { placeholder: 'ws://127.0.0.1:3001', disabled: !writable })),
+            h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: labelStyle }, 'token 凭据名（DSH 凭据文件 / 环境变量，如 ONEBOT_TOKEN）'),
+                h('input', { type: 'text', style: inputStyle, value: base.onebot.tokenEnv, spellCheck: false, disabled: !writable, onChange: (e) => patchOnebot({ tokenEnv: e.currentTarget.value }) })),
+              h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: labelStyle }, 'token（明文，可留空则用凭据名）'),
+                h('input', { type: 'password', style: inputStyle, value: base.onebot.token, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOnebot({ token: e.currentTarget.value }) }))),
+            field('管理员 QQ 号（逗号分隔；owner 判定，不受群闸门抑制）',
+              textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable }))),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.gate.requireAt, disabled: !writable, onChange: (e) => patchGate({ requireAt: e.target.checked }) }),
+              '群内仅 @ 机器人触发（关掉后群里所有文本都会接话，慎关）'),
+            h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              numberField('单群每分钟回复上限', base.gate.perGroupPerMinute, (v) => patchGate({ perGroupPerMinute: v }), { min: 1, max: 60 }),
+              numberField('同用户冷却（秒）', base.gate.userCooldownSec, (v) => patchGate({ userCooldownSec: v }), { min: 0, max: 3600 }),
+              numberField('回复单条上限（字）', base.gate.maxReplyChars, (v) => patchGate({ maxReplyChars: v }), { min: 10, max: 500 }))),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            field('输出模式', h('select', {
+              style: inputStyle, value: base.outputMode, disabled: !writable,
+              onChange: (e) => patch({ outputMode: e.currentTarget.value }),
+            }, OUTPUT_MODES.map((m) => h('option', { key: m.id, value: m.id, disabled: m.disabled, style: optionStyle }, m.label)))),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.unboundNotice, disabled: !writable, onChange: (e) => patch({ unboundNotice: e.target.checked }) }),
+              '主人私聊入口未绑档时回复提示（群内始终静默）')),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, saving ? '保存中…' : '保存'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          snapshot && !snapshot.writable
+            ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
+            : null)
+      }
+
+      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
+        name: 'plugins.row.config',
+        key: 'dsh-pet-suite#pet-suite-qq',
+      }, QqConfigPage))
+
       // ── 设置 → 鲸鱼娘（D44）────────────────────────────────────────────
       // 四段：必备配置 / 档与入口（只读）/ 可选组件 / 桌宠连接。
       // 组件启用/停用仍在 Plugins 页的「包含的组件」开关（DSH 原生语义）。

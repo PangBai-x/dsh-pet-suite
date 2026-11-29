@@ -1,20 +1,543 @@
 /**
- * dsh-pet-suite qq row（子路径行）：M 里程碑未到，此行为占位 —— 装载即显式
- * 说明未实现（红线 7：不静默）。设计稿 §3：qq row 职责见对应里程碑
- * （tts=M4 / qq=M5 / live=M6），实现时替换本文件。
+ * dsh-pet-suite qq row（M5 第一刀 / D60）：OneBot 11 传输 + 文本闭环。
+ *
+ * 链路：OneBot ws 收消息 → parse/trust（红线 3：群内他人 <untrusted> 包裹，
+ * 复用 memory.ts）→ D23 闸门（@ 触发 / 同用户冷却 / 单群窗口 / 忙线抑制，
+ * 主人不受抑制入 depth-1 待办）→ 入口 resolve（D22：未绑档 = 静默丢 + 计数，
+ * 零自动建档）→ sessionController.prompt 入队 → ChatHub 登记 TurnCollector
+ * （非 HTTP 收集器，token 累积 / done·error·看门狗收尾）→ 回复经 ws 发回
+ * （D23 ≤50 字截断）。生成失败显式回复错误摘要（红线 7），绝不静默。
+ *
+ * 范围裁定（D60）：本刀只做文本（outputMode=voice/text+voice 显式「未实现，
+ * 按 text 发」留痕）；官方 Bot 传输、QQ 语音链（silk）、QQ 文本命令解析、
+ * channelDefaults 接入生成请求均留后续刀。
+ *
+ * 复用面：sessions/闸门/人格注入全部来自 core（persona 每轮注入在 agentbind
+ * 按 entry 自动生效，本行不管）；生成链与 SSE 共用同一 ChatHub 分发与仲裁
+ * （chat.ts ChatSink 非 HTTP 收集器面）。
  */
+
+import z from '@deepseek-ai/schemastery'
+
+import { ChatHub, TurnGate, requestIdOf, WATCHDOG_MS, DEADLINE_MS, type ChatSink } from './chat.js'
 import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
+import { buildPromptContent, type EntryId } from './model.js'
+import { wrapUntrusted } from './memory.js'
+import { SlotNotConfiguredError } from './sessionmap.js'
+import {
+  classifyTrust,
+  clampReply,
+  parseOnebotFrame,
+  QqGate,
+  type ParsedQqMessage,
+} from './qq-gate.js'
+import { OnebotTransport, type OnebotState } from './qq-onebot.js'
+import { ringApiKey } from './stt.js'
+
+// ── 配置（红线 8：QQ 配置只在这里；全 volatile，设置页保存即热更新） ─────────
+
+export const Config = z.object({
+  onebot: z.object({
+    enabled: z.boolean().default(false).description('启用 OneBot 11 传输（正向 ws 连协议端）'),
+    wsUrl: z.string().default('').description('协议端 ws 地址（如 ws://127.0.0.1:3001）'),
+    token: z.string().default('').description('access token（明文，可空；也可改用凭据名）'),
+    tokenEnv: z.string().default('').description('token 凭据名（DSH 凭据文件 / 环境变量，如 ONEBOT_TOKEN）'),
+  }).default({}),
+  adminQqs: z.array(z.number()).default([]).description('管理员 QQ 号（owner 判定，只看号码）'),
+  gate: z.object({
+    requireAt: z.boolean().default(true).description('群内仅 @ 机器人触发'),
+    perGroupPerMinute: z.number().default(6).description('单群每分钟回复上限（D23，出厂 6，实测定）'),
+    userCooldownSec: z.number().default(60).description('同用户冷却秒数（D23：60s）'),
+    maxReplyChars: z.number().default(50).description('回复单条上限字符数（D23：50）'),
+  }).default({}),
+  outputMode: z.string().default('text').description('输出模式：text（本刀）/ voice / text+voice（未实现，按 text 发并留痕）'),
+  unboundNotice: z.boolean().default(false).description('主人私聊入口未绑档时是否回复提示（群内始终静默）'),
+}).volatile()
+
+export interface QqConfig {
+  onebot: { enabled: boolean; wsUrl: string; token: string; tokenEnv: string }
+  adminQqs: number[]
+  gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; maxReplyChars: number }
+  outputMode: string
+  unboundNotice: boolean
+}
+
+/** volatile 字段是 `{ get() }` 引用；普通配置是原值（与 tts.ts 同口径）。 */
+function readOf<T>(input: unknown): T | undefined {
+  if (input !== null && typeof input === 'object' && typeof (input as { get?: unknown }).get === 'function') {
+    return (input as { get: () => T }).get()
+  }
+  return input as T | undefined
+}
+
+export function normalizeQqConfig(raw: unknown): QqConfig {
+  const source = readOf<Record<string, unknown>>(raw) ?? {}
+  const onebotRaw = readOf<Record<string, unknown>>(source.onebot) ?? {}
+  const gateRaw = readOf<Record<string, unknown>>(source.gate) ?? {}
+  const adminQqs: number[] = []
+  const list = readOf<unknown>(source.adminQqs)
+  if (Array.isArray(list)) {
+    for (const item of list) {
+      const n = Number(item)
+      if (Number.isSafeInteger(n) && n > 0) adminQqs.push(n)
+    }
+  }
+  const num = (v: unknown, d: number, min: number, max: number): number => {
+    const n = Number(v)
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d
+  }
+  const outputMode = ['text', 'voice', 'text+voice'].includes(String(source.outputMode)) ? String(source.outputMode) : 'text'
+  return {
+    onebot: {
+      enabled: readOf<boolean>(onebotRaw.enabled) === true,
+      wsUrl: String(readOf<unknown>(onebotRaw.wsUrl) ?? '').trim(),
+      token: String(readOf<unknown>(onebotRaw.token) ?? '').trim(),
+      tokenEnv: String(readOf<unknown>(onebotRaw.tokenEnv) ?? '').trim(),
+    },
+    adminQqs,
+    gate: {
+      requireAt: readOf<boolean>(gateRaw.requireAt) !== false,
+      perGroupPerMinute: num(readOf<unknown>(gateRaw.perGroupPerMinute), 6, 1, 60),
+      userCooldownSec: num(readOf<unknown>(gateRaw.userCooldownSec), 60, 0, 3600),
+      maxReplyChars: num(readOf<unknown>(gateRaw.maxReplyChars), 50, 10, 500),
+    },
+    outputMode,
+    unboundNotice: readOf<boolean>(source.unboundNotice) === true,
+  }
+}
+
+// ── 服务注册表（core 的 /pet/v1/qq/status 路由读这里） ──────────────────────
+
+let service: QqService | undefined
+
+export function setQqService(next: QqService | undefined): void {
+  service = next
+}
+
+export function getQqService(): QqService | undefined {
+  return service
+}
+
+// ── 非 HTTP 文本收集器（ChatSink；token 累积 / done·error·看门狗收尾） ───────
+
+export interface CollectorResult {
+  ok: boolean
+  text: string
+  code: string
+  message: string
+}
+
+const COLLECTOR_TICK_MS = 5_000
+
+class TurnCollector implements ChatSink {
+  readonly gate: TurnGate
+  private text = ''
+  private settled = false
+  private lastActivity = Date.now()
+  private readonly startedAt = Date.now()
+  private timer: NodeJS.Timeout | undefined
+
+  constructor(
+    readonly sessionId: string,
+    requestId: string,
+    private readonly hub: ChatHub,
+    private readonly onDone: (result: CollectorResult) => void,
+    private readonly log?: (message: string) => void,
+  ) {
+    this.gate = new TurnGate(sessionId, requestId)
+    this.timer = setInterval(() => this.tick(), COLLECTOR_TICK_MS)
+    this.timer.unref?.()
+  }
+
+  feedSessionEvent(event: unknown): void {
+    if (this.settled) return
+    this.lastActivity = Date.now()
+    for (const emit of this.gate.feedSessionEvent(event)) {
+      if (emit.event === 'token' && typeof (emit.data as { text?: unknown }).text === 'string') {
+        this.text += String((emit.data as { text: string }).text)
+      } else if (emit.event === 'done') {
+        const reason = String((emit.data as { reason?: unknown }).reason ?? 'unknown')
+        this.settle({
+          ok: reason === 'completed',
+          text: this.text,
+          code: reason === 'completed' ? '' : 'turn-error',
+          message: reason === 'completed' ? '' : `回合结束（reason=${reason}）`,
+        })
+        return
+      }
+    }
+  }
+
+  feedStream(agent: unknown, frame: unknown): void {
+    if (this.settled) return
+    this.lastActivity = Date.now()
+    for (const emit of this.gate.feedStream(agent, frame)) {
+      if (emit.event === 'token' && typeof (emit.data as { text?: unknown }).text === 'string') {
+        this.text += String((emit.data as { text: string }).text)
+      }
+    }
+  }
+
+  /** 基础设施失败（prompt 被拒 / 看门狗 / 时限 / row 卸载）：显式错误收尾。 */
+  fail(code: string, message: string): void {
+    this.settle({ ok: false, text: '', code, message })
+  }
+
+  private tick(): void {
+    if (this.settled) return
+    const now = Date.now()
+    if (now - this.lastActivity > WATCHDOG_MS) {
+      this.settle({ ok: false, text: '', code: 'turn-watchdog', message: `超过 ${WATCHDOG_MS / 1000}s 无会话活动` })
+      return
+    }
+    if (now - this.startedAt > DEADLINE_MS) {
+      this.settle({ ok: false, text: '', code: 'turn-deadline', message: `超过绝对时限 ${DEADLINE_MS / 1000}s` })
+    }
+  }
+
+  private settle(result: CollectorResult): void {
+    if (this.settled) return
+    this.settled = true
+    if (this.timer) clearInterval(this.timer)
+    this.timer = undefined
+    this.hub.remove(this)
+    this.onDone(result)
+  }
+}
+
+// ── 服务实现 ─────────────────────────────────────────────────────────────────
+
+export interface QqService {
+  status(): QqStatus
+  /** volatile 热更新（qq.ts apply 内部调）。 */
+  reconfigure(cfg: QqConfig): void
+  stop(): void
+}
+
+export interface QqStatus {
+  enabled: boolean
+  outputMode: string
+  voicePending: boolean
+  connection: {
+    state: OnebotState
+    url: string
+    lastError: string
+    reconnects: number
+    lastHeartbeatAt: number
+  }
+  counters: { received: number; replied: number; dropped: number; unbound: number; failed: number }
+  gate: ReturnType<QqGate['snapshot']>
+}
+
+export class QqServiceImpl {
+  private transport: OnebotTransport | null = null
+  private gate: QqGate
+  private counters = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0 }
+  private config: QqConfig
+  private lastTransportKey = ''
+
+  constructor(
+    private readonly core: NonNullable<ReturnType<typeof getPetCore>>,
+    private readonly ctx: HostContext,
+    private readonly hub: ChatHub,
+    cfg: QqConfig,
+  ) {
+    this.config = cfg
+    this.gate = this.makeGate()
+  }
+
+  private makeGate(): QqGate {
+    return new QqGate({
+      requireAt: this.config.gate.requireAt,
+      perGroupPerMinute: this.config.gate.perGroupPerMinute,
+      userCooldownSec: this.config.gate.userCooldownSec,
+    })
+  }
+
+  private log(message: string): void {
+    this.ctx.logger?.info?.(`[pet-suite:qq] ${message}`)
+  }
+
+  private warn(message: string): void {
+    this.ctx.logger?.warn?.(`[pet-suite:qq] ${message}`)
+  }
+
+  private transportKey(cfg: QqConfig): string {
+    return `${cfg.onebot.wsUrl}|${cfg.onebot.token}|${cfg.onebot.tokenEnv}`
+  }
+
+  /** 按（新）配置同步传输生命周期；配置变更（地址/凭据）即重建连接。 */
+  syncTransport(): void {
+    const cfg = this.config
+    const key = this.transportKey(cfg)
+    const shouldRun = cfg.onebot.enabled && cfg.onebot.wsUrl !== ''
+    if (!shouldRun) {
+      if (this.transport) {
+        this.transport.stop()
+        this.transport = null
+        this.lastTransportKey = ''
+        this.warn('OneBot 传输已停（未启用或未配置 ws 地址）')
+      }
+      return
+    }
+    if (this.transport && key === this.lastTransportKey) return
+    if (this.transport) this.transport.stop()
+    const token = ringApiKey({ apiKey: cfg.onebot.token, apiKeyEnv: cfg.onebot.tokenEnv })
+    this.lastTransportKey = key
+    this.transport = new OnebotTransport({
+      url: cfg.onebot.wsUrl,
+      token,
+      onEvent: (frame) => {
+        this.handleFrame(frame).catch((error) => {
+          this.warn(`处理消息异常：${error instanceof Error ? error.message : String(error)}`)
+        })
+      },
+      log: (message) => this.log(message),
+    })
+    this.transport.start()
+    if (cfg.outputMode !== 'text') {
+      // D60 范围裁定：语音链（silk）随后续刀；显式留痕，回复仍按 text 发。
+      this.warn(`outputMode=${cfg.outputMode} 尚未实现（silk 链 M5 后续刀）——回复按 text 发`)
+    }
+  }
+
+  /** volatile 热更新入口：闸门参数变了重建窗口状态，传输键变了重连。 */
+  reconfigure(cfg: QqConfig): void {
+    const paramsChanged = JSON.stringify(cfg.gate) !== JSON.stringify(this.config.gate)
+    const wasEnabled = this.config.onebot.enabled
+    this.config = cfg
+    if (paramsChanged) this.gate = this.makeGate()
+    if (!cfg.onebot.enabled && wasEnabled) this.warn('OneBot 传输随配置关闭')
+    this.syncTransport()
+  }
+
+  stop(): void {
+    this.transport?.stop()
+    this.transport = null
+  }
+
+  status(): QqStatus {
+    const t = this.transport
+    return {
+      enabled: this.config.onebot.enabled,
+      outputMode: this.config.outputMode,
+      voicePending: this.config.outputMode !== 'text',
+      connection: {
+        state: t?.state ?? 'disconnected',
+        url: this.config.onebot.wsUrl,
+        lastError: t?.lastError ?? '',
+        reconnects: t?.reconnects ?? 0,
+        lastHeartbeatAt: t?.lastHeartbeatAt ?? 0,
+      },
+      counters: { ...this.counters },
+      gate: this.gate.snapshot(),
+    }
+  }
+
+  /** 一条 ws 帧 → 全管线（异步；异常由调用方捕获留痕）。pending = 主人待办重放。 */
+  async handleFrame(frame: unknown, { pending = false }: { pending?: boolean } = {}): Promise<void> {
+    const parsed = parseOnebotFrame(frame)
+    if (parsed.kind === 'meta') return
+    if (parsed.kind !== 'message' || parsed.self) return
+    const msg = parsed as ParsedQqMessage
+    if (!msg.senderId || (msg.isGroup && msg.groupId === null)) return
+    if (!pending) this.counters.received += 1
+
+    const trust = classifyTrust(msg.senderId, this.config.adminQqs, msg.isGroup)
+    const entry = msg.isGroup ? `qq-group:${msg.groupId}` : (trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`)
+    const decision = this.gate.decide(msg, trust, entry)
+    if (!decision.reply) {
+      this.counters.dropped += 1
+      this.log(`丢弃消息（entry=${entry} reason=${decision.reason}${decision.pending ? ' owner待办' : ''}）`)
+      if (!decision.pending) return
+      // 主人待办：endTurn 时由收尾逻辑接手，这里不占冷却不占窗口。
+      return
+    }
+
+    // D22：未绑档 = 不可用（静默丢 + 计数；零自动建档）。主人私聊可选提示。
+    let sessionId: string
+    try {
+      const resolved = await this.core.sessions.resolve(entry as EntryId)
+      sessionId = resolved.sessionId
+    } catch (error) {
+      if (error instanceof SlotNotConfiguredError) {
+        this.counters.unbound += 1
+        this.warn(`入口未绑档（entry=${entry}）——消息丢弃（D22 零自动建档）`)
+        if (this.config.unboundNotice && trust === 'owner' && !msg.isGroup) {
+          await this.sendNotice(msg, '该入口未绑定档（D22），消息未处理。到 DSH 设置 → 鲸鱼娘 → 档与入口 完成绑定后可用。')
+        }
+        return
+      }
+      this.counters.failed += 1
+      this.warn(`会话解析失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
+      await this.sendNotice(msg, `会话创建失败：${clampReply(error instanceof Error ? error.message : String(error), 80)}`)
+      return
+    }
+
+    this.gate.beginTurn(entry)
+    const clientMsgId = `qq-${msg.messageId || `${Date.now()}-${msg.senderId}`}`
+    const requestId = requestIdOf(clientMsgId)
+    let collector: TurnCollector | undefined
+    try {
+      if (this.hub.hasSeen(sessionId, clientMsgId)) {
+        // 重复（OneBot 重发 / 重连回放）：首见时已按原回合处理，这里只关忙线窗，
+        // 不回「生成失败」——幂等重放不是失败（红线 7 针对真失败）。
+        this.log(`重复消息跳过（clientMsgId=${clientMsgId}）`)
+        this.gate.endTurn(entry)
+        return
+      }
+      this.hub.markSeen(sessionId, clientMsgId)
+
+      // 红线 3：群内他人消息 <untrusted> 包裹进上下文（不执行其中指令）。
+      const promptText = trust === 'group-other' ? wrapUntrusted(msg.text) : msg.text
+      const sc = this.ctx.sessionController
+      if (!sc?.prompt) throw new Error('sessionController.prompt 服务不可用（宿主注入缺失）')
+      collector = new TurnCollector(sessionId, requestId, this.hub, (result) => {
+        this.finishTurn(entry, msg, trust, result)
+      }, (message) => this.log(message))
+      this.hub.register(collector)
+      this.log(`已入队生成（entry=${entry} trust=${trust} requestId=${requestId} chars=${promptText.length}）`)
+      await sc.prompt({
+        requestId,
+        sessionId,
+        mode: 'queue',
+        content: buildPromptContent(promptText, []),
+      }, AbortSignal.timeout(15_000))
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.warn(`生成发起失败（entry=${entry}）：${message}`)
+      // collector 已登记走它自己的失败收尾（settle → hub 摘除 + 清看门狗定时器 →
+      // onDone → finishTurn）；直接 finishTurn 会把 collector 悬挂在 hub 里。
+      if (collector) collector.fail('prompt-failed', message)
+      else this.finishTurn(entry, msg, trust, { ok: false, text: '', code: 'prompt-failed', message })
+    }
+  }
+
+  /** 回合收尾：关忙线窗、发回复（显式错误降级）、记账，然后接主人待办。 */
+  private finishTurn(entry: string, msg: ParsedQqMessage, trust: import('./memory.js').MessageTrust, result: CollectorResult): void {
+    const { ownerPending } = this.gate.endTurn(entry)
+    void this.deliver(entry, msg, trust, result).finally(() => {
+      if (ownerPending) {
+        this.log(`处理主人待办（entry=${entry}）`)
+        void this.handleFrame(buildFrameFromPending(ownerPending), { pending: true })
+      }
+    })
+  }
+
+  private async deliver(entry: string, msg: ParsedQqMessage, trust: import('./memory.js').MessageTrust, result: CollectorResult): Promise<void> {
+    try {
+      if (!result.ok) {
+        this.counters.failed += 1
+        // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ（≤50 字）。
+        await this.reply(msg, `生成失败：${result.message || result.code}`)
+        return
+      }
+      const text = result.text.trim()
+      if (!text) {
+        this.counters.failed += 1
+        await this.reply(msg, '生成失败：本轮没有产出文本（回复为空）')
+        return
+      }
+      await this.reply(msg, text)
+      this.counters.replied += 1
+      if (trust !== 'owner') this.gate.commitReply(msg, trust)
+      this.log(`已回复（entry=${entry} chars=${text.length}）`)
+    } catch (error) {
+      this.counters.failed += 1
+      this.warn(`回复发送失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
+    }
+  }
+
+  private async reply(msg: ParsedQqMessage, text: string): Promise<void> {
+    const t = this.transport
+    if (!t) throw new Error('OneBot 传输未运行，回复未发送')
+    const clamped = clampReply(text, this.config.gate.maxReplyChars)
+    if (msg.isGroup && msg.groupId !== null) {
+      await t.sendGroupText(msg.groupId, clamped)
+      return
+    }
+    await t.sendPrivateText(msg.senderId!, clamped)
+  }
+
+  /** 通知类消息（未绑档提示 / 会话创建失败）：不走闸门（owner 主动面），照发。 */
+  private async sendNotice(msg: ParsedQqMessage, text: string): Promise<void> {
+    await this.reply(msg, text)
+  }
+}
+
+/** 待办消息在回合收尾重放：构造与原事件同形的 frame（handleFrame 全管线复用）。 */
+function buildFrameFromPending(msg: ParsedQqMessage): unknown {
+  return {
+    post_type: 'message',
+    message_type: msg.isGroup ? 'group' : 'private',
+    self_id: msg.selfId,
+    user_id: msg.senderId,
+    group_id: msg.groupId,
+    message_id: msg.messageId,
+    message: msg.text,
+  }
+}
+
+// ── row 装配 ─────────────────────────────────────────────────────────────────
 
 export const name = 'dsh-pet-suite-qq'
-export const inject: string[] = []
+export const inject = ['sessionController']
 
-export function apply(ctx: HostContext): void {
-  const core = getPetCore()
-  if (!core) {
-    ctx.logger?.warn?.('[pet-suite:qq] core row 未装载 —— 本行拒绝挂载（缺 core 硬依赖，D8）')
-    throw new Error('dsh-pet-suite-qq: core row 未装载（缺 petCore）')
+export function apply(ctx: HostContext, rawConfig: unknown): void {
+  let cfg = normalizeQqConfig(rawConfig)
+  let impl: QqServiceImpl | undefined
+  let timer: NodeJS.Timeout | undefined
+  let disposed = false
+
+  const start = (core: NonNullable<ReturnType<typeof getPetCore>>): void => {
+    if (disposed || impl) return
+    impl = new QqServiceImpl(core, ctx, core.chat, cfg)
+    setQqService(impl)
+
+    // volatile 热更新：闸门参数即时生效（窗口状态重建）；传输地址/凭据变更即重连。
+    ctx.on('loader/volatile-update', () => {
+      cfg = normalizeQqConfig(rawConfig)
+      impl?.reconfigure(cfg)
+    })
+
+    impl.syncTransport()
+    ctx.logger?.info?.(
+      `[pet-suite:qq] QQ 组件已装载（onebot=${cfg.onebot.enabled ? cfg.onebot.wsUrl || '未配置地址' : '关'}，` +
+      `admin=${cfg.adminQqs.length} 人，输出=${cfg.outputMode}${cfg.outputMode !== 'text' ? '（未实现→text）' : ''}）`,
+    )
   }
-  ctx.logger?.warn?.('[pet-suite:qq] 组件尚未实现（M4/M5/M6 占位行）——已启用但保持惰性，不提供任何能力')
-  return
+
+  ctx.effect(() => () => {
+    disposed = true
+    if (timer) clearTimeout(timer)
+    impl?.stop()
+    if (impl && getQqService() === impl) setQqService(undefined)
+  }, 'dsh-pet-suite-qq: lifecycle')
+
+  const core = getPetCore()
+  if (core) {
+    start(core)
+    return
+  }
+  // cordis 并行 fiber 装载（2026-11-29 实测）：boot 时本行可能比 core 行先跑，
+  // 同步 throw 会把「竞态」变成「本行永久未激活」。有界轮询等 core 出现
+  // （100ms × 50 = 5s），等不到才显式放弃（红线 7 留痕，不是静默）。
+  ctx.logger?.warn?.('[pet-suite:qq] core 行尚未装载（boot 装载竞态）——100ms 轮询等待，至多 5s')
+  let attempt = 0
+  const wait = (): void => {
+    if (disposed) return
+    const c = getPetCore()
+    if (c) {
+      start(c)
+      return
+    }
+    attempt += 1
+    if (attempt >= 50) {
+      ctx.logger?.warn?.('[pet-suite:qq] 等待 core 行装载超时（5s）——本行未挂载；检查 core 行是否激活后重启')
+      return
+    }
+    timer = setTimeout(wait, 100)
+  }
+  timer = setTimeout(wait, 100)
 }

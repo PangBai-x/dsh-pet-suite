@@ -1197,4 +1197,25 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **待实机/待充值（§17-34）**：完整验收（点喇叭 2–4s 出声、二次点击 <200ms 缓存命中、长回复分段连播）需 ① DSH 账户额度恢复（当前 ACCOUNT_QUOTA 用尽，两轮聊天均失败）② tts row 配置至少一环供应商；③ 手机浏览器 + Tailscale 实测（§17-7）随部署期。
 
+### D60 · M5 第一刀：QQ OneBot 11 文本闭环（2026-11-29，插件侧）
+
+**范围裁定（设计稿 D60）**：QQ 先行、OneBot 11 传输优先（NotRainMeow 协议端）、**插件作为 ws 客户端主动连正向 ws**、本刀只做文本（输出模式 voice/text+voice 显式「未实现」留痕）。官方 Bot 传输、QQ 语音链（silk + 语音输入 D21）、QQ 文本命令解析、channelDefaults 接入生成请求均留后续刀。
+
+**改动（`pet-suite/package/`）**：
+- `src/qq-gate.ts`（新，纯函数/显式状态机）：① `parseOnebotFrame`——`post_type/message_type` 识别、CQ 码字符串（go-cqhttp 传统）与 segment 数组（OneBot 11 标准）双形态都吃、纯文本段拼接、`@` 目标判定（`@全体成员` qq='all' 不算，宁勿误）、self 回声（senderId===selfId）；② `classifyTrust`——owner = QQ 号 ∈ adminQqs（群私同判）、群内非 owner = `group-other`、私聊非 owner = `dm-other`（MessageTrust 新增该值，不进 L2/L3 资格面）；③ `QqGate`——群内 @ 触发（requireAt）、同用户冷却、单群滑动窗口（60s 窗、≤N 条）、忙线抑制（owner 豁免：不丢弃入 depth-1 待办、新覆盖旧，endTurn 取走重放）、注入 clock 可测；④ `clampReply`——≤50 字句边界 → 就近标点（≥maxChars/3 才取）→ 硬切加省略号。
+- `src/qq-onebot.ts`（新）：OneBot 11 正向 ws 客户端——token 双写（`Authorization: Bearer` + `?access_token=` query，凭据走 `ringApiKey` 同款解析：明文 → 环境变量 → whale home 凭据文件，建议名 `ONEBOT_TOKEN`）；断线重连指数退避 1/2/5/10→cap 60s（成功 open 即归零）、状态机 `disconnected/connecting/connected/error` 全程显式日志（红线 7）；心跳帧记账；上行 action 带 echo + 10s 等回执，retcode≠0 显式拒绝，迟到回执落日志不静默；ws 实现/定时器/clock 全可注入。
+- `src/qq.ts`（桩 21 行 → 实装 ~510 行）：Config（全 `.volatile()`）= `onebot{enabled,wsUrl,token,tokenEnv}` + `adminQqs:number[]` + `gate{requireAt,perGroupPerMinute=6,userCooldownSec=60,maxReplyChars=50}` + `outputMode` + `unboundNotice`。收消息管线 = parse → self 过滤 → trust → gate.decide → 入口 resolve（`qq-private` 出厂预绑 / `qq-group:<gid>` / `dm:<senderId>`；**D22 未绑档 = 静默丢 + 计数 + 零自动建档**，主人私聊可选提示）→ `gate.beginTurn` → `clientMsgId=qq-<message_id>`、`requestId=pet-qq-<id>` 幂等（hasSeen 重复 = 只关忙线窗不回失败——幂等重放不是失败）→ **红线 3 首次接线**（`group-other` 消息 `wrapUntrusted` 进 prompt，memory.ts 纯函数首次被消费）→ `sessionController.prompt` 入队 → **TurnCollector（ChatSink 非 HTTP 收集器）** token 累积 / done·error·5s tick 看门狗（180s 无活动 / 900s 绝对时限）收尾 → finishTurn（关忙线窗 → 发回复 → 记账 → 重放主人待办）。生成失败/回复为空/发送失败全部显式降级（红线 7）。`GET /pet/v1/qq/status`（连接态/重连计数/心跳/收·回·丢·未绑·失败计数/闸门快照）。**boot 装载竞态**：cordis 并行 fiber 会让 qq 行先于 core 行跑（2026-11-29 宿主启动实测「core row 未装载」）——apply 对 core 缺席做有界轮询（100ms×50=5s），等不到才显式放弃，不再同步 throw。
+- `src/chat.ts`：泛化订阅面——`ChatSink` 接口（`sessionId/gate/feedSessionEvent/feedStream`），`ChatHub.bySession` 改 `Map<string, Set<ChatSink>>`，新增 `register(sink)/remove(sink)`；SSE 的 `ChatSubscriber` 与 QQ 的 `TurnCollector` 同构共用分发与 turn/start 仲裁。
+- `src/core.ts`：ChatHub 前移进 petCore 服务面（`PetCoreServiceImpl` 构造参数第二位），QQ/live 子行经 `core.chat` 复用同一仲裁。
+- `src/api.ts`：新增 `GET /pet/v1/qq/status` 路由（组件未启用 = 404 `qq-component-disabled` 带操作指引）。
+- `client/voice.mjs`：新增 `QqConfigPage`（`plugins.row.config` key=`dsh-pet-suite#pet-suite-qq`）——顶部连接状态卡（10s 轮询 `/pet/v1/qq/status`，same-origin；组件关给开启指引；最近错误/计数/忙线与群窗口快照）+ 表单（启用开关、ws 地址、token 凭据名 + 明文、管理员 QQ 逗号分隔、@ 触发开关、闸门三数值、输出模式下拉 **text 可用 / voice 与 text+voice 禁用标「M5 后续刀」**、未绑档提示开关）；`<option>` 全带 optionStyle（§9 #48）。
+
+**测试**：新增 `test/qq-gate.test.mjs` 15 条（解析七态/trust/闸门六态/钳制边界/untrusted）、`test/qq-onebot.test.mjs` 10 条（token URL/echo 回执/retcode 拒绝/超时+迟到/帧形状/退避序列+归零/stop 语义/心跳/构造失败/无 ws 环境）、`test/qq.test.mjs` 14 条（全链成功/生成失败显式回复/prompt 被拒且不悬挂/未绑档静默+提示/群 @+untrusted/冷却/忙线待办重放/幂等不回失败/dm-other 不包裹/钳制随配置/voice 留痕/apply 竞态轮询+volatile 热更新）；`client-ui.test.mjs` 增 3 条静态护栏（qq 页注册键与字段齐全、状态卡 10s 轮询 same-origin、输出模式禁用标注）。**插件 191/191 绿**，`tsc` 通过；顺带修 `stop()` 用全局 clearTimeout 未走注入实现的漏点（单测抓到）。
+
+**mock 端到端（2026-11-29，活宿主）**：`test/fixtures/onebot-mock.mjs`（入库测试资产）= 零依赖最小 RFC6455 ws 服务端 + stdin 注入（`private/group/failnext/status/quit`）+ action 回执（retcode 可注入失败）+ 30s 心跳。实测：宿主装载 qq 行（boot 竞态轮询留痕）→ 插件连上 mock（`✓ 插件已连接`）→ 注入主人私聊 → mock 收 `send_private_msg`「生成失败：回合结束（reason=error）」回执 retcode=0（**额度用尽的显式错误文本 = 全链通**，ACCOUNT_QUOTA 为已知外部条件）→ 注入群 @（非管理员）→ 零回复、`unbound` 计数 1（D22 静默）→ `failnext` → 回执 1200、`failed` 计数递增（发送失败显式留痕）。会话树出现「鲸鱼娘｜default｜QQ 私聊」（`qq-private` 出厂预绑生效）。
+
+**真浏览器实测（2026-11-29）**：插件页 → dsh-pet-suite → 组件行「pet-suite-qq 运行中」→ 行配置页（`aria-label="配置 dsh-pet-suite/qq"`）渲染全通过——状态卡「已连接 · 心跳跳动 · 每 10s 刷新」、计数与 status API 一致、表单全字段、输出模式禁用项标注；**保存链路实测**：取消「启用 OneBot 传输」→ 保存 → `role=status`「已保存（传输即热重连）」→ `/pet/v1/qq/status` 变 `enabled:false / disconnected`、mock 收到 close、宿主把 `onebot.enabled: false` 写回 profile patch（volatile 持久化）。
+
+**待真机（§17-35）**：NotRainMeow 实机部署后的握手/事件形状/真实群闸门/管理员真号/额度恢复后的成功回复；反向 ws 服务端形态待裁定。
+
 ### （待续）
