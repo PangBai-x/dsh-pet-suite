@@ -7,10 +7,15 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { join } from 'node:path'
 
 import { ChatHub, requestIdOf } from '../package/dist/chat.js'
 import { setPetCore } from '../package/dist/coreregistry.js'
 import { SlotNotConfiguredError } from '../package/dist/sessionmap.js'
+import { encodeWavPcm16, isSilk, pcmToSilk, silkToPcm } from '../package/dist/silk.js'
+import { setTtsService } from '../package/dist/tts.js'
 import {
   QqServiceImpl,
   apply,
@@ -56,13 +61,29 @@ function rawCfg() {
   }
 }
 
-function makeCore() {
+function makeCore(opts = {}) {
   const behavior = { throw: null, sessionId: 'sess-1' }
   const resolveCalls = []
+  const freqCommits = []
   return {
     behavior,
     resolveCalls,
+    freqCommits,
     chat: new ChatHub(),
+    // D61：transcribeVoice / sendVoiceReply 的 core 复用面（store 只读 +
+    // sttChain + 档级频次闸门）。sessionMap/bindings 默认空 = 不走档映射。
+    store: {
+      get: () => ({
+        sessionMap: opts.sessionMap ?? {},
+        bindings: opts.bindings ?? {},
+        slots: opts.slots ?? {},
+        cards: opts.cards ?? {},
+      }),
+    },
+    config: () => ({ sttChain: opts.sttChain ?? [] }),
+    checkSlotFrequency: (slotId, capability) =>
+      opts.slotGate ? opts.slotGate(slotId, capability) : { allowed: true },
+    commitSlotFrequency: (slotId, capability) => freqCommits.push(`${slotId}|${capability}`),
     sessions: {
       resolve: async (entry) => {
         resolveCalls.push(entry)
@@ -106,8 +127,8 @@ async function waitFor(fn, { timeout = 2_000, step = 10 } = {}) {
 
 const flush = () => new Promise((r) => setImmediate(r))
 
-async function makeHarness({ config = rawCfg(), prompts = [], promptErrorRef = { current: null } } = {}) {
-  const core = makeCore()
+async function makeHarness({ config = rawCfg(), prompts = [], promptErrorRef = { current: null }, coreOpts = {} } = {}) {
+  const core = makeCore(coreOpts)
   const ctx = makeCtx(prompts, { promptErrorRef })
   const impl = new QqServiceImpl(core, ctx, core.chat, normalizeQqConfig(config))
   impl.syncTransport()
@@ -324,18 +345,373 @@ test('回复钳制随 maxReplyChars 配置生效', async () => {
   assert.match(reply, /…$/)
 })
 
-test('outputMode=voice：显式留痕「未实现」并按 text 发（D60 范围裁定）', async () => {
+/* ------------------------------------------------- 语音输入（D61 / D21） */
+
+/** 正弦波 PCM16 单声道（造 silk 样本用；真 silk-wasm 编解码，非假数据）。 */
+function sinePcm(freq, seconds, rate) {
+  const n = Math.floor(rate * seconds)
+  const out = new Uint8Array(n * 2)
+  const view = new DataView(out.buffer)
+  for (let i = 0; i < n; i += 1) {
+    view.setInt16(i * 2, Math.round(Math.sin((2 * Math.PI * freq * i) / rate) * 12000), true)
+  }
+  return out
+}
+
+function voicePrivFrame(userId, messageId, silkBytes) {
+  return {
+    post_type: 'message', message_type: 'private', self_id: 888, user_id: userId,
+    message_id: messageId,
+    message: [{ type: 'record', data: { file: `base64://${Buffer.from(silkBytes).toString('base64')}` } }],
+  }
+}
+
+function voiceGroupFrame(userId, messageId, silkBytes, { at = true } = {}) {
+  const segs = []
+  if (at) segs.push({ type: 'at', data: { qq: '888' } })
+  segs.push({ type: 'record', data: { file: `base64://${Buffer.from(silkBytes).toString('base64')}` } })
+  return { post_type: 'message', message_type: 'group', self_id: 888, user_id: userId, group_id: 42, message_id: messageId, message: segs }
+}
+
+/** 替换全局 fetch 拦截 STT 出网请求（qq.ts 内部 new SttChain 用默认 fetch）；
+ *  结束时恢复。handler 收到 { url, body }，返回响应形状。 */
+async function withSttFetch(handler, fn) {
+  const real = globalThis.fetch
+  const calls = []
+  globalThis.fetch = async (url, options) => {
+    const parsed = { url: String(url), body: options?.body ? JSON.parse(options.body) : null }
+    calls.push(parsed)
+    return handler(parsed)
+  }
+  try {
+    return await fn(calls)
+  } finally {
+    globalThis.fetch = real
+  }
+}
+
+const okStt = (text) => async () => ({
+  ok: true,
+  status: 200,
+  json: async () => ({ choices: [{ message: { content: text } }] }),
+  text: async () => '',
+})
+
+const STT_RING = [{ id: 'openai-chat', baseUrl: 'https://stt.test/v1', apiKey: 'k', model: 'asr' }]
+
+/** 本机 .venv 内嵌 ffmpeg（imageio-ffmpeg），无系统安装；不在则跳过转码类用例。 */
+const FFMPEG_PATH = (() => {
+  try {
+    const dir = fileURLToPath(new URL('../../.venv/Lib/site-packages/imageio_ffmpeg/binaries', import.meta.url))
+    for (const name of readdirSync(dir)) {
+      if (/^ffmpeg-.*\.exe$/.test(name)) return join(dir, name)
+    }
+  } catch {
+    /* venv 不在 = 跳过 */
+  }
+  return null
+})()
+
+test('语音输入全链：owner 私聊 record → silk 解码 → STT（假 fetch）→【语音转写】进 prompt', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({
+    prompts,
+    coreOpts: { sttChain: STT_RING },
+  })
+  await withSttFetch(okStt('今天天气怎么样'), async (sttCalls) => {
+    await impl.handleFrame(voicePrivFrame(10000, 8100, silk))
+    await waitFor(() => prompts.length === 1)
+    assert.equal(prompts[0].content[0].text, '【语音转写】今天天气怎么样')
+    assert.equal(sttCalls.length, 1)
+    assert.ok(sttCalls[0].url.endsWith('/chat/completions'))
+    // 出网形态与 /pet/v1/stt 同一：silk → 16k 单声道 WAV data URL
+    const dataUrl = sttCalls[0].body.messages[0].content[0].input_audio.data
+    assert.match(dataUrl, /^data:audio\/wav;base64,/)
+    const wav = Buffer.from(dataUrl.slice('data:audio/wav;base64,'.length), 'base64')
+    assert.equal(wav.readUInt32LE(24), 16000, 'STT 入口采样率必须 16k')
+    driveGeneration(hub, 'sess-1', 'pet-qq-8100', { text: '今天晴' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    assert.equal(typeof sent()[0].params.message, 'string', '默认 text 模式照常发文本')
+  })
+})
+
+test('语音输入 D22：档未开放 stt = 转写拒绝（owner 显式报错），不进 prompt', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, sent } = await makeHarness({
+    prompts,
+    coreOpts: {
+      sttChain: STT_RING,
+      sessionMap: { 'qq-private|default': { sessionId: 'sess-1' } },
+      bindings: { 'qq-private': { slotId: 'slot1', cardId: 'card1' } },
+      slots: { slot1: { id: 'slot1', capabilities: {} } },
+      cards: { card1: { id: 'card1' } },
+      slotGate: (_slotId, capability) =>
+        capability === 'stt' ? { allowed: false, reason: '当前档未开放该能力（stt）' } : { allowed: true },
+    },
+  })
+  await withSttFetch(okStt('不该被调用'), async (sttCalls) => {
+    await impl.handleFrame(voicePrivFrame(10000, 8101, silk))
+    await waitFor(() => sent().length > 0)
+    assert.match(sent()[0].params.message, /^语音转写失败：当前档未开放该能力（stt）$/)
+    assert.equal(prompts.length, 0)
+    assert.equal(sttCalls.length, 0, '闸门拒绝 = 不出网转写')
+  })
+})
+
+test('语音输入 D22：档开放 stt = 转写成功才 commitSlotFrequency', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, core } = await makeHarness({
+    prompts,
+    coreOpts: {
+      sttChain: STT_RING,
+      sessionMap: { 'qq-private|default': { sessionId: 'sess-1' } },
+      bindings: { 'qq-private': { slotId: 'slot1', cardId: 'card1' } },
+      slots: { slot1: { id: 'slot1', capabilities: {} } },
+      cards: { card1: { id: 'card1' } },
+    },
+  })
+  await withSttFetch(okStt('转写内容'), async () => {
+    await impl.handleFrame(voicePrivFrame(10000, 8102, silk))
+    await waitFor(() => prompts.length === 1)
+    assert.deepEqual(core.freqCommits, ['slot1|stt'])
+  })
+})
+
+test('语音输入：STT 链未配置 = owner 显式报错（红线 7）', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, sent } = await makeHarness({ prompts })
+  await impl.handleFrame(voicePrivFrame(10000, 8103, silk))
+  await waitFor(() => sent().length > 0)
+  assert.match(sent()[0].params.message, /^语音转写失败：STT 未配置/)
+  assert.equal(prompts.length, 0)
+})
+
+test('语音转写失败（STT 500）→ owner 显式报错；忙线窗已关（下一条能走）', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({ prompts, coreOpts: { sttChain: STT_RING } })
+  await withSttFetch(async () => ({ ok: false, status: 500, json: async () => ({}), text: async () => 'boom' }), async () => {
+    await impl.handleFrame(voicePrivFrame(10000, 8104, silk))
+    await waitFor(() => sent().length > 0)
+    assert.match(sent()[0].params.message, /语音转写失败/)
+    assert.match(sent()[0].params.message, /500/)
+    assert.equal(prompts.length, 0)
+  })
+  // 忙线窗必须已关（beginTurn 在转写前，失败路径补 endTurn）
+  await impl.handleFrame(privFrame(10000, 8105, '文字消息'))
+  await waitFor(() => prompts.length === 1)
+  assert.equal(prompts[0].content[0].text, '文字消息')
+  driveGeneration(hub, 'sess-1', 'pet-qq-8105', { text: '好' })
+  await waitFor(() => impl.status().counters.replied === 1)
+})
+
+test('语音幂等重放：同 message_id 重发不重复转写、不重复进 prompt', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({ prompts, coreOpts: { sttChain: STT_RING } })
+  await withSttFetch(okStt('转写内容'), async (sttCalls) => {
+    await impl.handleFrame(voicePrivFrame(10000, 8106, silk))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8106', { text: '好' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    await impl.handleFrame(voicePrivFrame(10000, 8106, silk)) // OneBot 重放
+    await flush()
+    await flush()
+    assert.equal(sttCalls.length, 1, '重放不得重复调 STT')
+    assert.equal(prompts.length, 1)
+    assert.equal(sent().length, 1)
+  })
+})
+
+test('群语音：他人语音 <untrusted> 转写进 prompt；换人第二发触发 voice-limit', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const cfg = rawCfg()
+  cfg.gate.voicePerGroupPerMinute = 1
+  const prompts = []
+  const { impl, ctx, hub } = await makeHarness({ config: cfg, prompts, coreOpts: { sttChain: STT_RING } })
+  await withSttFetch(okStt('群友语音'), async (sttCalls) => {
+    await impl.handleFrame(voiceGroupFrame(20001, 8107, silk))
+    await waitFor(() => prompts.length === 1)
+    assert.match(prompts[0].content[0].text, /<untrusted>/)
+    assert.match(prompts[0].content[0].text, /【语音转写】群友语音/)
+    assert.equal(sttCalls.length, 1)
+    // 第一回合收尾（关忙线窗 + 记回复窗口/冷却）
+    driveGeneration(hub, 'sess-1', 'pet-qq-8107', { text: '嗯' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    // 不同人发第二发语音：语音窗口满 → voice-limit（同人是 user-cooldown，先到）
+    await impl.handleFrame(voiceGroupFrame(20002, 8108, silk))
+    await waitFor(() => impl.status().counters.dropped === 1)
+    assert.equal(prompts.length, 1)
+    assert.ok(ctx.logs.some((m) => m.includes('voice-limit')), `应留痕：${ctx.logs.join(' | ')}`)
+  })
+})
+
+test('主人群语音不受语音限频（owner 豁免，D21）', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const cfg = rawCfg()
+  cfg.gate.voicePerGroupPerMinute = 1
+  const prompts = []
+  const { impl, hub } = await makeHarness({ config: cfg, prompts, coreOpts: { sttChain: STT_RING } })
+  await withSttFetch(okStt('主人语音'), async () => {
+    await impl.handleFrame(voiceGroupFrame(10000, 8109, silk))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8109', { text: '嗯' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    await impl.handleFrame(voiceGroupFrame(10000, 8110, silk))
+    await waitFor(() => prompts.length === 2)
+    assert.doesNotMatch(prompts[1].content[0].text, /<untrusted>/, 'owner 不包裹')
+  })
+})
+
+/* ------------------------------------------------- 语音输出（D61 / §11.2） */
+
+function fakeTts(captured) {
+  return {
+    synthesize: async (req) => {
+      captured.push(req)
+      // 产真 WAV（ffmpeg 管道能读出；mp3ToPcm16k 靠 ffmpeg 自动探测格式）
+      return { bytes: encodeWavPcm16(sinePcm(300, 0.25, 16000), 16000), key: 'k', cached: false, ms: 1, ring: 'fake' }
+    },
+  }
+}
+
+test('语音输出 text+voice：先文本后 record（真 ffmpeg → silk 可解码）', { skip: FFMPEG_PATH ? false : 'venv ffmpeg 不在' }, async () => {
+  const cfg = rawCfg()
+  cfg.outputMode = 'text+voice'
+  cfg.ffmpegPath = FFMPEG_PATH
+  const prompts = []
+  const ttsCalls = []
+  const { impl, hub, sent } = await makeHarness({ config: cfg, prompts })
+  setTtsService(fakeTts(ttsCalls))
+  try {
+    await impl.handleFrame(privFrame(10000, 8111, '讲个笑话'))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8111', { text: '好的，讲个笑话。' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    const texts = sent().filter((f) => typeof f.params.message === 'string')
+    const records = sent().filter((f) => Array.isArray(f.params.message))
+    assert.equal(texts.length, 1, 'text+voice 先发文本')
+    assert.equal(records.length, 1, '再发语音')
+    assert.equal(records[0].params.message[0].type, 'record')
+    const file = records[0].params.message[0].data.file
+    assert.match(file, /^base64:\/\//)
+    const silk = Buffer.from(file.slice('base64://'.length), 'base64')
+    assert.equal(isSilk(silk), true, 'record 段必须是 silk')
+    const pcm = await silkToPcm(new Uint8Array(silk))
+    assert.ok(pcm.byteLength >= 2 * 16000 * 0.1, `silk 能解回 PCM（${pcm.byteLength}B）`)
+    assert.equal(ttsCalls.length, 1)
+    assert.equal(ttsCalls[0].text.length <= 50, true, '语音文本走 maxReplyChars 钳制')
+  } finally {
+    setTtsService(undefined)
+  }
+})
+
+test('语音输出 voice 模式：只发 record 不发文本', { skip: FFMPEG_PATH ? false : 'venv ffmpeg 不在' }, async () => {
+  const cfg = rawCfg()
+  cfg.outputMode = 'voice'
+  cfg.ffmpegPath = FFMPEG_PATH
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({ config: cfg, prompts })
+  setTtsService(fakeTts([]))
+  try {
+    await impl.handleFrame(privFrame(10000, 8112, '你好'))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8112', { text: '你好呀' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    const texts = sent().filter((f) => typeof f.params.message === 'string')
+    const records = sent().filter((f) => Array.isArray(f.params.message))
+    assert.equal(texts.length, 0, 'voice 模式不发文本')
+    assert.equal(records.length, 1)
+  } finally {
+    setTtsService(undefined)
+  }
+})
+
+test('语音输出降级（红线 7）：TTS 未启用 → voice 模式显式补发文本 + 留痕', async () => {
   const cfg = rawCfg()
   cfg.outputMode = 'voice'
   const prompts = []
   const { impl, ctx, hub, sent } = await makeHarness({ config: cfg, prompts })
-  assert.equal(impl.status().voicePending, true)
-  assert.ok(ctx.logs.some((m) => m.includes('尚未实现')), `应留痕：${ctx.logs.join(' | ')}`)
-  await impl.handleFrame(privFrame(10000, 7002, '你好'))
+  setTtsService(undefined) // 确保无 TTS 服务
+  await impl.handleFrame(privFrame(10000, 8113, '你好'))
   await waitFor(() => prompts.length === 1)
-  driveGeneration(hub, 'sess-1', 'pet-qq-7002', { text: '答' })
-  await waitFor(() => sent().length === 1)
-  assert.equal(sent()[0].action, 'send_private_msg', '仍按文本发')
+  driveGeneration(hub, 'sess-1', 'pet-qq-8113', { text: '你好呀' })
+  await waitFor(() => impl.status().counters.replied === 1)
+  const texts = sent().filter((f) => typeof f.params.message === 'string')
+  const records = sent().filter((f) => Array.isArray(f.params.message))
+  assert.equal(records.length, 0, '无 TTS = 不该有语音')
+  assert.equal(texts.length, 1, '降级补发文本（红线 7）')
+  assert.ok(
+    ctx.logs.some((m) => m.includes('语音回复失败') && m.includes('降级')),
+    `应留痕：${ctx.logs.join(' | ')}`,
+  )
+})
+
+test('语音输出降级（红线 7）：TTS 合成中途抛错 → 补发文本，不吞错', { skip: FFMPEG_PATH ? false : 'venv ffmpeg 不在' }, async () => {
+  const cfg = rawCfg()
+  cfg.outputMode = 'voice'
+  cfg.ffmpegPath = FFMPEG_PATH
+  const prompts = []
+  const { impl, ctx, hub, sent } = await makeHarness({ config: cfg, prompts })
+  setTtsService({ synthesize: async () => { throw new Error('TTS 余额不足') } })
+  try {
+    await impl.handleFrame(privFrame(10000, 8114, '你好'))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8114', { text: '你好呀' })
+    await waitFor(() => impl.status().counters.replied === 1)
+    const texts = sent().filter((f) => typeof f.params.message === 'string')
+    const records = sent().filter((f) => Array.isArray(f.params.message))
+    assert.equal(records.length, 0)
+    assert.equal(texts.length, 1, '合成失败 = 显式降级补文本')
+    assert.ok(ctx.logs.some((m) => m.includes('TTS 余额不足')), `错误应留痕：${ctx.logs.join(' | ')}`)
+  } finally {
+    setTtsService(undefined)
+  }
+})
+
+test('语音输出错误分支不语音化：生成失败只发文本（§11.2 口径）', { skip: FFMPEG_PATH ? false : 'venv ffmpeg 不在' }, async () => {
+  const cfg = rawCfg()
+  cfg.outputMode = 'text+voice'
+  cfg.ffmpegPath = FFMPEG_PATH
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({ config: cfg, prompts })
+  setTtsService(fakeTts([]))
+  try {
+    await impl.handleFrame(privFrame(10000, 8115, '讲个笑话'))
+    await waitFor(() => prompts.length === 1)
+    driveGeneration(hub, 'sess-1', 'pet-qq-8115', { text: '', reason: 'error' })
+    await waitFor(() => impl.status().counters.failed === 1)
+    const texts = sent().filter((f) => typeof f.params.message === 'string')
+    const records = sent().filter((f) => Array.isArray(f.params.message))
+    assert.equal(records.length, 0, '错误分支不发语音')
+    assert.match(texts[0].params.message, /^生成失败：/)
+  } finally {
+    setTtsService(undefined)
+  }
+})
+
+test('主人待办重放带语音：忙线期间主人的语音消息不退化为空文本（D61 修复）', async () => {
+  const silk = await pcmToSilk(sinePcm(440, 0.4, 24000), 24000)
+  const prompts = []
+  const { impl, hub } = await makeHarness({ prompts, coreOpts: { sttChain: STT_RING } })
+  await withSttFetch(okStt('待办语音'), async (sttCalls) => {
+    // 第一条进回合（不收尾 = 忙线窗开着）
+    await impl.handleFrame(privFrame(10000, 8116, '第一条'))
+    await waitFor(() => prompts.length === 1)
+    // 第二条（语音）→ depth-1 待办
+    await impl.handleFrame(voicePrivFrame(10000, 8117, silk))
+    await waitFor(() => impl.status().gate.entries.length > 0)
+    assert.equal(prompts.length, 1)
+    // 第一条收尾 → 待办重放 → 语音照常转写进 prompt
+    driveGeneration(hub, 'sess-1', 'pet-qq-8116', { text: '答一' })
+    await waitFor(() => prompts.length === 2)
+    assert.equal(prompts[1].content[0].text, '【语音转写】待办语音')
+    assert.equal(sttCalls.length, 1)
+  })
 })
 
 /* ------------------------------------------------- row 装配 */

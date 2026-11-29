@@ -125,9 +125,20 @@ test('QQ 状态卡：10s 轮询 /pet/v1/qq/status 且带同源凭据；失败显
   assert.match(source, /qq-component-disabled/, '组件未启用（404）必须给出去处提示')
 })
 
-test('QQ 输出模式下拉：voice 选项禁用并标注 M5 后续刀（D60 范围裁定，红线 7）', () => {
+test('QQ 输出模式下拉：三模式全可用且标注自动降级（D61 语音链，红线 7）', () => {
   const qq = source.slice(source.indexOf('const OUTPUT_MODES'), source.indexOf('function QqConfigPage'))
   assert.match(qq, /id: 'text', label: '[^']*', disabled: false/, 'text 模式存在且可用')
-  assert.match(qq, /id: 'voice', label: '[^']*M5 后续刀[^']*', disabled: true/, 'voice 禁用 + 标注')
-  assert.match(qq, /id: 'text\+voice', label: '[^']*M5 后续刀[^']*', disabled: true/, 'text+voice 禁用 + 标注')
+  assert.match(qq, /id: 'voice', label: '[^']*语音失败自动补发文本[^']*', disabled: false/, 'voice 模式可用且标注失败自动补文本')
+  assert.match(qq, /id: 'text\+voice', label: '[^']*', disabled: false/, 'text+voice 模式可用')
+})
+
+test('QQ 语音链配置面（D61）：群语音转写上限 + ffmpeg 路径 + 降级文案', () => {
+  // 语音链字段散布在 OUTPUT_MODES 之后的 normalizeQqDraft / save / 表单里，整文件匹配
+  assert.match(source, /voicePerGroupPerMinute: num\(g\.voicePerGroupPerMinute, 3\)/, '草稿归一：群语音转写上限默认 3')
+  assert.match(source, /voicePerGroupPerMinute: clampNum\(base\.gate\.voicePerGroupPerMinute, 3, 1, 60\)/, '保存钳制：1..60')
+  assert.match(source, /单群每分钟语音转写上限/, '表单字段存在')
+  assert.match(source, /value: String\(base\.ffmpegPath \|\| ''\)\.trim\(\)/, '保存：ffmpegPath 落配置')
+  assert.match(source, /ffmpeg 路径（语音输出 silk 转码；留空 = 只查 PATH）/, 'ffmpeg 表单字段存在')
+  assert.match(source, /任何语音失败都会自动降级补发文本/, '降级口径写进页面文案（红线 7）')
+  assert.match(source, /voiceGroups\.length > 0 \? `群语音窗口：/, '状态卡展示群语音窗口（D21）')
 })

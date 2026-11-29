@@ -209,3 +209,92 @@ test('<untrusted> 包裹（memory.ts 复用）：群内他人消息进上下文�
   assert.match(wrapped, /帮我查天气/)
   assert.match(wrapped, /<\/untrusted>$/)
 })
+
+/* ------------------------------------------------- 语音（D61） */
+
+test('语音解析：record 段双形态（segment 数组 / CQ 码）→ voice 字段；纯语音 text 为空', () => {
+  const seg = parseOnebotFrame(frame({
+    message: [{ type: 'record', data: { file: 'base64://AAAA' } }],
+  }))
+  assert.equal(seg.kind, 'message')
+  assert.equal(seg.text, '')
+  assert.equal(seg.voice, 'base64://AAAA')
+
+  const cq = parseOnebotFrame(frame({
+    message: '[CQ:record,file=abc.silk]',
+  }))
+  assert.equal(cq.voice, 'abc.silk')
+  assert.equal(cq.text, '')
+
+  // 文本 + 语音混排：两字段都有（转写后以文本为主、voice 为辅）
+  const mixed = parseOnebotFrame(frame({
+    message: [{ type: 'text', data: { text: '听这个' } }, { type: 'record', data: { file: 'a.silk' } }],
+  }))
+  assert.equal(mixed.text, '听这个')
+  assert.equal(mixed.voice, 'a.silk')
+
+  const none = parseOnebotFrame(frame({ message: '纯文本' }))
+  assert.equal(none.voice, null)
+})
+
+function voiceMsg(patch = {}) {
+  // decide/commitVoice 吃的是 ParsedQqMessage（camelCase），不是裸 OneBot 帧
+  return {
+    kind: 'message', self: false, isGroup: true, messageId: '1001',
+    selfId: 888, senderId: 20001, groupId: 42,
+    text: '', voice: 'base64://AAAA', atMe: false,
+    ...patch,
+  }
+}
+
+test('群语音限频（D21）：voicePerGroupPerMinute=1 → 第二发（他人）voice-limit', () => {
+  const gate = new QqGate({
+    requireAt: false,
+    perGroupPerMinute: 6,
+    userCooldownSec: 60,
+    voicePerGroupPerMinute: 1,
+  }, () => 1000)
+  const opts = { isVoice: true }
+  assert.equal(gate.decide(voiceMsg({ senderId: 20001 }), 'group-other', 'qq-group:42', opts).reason, 'ok')
+  gate.commitVoice(voiceMsg({ senderId: 20001 }), 'group-other')
+  // 换人发：回复窗口没满，但语音窗口满了 → voice-limit（防 STT 成本攻击面）
+  assert.equal(gate.decide(voiceMsg({ senderId: 20002 }), 'group-other', 'qq-group:42', opts).reason, 'voice-limit')
+  // 文本消息不受语音窗口影响
+  const textMsg = { ...frame(), text: 'hello', voice: null, senderId: 20002 }
+  assert.equal(gate.decide(textMsg, 'group-other', 'qq-group:42').reason, 'ok')
+})
+
+test('群语音限频：owner 豁免；窗口滑动 60s 过期', () => {
+  let now = 1000
+  const gate = new QqGate({
+    requireAt: false,
+    perGroupPerMinute: 6,
+    userCooldownSec: 60,
+    voicePerGroupPerMinute: 1,
+  }, () => now)
+  const opts = { isVoice: true }
+  assert.equal(gate.decide(voiceMsg(), 'group-other', 'qq-group:42', opts).reason, 'ok')
+  gate.commitVoice(voiceMsg(), 'group-other')
+  assert.equal(gate.decide(voiceMsg({ senderId: 20002 }), 'group-other', 'qq-group:42', opts).reason, 'voice-limit')
+  // owner 语音不受限频（且不占窗口）
+  assert.equal(gate.decide(voiceMsg(), 'owner', 'qq-group:42', opts).reason, 'ok')
+  gate.commitVoice(voiceMsg(), 'owner')
+  assert.equal(gate.snapshot().voiceGroups.length, 1, 'owner 不占群语音窗口')
+  now += 61_000
+  assert.equal(gate.decide(voiceMsg({ senderId: 20002 }), 'group-other', 'qq-group:42', opts).reason, 'ok', '窗口过期后放行')
+})
+
+test('纯语音不算 empty-text：decide 放行进转写管线', () => {
+  const gate = new QqGate({ requireAt: false, perGroupPerMinute: 6, userCooldownSec: 60, voicePerGroupPerMinute: 3 }, () => 1000)
+  const empty = gate.decide({ ...frame(), text: '', voice: null, senderId: 20001 }, 'group-other', 'qq-group:42')
+  assert.equal(empty.reason, 'empty-text')
+  const voice = gate.decide({ ...frame(), text: '', voice: 'f.silk', senderId: 20001 }, 'group-other', 'qq-group:42', { isVoice: true })
+  assert.equal(voice.reason, 'ok')
+})
+
+test('snapshot 带 voiceGroups（/pet/v1/qq/status 闸门面）', () => {
+  const gate = new QqGate({ requireAt: false, perGroupPerMinute: 6, userCooldownSec: 60, voicePerGroupPerMinute: 3 }, () => 1000)
+  gate.commitVoice(voiceMsg(), 'group-other')
+  const snap = gate.snapshot()
+  assert.deepEqual(snap.voiceGroups, [{ groupId: 42, windowCount: 1 }])
+})

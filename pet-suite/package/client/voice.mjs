@@ -745,19 +745,20 @@ window.__ModuleLoader__.load({
         key: 'dsh-pet-suite#pet-suite-tts',
       }, TtsConfigPage))
 
-      // ── 插件配置页：QQ OneBot 传输（M5 第一刀 / D60）────────────────────
+      // ── 插件配置页：QQ OneBot 传输（M5 第一刀 / D60 + D61 语音链）─────────
       // 照 TtsConfigPage 同构：Plugins 页行配置槽，键 = <包名>#<row id>。
       // 顶部连接状态卡 10s 轮询 /pet/v1/qq/status（qq row QqServiceImpl.status：
       // 连接态 / 重连计数 / 收·回·丢·未绑档·失败计数 / 忙线与群窗口快照）；
       // 表单 = ws 地址、token（凭据名或明文）、管理员 QQ（owner 判定，§9.3）、
-      // D23 群闸门三数值 + @ 触发开关、输出模式（voice 本刀未实现 = option
-      // 禁用 + 标注，红线 7 不静默）、未绑档提示开关。
+      // D23 群闸门三数值 + @ 触发开关、D21 群语音转写上限、输出模式
+      //（text / voice / text+voice，语音失败自动降级补文本，红线 7）、
+      // ffmpeg 路径（语音输出转码）、未绑档提示开关。
       const QQ_STATUS_POLL_MS = 10_000
       const QQ_STATE_LABELS = { connected: '已连接', connecting: '连接中…', disconnected: '未连接', error: '出错' }
       const OUTPUT_MODES = [
-        { id: 'text', label: '文本回复（本刀已实现）', disabled: false },
-        { id: 'voice', label: '纯语音（M5 后续刀：silk 链未实现）', disabled: true },
-        { id: 'text+voice', label: '文本 + 语音（M5 后续刀：silk 链未实现）', disabled: true },
+        { id: 'text', label: '文本回复', disabled: false },
+        { id: 'voice', label: '纯语音（语音失败自动补发文本）', disabled: false },
+        { id: 'text+voice', label: '文本 + 语音（先文后语）', disabled: false },
       ]
 
       function normalizeQqDraft(value) {
@@ -780,8 +781,10 @@ window.__ModuleLoader__.load({
             perGroupPerMinute: num(g.perGroupPerMinute, 6),
             userCooldownSec: num(g.userCooldownSec, 60),
             maxReplyChars: num(g.maxReplyChars, 50),
+            voicePerGroupPerMinute: num(g.voicePerGroupPerMinute, 3),
           },
           outputMode: typeof v.outputMode === 'string' ? v.outputMode : 'text',
+          ffmpegPath: typeof v.ffmpegPath === 'string' ? v.ffmpegPath : '',
           unboundNotice: v.unboundNotice === true,
         }
       }
@@ -822,6 +825,7 @@ window.__ModuleLoader__.load({
         const counters = data.counters || {}
         const busyEntries = (data.gate?.entries || []).filter((e) => e.busy)
         const groups = data.gate?.groups || []
+        const voiceGroups = data.gate?.voiceGroups || []
         const stateColor = conn.state === 'connected'
           ? '#2e9e5b'
           : conn.state === 'error' ? 'var(--destructive, #d9534f)' : 'inherit'
@@ -844,10 +848,11 @@ window.__ModuleLoader__.load({
         h('div', { style: { fontSize: 12 } },
           `计数：收 ${counters.received ?? 0} · 回 ${counters.replied ?? 0} · 丢 ${counters.dropped ?? 0}`
           + ` · 未绑档 ${counters.unbound ?? 0} · 失败 ${counters.failed ?? 0}`),
-        busyEntries.length > 0 || groups.length > 0
+        busyEntries.length > 0 || groups.length > 0 || voiceGroups.length > 0
           ? h('div', { style: { fontSize: 11.5, opacity: 0.7 } },
-            busyEntries.length > 0 ? `忙线：${busyEntries.map((e) => e.key).join('、')}${groups.length > 0 ? '　' : ''}` : '',
-            groups.length > 0 ? `群窗口：${groups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '')
+            busyEntries.length > 0 ? `忙线：${busyEntries.map((e) => e.key).join('、')}${groups.length > 0 || voiceGroups.length > 0 ? '　' : ''}` : '',
+            groups.length > 0 ? `群窗口：${groups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '',
+            voiceGroups.length > 0 ? `群语音窗口：${voiceGroups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '')
           : null)
       }
 
@@ -857,7 +862,7 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         if (view === 'summary') {
-          return h('span', null, 'QQ（OneBot 11 正向 ws）：文本闭环 + D23 群闸门；未绑档静默丢弃（D22）')
+          return h('span', null, 'QQ（OneBot 11 正向 ws）：文本 + 语音（silk）闭环 + D23 群闸门；未绑档静默丢弃（D22）')
         }
         const saved = normalizeQqDraft(snapshot?.value)
         // adminQqs 在草稿里是逗号分隔文本（编辑面），保存时才解析回号码数组
@@ -894,8 +899,10 @@ window.__ModuleLoader__.load({
                 perGroupPerMinute: clampNum(base.gate.perGroupPerMinute, 6, 1, 60),
                 userCooldownSec: clampNum(base.gate.userCooldownSec, 60, 0, 3600),
                 maxReplyChars: clampNum(base.gate.maxReplyChars, 50, 10, 500),
+                voicePerGroupPerMinute: clampNum(base.gate.voicePerGroupPerMinute, 3, 1, 60),
               } },
               { op: 'set', path: ['outputMode'], value: outputMode },
+              { op: 'set', path: ['ffmpegPath'], value: String(base.ffmpegPath || '').trim() },
               { op: 'set', path: ['unboundNotice'], value: base.unboundNotice === true },
             ]
             const ok = await form.mutate(ops, snapshot?.revision)
@@ -922,7 +929,9 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
             '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。'
             + '群内默认仅 @ 触发；主人（管理员 QQ）不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。'
-            + '本刀只做文本：语音回复（silk）留 M5 后续刀。'),
+            + '语音：收到的语音消息经 silk 解码走「语音识别」链转写（群语音限频防成本攻击）；'
+            + '回复可合成语音（需「包含的组件」开启 tts 且语音合成链已配置，ffmpeg 用于 silk 转码）——'
+            + '任何语音失败都会自动降级补发文本，绝不静默（红线 7）。'),
           h(QqStatusCard),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
@@ -944,6 +953,7 @@ window.__ModuleLoader__.load({
               '群内仅 @ 机器人触发（关掉后群里所有文本都会接话，慎关）'),
             h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
               numberField('单群每分钟回复上限', base.gate.perGroupPerMinute, (v) => patchGate({ perGroupPerMinute: v }), { min: 1, max: 60 }),
+              numberField('单群每分钟语音转写上限', base.gate.voicePerGroupPerMinute, (v) => patchGate({ voicePerGroupPerMinute: v }), { min: 1, max: 60 }),
               numberField('同用户冷却（秒）', base.gate.userCooldownSec, (v) => patchGate({ userCooldownSec: v }), { min: 0, max: 3600 }),
               numberField('回复单条上限（字）', base.gate.maxReplyChars, (v) => patchGate({ maxReplyChars: v }), { min: 10, max: 500 }))),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -951,6 +961,8 @@ window.__ModuleLoader__.load({
               style: inputStyle, value: base.outputMode, disabled: !writable,
               onChange: (e) => patch({ outputMode: e.currentTarget.value }),
             }, OUTPUT_MODES.map((m) => h('option', { key: m.id, value: m.id, disabled: m.disabled, style: optionStyle }, m.label)))),
+            field('ffmpeg 路径（语音输出 silk 转码；留空 = 只查 PATH）',
+              textInput(base.ffmpegPath, (v) => patch({ ffmpegPath: v }), { placeholder: '如 C:/path/ffmpeg.exe（也可装进 PATH）', spellCheck: false, disabled: !writable })),
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.unboundNotice, disabled: !writable, onChange: (e) => patch({ unboundNotice: e.target.checked }) }),
               '主人私聊入口未绑档时回复提示（群内始终静默）')),

@@ -1218,4 +1218,27 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **待真机（§17-35）**：NotRainMeow 实机部署后的握手/事件形状/真实群闸门/管理员真号/额度恢复后的成功回复；反向 ws 服务端形态待裁定。
 
+## D61（2026-11-29，插件侧，M5 第二刀）：QQ 语音链（silk 双向）
+
+**范围**：D13 转码链第②位做实（silk-wasm 3.7.1 纯 Node wasm，零原生编译）+ D21 语音输入 + §11.2 语音输出。官方 Bot 传输 / QQ 文本命令解析仍留后续刀。
+
+**改动面（插件 `pet-suite/package`）**：
+
+- **`src/silk.ts`（新）**：`pcmToSilk` / `silkToPcm`（非 silk 显式报错含 §17-26 提示）/ `silkDurationMs`；`resampleLinear`（DataView Int16 线性插值，silk 24k → STT 16k）；`encodeWavPcm16`（44 字节头，`out.set` 防 spread 爆栈）；`silkToSttWav`（输入方向一步式）；`resolveFfmpeg`（显式配置 → PATH 扫描 → null 显式报错；本机用 `.venv` 内嵌 imageio-ffmpeg，零系统安装）；`mp3ToPcm16k`（spawn 禁 shell、管道 stdio、30s 超时、200MB PCM 上限、stderr 摘要进错误）；`mp3ToSilk`（输出方向一步式，16k 编码）。常量 `SILK_DEFAULT_RATE=24_000`（silk 无采样率头，按 QQ 惯例）。
+- **`src/qq-gate.ts`**：`ParsedQqMessage.voice`（首个 record 段 file，segment/CQ 双形态）；`decide({isVoice})` 纯语音不算 empty-text、群语音独立限频窗口 `voicePerGroupPerMinute`（出厂 3，owner 豁免，voice-limit）；`commitVoice`；`snapshot().voiceGroups`。
+- **`src/qq.ts`**：handleFrame 重排 = decide（含 isVoice）→ resolve → **幂等检查先行**（重放不重复转写/计次）→ 转写（`transcribeVoice`：sttChain 空显式报错、D22 档级 stt 闸门与 `/pet/v1/stt` 同款、`loadVoiceBytes` 三形态 + 10MB 上限、`voiceBytesToWav` silk/16k-WAV-passthrough/重采样/ffmpeg 兜底四路、60s 超时、成功才 commit 频次、空转写显式报错）→「【语音转写】」前缀进 prompt；转写失败 owner 显式报错 / 群静默丢。deliver：`outputMode` 三态实装（`sendVoiceReply` = TTS 按 slotId 映射 → mp3ToSilk → `base64://` record；**任何失败显式降级补文本**，错误分支不语音化）；`buildFrameFromPending` 修复丢 record/@ 段（主人语音待办重放不再退化）。syncTransport warn 改如实口径（ffmpeg 缺失 = 语音必降级，开局说清）。
+- **`src/qq-onebot.ts`**：`sendPrivateRecord` / `sendGroupRecord`（record 段薄方法）。
+- **客户端 `client/voice.mjs`**：输出模式三档全启用（标注降级口径）；新增「单群每分钟语音转写上限」「ffmpeg 路径（留空只查 PATH）」；状态卡加群语音窗口；页面文案写死「任何语音失败都会自动降级补发文本」。
+- **测试资产**：`test/fixtures/onebot-mock.mjs` 增 `voice private/group <uid> <silk文件>` 注入（群语音自动带 @）与 record 回执落地 %TEMP%（silk 头校验）；`scripts/make-voice-sample.mjs`（新，工作区仓）= SAPI 中文合成 → ffmpeg 24k → silk 编码 + 往返自证。
+
+**单测**：`node --test pet-suite/test/` **211/211**（D60 基线 191 + 语音 20：真 silk-wasm 往返 / 真 ffmpeg 转码 / 假 STT fetch / 假 TTS 注入 / D22 stt 闸门两态 / 幂等重放零重复转写 / 群语音限频 / owner 豁免 / 待办重放带语音 / text+voice·voice·降级三路径 / 错误分支不语音化）。`npx tsc -p .` 全绿。
+
+**活宿主 E2E（2026-11-29，whale host + onebot-mock）**：
+
+- **语音输入全链实证**：`voice private 10000 voice-sample.silk`（SAPI「你好鲸鱼娘，请报告一下今天的天气」→ 24k silk 16KB）→ 插件 silk 解码 → funasr-local 转写 → 会话落「**【语音转写】你好，金鱼娘（ASR 同音），请报告一下今天的天气。**」（D22 stt 闸门通过、频次 commit）；生成侧 ACCOUNT_QUOTA（已知外部条件）→ 180s 看门狗 + turn/error 两形态**显式错误文本回复**（红线 7），错误分支不语音化（零 record 回执）。
+- **闸门序实证**：群语音无 @ → `at-required` 丢（先于一切成本）；带 @ 未绑档（qq-group）→ D22 静默丢 + `unbound` 计数（**转写前拦截，零 STT 出网**）。
+- **真浏览器**：QQ 配置页新字段渲染（转写上限 3 / ffmpeg 路径回显 patch 值 / 三模式全启用 / 状态卡「已连接」）；保存往返 3→5→patch 落盘→热更新→回 3，状态「已保存（传输即热重连，闸门参数即时生效）」。
+
+**待办（§17-26 / §17-35）**：真机 NotRainMeow 语音形态对比（silk 原始 vs 已解码 / record file 形态 / silk 采样率）；TTS 链配好后 record 路径活宿主验证（当前额度 + 无 TTS 凭据，单测真 ffmpeg 全覆盖）。
+
 ### （待续）

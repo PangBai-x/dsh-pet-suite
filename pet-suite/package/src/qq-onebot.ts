@@ -229,4 +229,20 @@ export class OnebotTransport {
   async sendGroupText(groupId: number, text: string): Promise<void> {
     await this.sendAction('send_group_msg', { group_id: groupId, message: text })
   }
+
+  /**
+   * 发语音消息（D61）：record segment，`file` 支持 `base64://…` / `file:///…`
+   * （OneBot 11 record 段标准形态；协议端是否再转码由其自身能力决定，D13 第①位）。
+   */
+  async sendPrivateRecord(userId: number, file: string): Promise<void> {
+    await this.sendAction('send_private_msg', {
+      user_id: userId,
+      message_type: 'private',
+      message: [{ type: 'record', data: { file } }],
+    })
+  }
+
+  async sendGroupRecord(groupId: number, file: string): Promise<void> {
+    await this.sendAction('send_group_msg', { group_id: groupId, message: [{ type: 'record', data: { file } }] })
+  }
 }

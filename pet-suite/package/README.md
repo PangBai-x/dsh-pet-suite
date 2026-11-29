@@ -7,7 +7,14 @@
 **qq 子行已落地第一刀（M5 / D60）：OneBot 11 文本闭环**——正向 ws 客户端连 NotRainMeow 类
 协议端、D23 群闸门（@ 触发 / 冷却 / 单群窗口 / 忙线 owner 待办）、D22 未绑档静默丢、
 群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 行配置页
-（`dsh-pet-suite#pet-suite-qq`）；语音链（silk）/ 官方 Bot 传输 / 命令解析留 M5 后续刀。
+（`dsh-pet-suite#pet-suite-qq`）。
+**第二刀（M5 / D61）：QQ 语音链（silk）**——silk-wasm 双向（24k 惯例→16k 重采样）+
+ffmpeg 管道（`ffmpegPath` 显式→PATH，零系统安装可用 .venv 内嵌 imageio-ffmpeg）；
+语音输入 = record 段（base64:// / file:/// / http(s)://）→ silk→16k WAV → 复用 core
+`sttChain`（D22 档级闸门与 `/pet/v1/stt` 同口径，群语音限频 `voicePerGroupPerMinute`
+防成本攻击面）→「【语音转写】」进会话；语音输出 = 回复 → TTS（slotId 档映射）→ mp3 →
+ffmpeg → silk → record 段（text+voice 先文后语 / voice 纯语音），**任何语音失败显式
+降级补发文本**（红线 7）。官方 Bot 传输 / 命令解析留 M5 后续刀。
 live 仍为显式"未实现"桩（M6）。
 
 设计权威：[docs/DSH原生人格与多通道-设计稿-v1.0.md](../../docs/DSH原生人格与多通道-设计稿-v1.0.md)；

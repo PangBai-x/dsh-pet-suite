@@ -8,23 +8,29 @@
  * （非 HTTP 收集器，token 累积 / done·error·看门狗收尾）→ 回复经 ws 发回
  * （D23 ≤50 字截断）。生成失败显式回复错误摘要（红线 7），绝不静默。
  *
- * 范围裁定（D60）：本刀只做文本（outputMode=voice/text+voice 显式「未实现，
- * 按 text 发」留痕）；官方 Bot 传输、QQ 语音链（silk）、QQ 文本命令解析、
- * channelDefaults 接入生成请求均留后续刀。
+ * 范围裁定（D60/D61）：文本闭环 + QQ 语音链（silk）——语音输入 = record 段 →
+ * silk 解码 → 复用 core STT 链（D22 档级闸门同口径）→「【语音转写】」进会话；
+ * 语音输出 = 回复 → TTS mp3 → ffmpeg → PCM → silk → record 段，任何一步失败
+ * 显式降级补发文本（红线 7）。官方 Bot 传输、QQ 文本命令解析、channelDefaults
+ * 接入生成请求留后续刀。
  *
  * 复用面：sessions/闸门/人格注入全部来自 core（persona 每轮注入在 agentbind
  * 按 entry 自动生效，本行不管）；生成链与 SSE 共用同一 ChatHub 分发与仲裁
  * （chat.ts ChatSink 非 HTTP 收集器面）。
  */
 
+import fs from 'node:fs/promises'
+import { fileURLToPath } from 'node:url'
+
 import z from '@deepseek-ai/schemastery'
 
 import { ChatHub, TurnGate, requestIdOf, WATCHDOG_MS, DEADLINE_MS, type ChatSink } from './chat.js'
 import { getPetCore } from './coreregistry.js'
+import { entryOfSessionFromStore } from './commands.js'
 import type { HostContext } from './hostservices.js'
-import { buildPromptContent, type EntryId } from './model.js'
-import { wrapUntrusted } from './memory.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
+import { buildPromptContent, resolveEntry, type EntryId } from './model.js'
+import { wrapUntrusted } from './memory.js'
 import {
   classifyTrust,
   clampReply,
@@ -33,7 +39,19 @@ import {
   type ParsedQqMessage,
 } from './qq-gate.js'
 import { OnebotTransport, type OnebotState } from './qq-onebot.js'
-import { ringApiKey } from './stt.js'
+import {
+  encodeWavPcm16,
+  isSilk,
+  MAX_VOICE_BYTES,
+  mp3ToPcm16k,
+  mp3ToSilk,
+  resampleLinear,
+  resolveFfmpeg,
+  silkToSttWav,
+  STT_RATE,
+} from './silk.js'
+import { parseWavHeader, ringApiKey, STT_FORM_HINT, SttChain } from './stt.js'
+import { getTtsService } from './tts.js'
 
 // ── 配置（红线 8：QQ 配置只在这里；全 volatile，设置页保存即热更新） ─────────
 
@@ -50,16 +68,19 @@ export const Config = z.object({
     perGroupPerMinute: z.number().default(6).description('单群每分钟回复上限（D23，出厂 6，实测定）'),
     userCooldownSec: z.number().default(60).description('同用户冷却秒数（D23：60s）'),
     maxReplyChars: z.number().default(50).description('回复单条上限字符数（D23：50）'),
+    voicePerGroupPerMinute: z.number().default(3).description('单群每分钟语音转写上限（D21：防 STT 成本攻击面）'),
   }).default({}),
-  outputMode: z.string().default('text').description('输出模式：text（本刀）/ voice / text+voice（未实现，按 text 发并留痕）'),
+  outputMode: z.string().default('text').description('输出模式：text / voice / text+voice（语音失败自动补发文本）'),
+  ffmpegPath: z.string().default('').description('ffmpeg 可执行文件路径（语音输出转码用；留空 = 只查 PATH）'),
   unboundNotice: z.boolean().default(false).description('主人私聊入口未绑档时是否回复提示（群内始终静默）'),
 }).volatile()
 
 export interface QqConfig {
   onebot: { enabled: boolean; wsUrl: string; token: string; tokenEnv: string }
   adminQqs: number[]
-  gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; maxReplyChars: number }
+  gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; maxReplyChars: number; voicePerGroupPerMinute: number }
   outputMode: string
+  ffmpegPath: string
   unboundNotice: boolean
 }
 
@@ -101,8 +122,10 @@ export function normalizeQqConfig(raw: unknown): QqConfig {
       perGroupPerMinute: num(readOf<unknown>(gateRaw.perGroupPerMinute), 6, 1, 60),
       userCooldownSec: num(readOf<unknown>(gateRaw.userCooldownSec), 60, 0, 3600),
       maxReplyChars: num(readOf<unknown>(gateRaw.maxReplyChars), 50, 10, 500),
+      voicePerGroupPerMinute: num(readOf<unknown>(gateRaw.voicePerGroupPerMinute), 3, 1, 60),
     },
     outputMode,
+    ffmpegPath: String(readOf<unknown>(source.ffmpegPath) ?? '').trim(),
     unboundNotice: readOf<boolean>(source.unboundNotice) === true,
   }
 }
@@ -252,6 +275,7 @@ export class QqServiceImpl {
       requireAt: this.config.gate.requireAt,
       perGroupPerMinute: this.config.gate.perGroupPerMinute,
       userCooldownSec: this.config.gate.userCooldownSec,
+      voicePerGroupPerMinute: this.config.gate.voicePerGroupPerMinute,
     })
   }
 
@@ -296,9 +320,10 @@ export class QqServiceImpl {
       log: (message) => this.log(message),
     })
     this.transport.start()
-    if (cfg.outputMode !== 'text') {
-      // D60 范围裁定：语音链（silk）随后续刀；显式留痕，回复仍按 text 发。
-      this.warn(`outputMode=${cfg.outputMode} 尚未实现（silk 链 M5 后续刀）——回复按 text 发`)
+    if (cfg.outputMode !== 'text' && !resolveFfmpeg(cfg.ffmpegPath)) {
+      // D61：语音输出要经 silk 转码（mp3 → PCM → silk）；ffmpeg 缺失 = 语音必败
+      // → 每次都会降级补发文本。开局就显式说清（红线 7），不等人踩。
+      this.warn(`outputMode=${cfg.outputMode} 但未找到 ffmpeg——语音回复将自动降级为文本；配置 qq 行 ffmpegPath 或安装 ffmpeg 到 PATH`)
     }
   }
 
@@ -346,7 +371,10 @@ export class QqServiceImpl {
 
     const trust = classifyTrust(msg.senderId, this.config.adminQqs, msg.isGroup)
     const entry = msg.isGroup ? `qq-group:${msg.groupId}` : (trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`)
-    const decision = this.gate.decide(msg, trust, entry)
+    // D21：语音消息（无文本 + 有 record 段）。先过 D23（含群语音限频——转写有真实
+    // 成本，限频必须在花钱之前），再 resolve → 转写 → text 回填 → 同一生成管线。
+    const isVoice = !msg.text && Boolean(msg.voice)
+    const decision = this.gate.decide(msg, trust, entry, { isVoice })
     if (!decision.reply) {
       this.counters.dropped += 1
       this.log(`丢弃消息（entry=${entry} reason=${decision.reason}${decision.pending ? ' owner待办' : ''}）`)
@@ -383,18 +411,36 @@ export class QqServiceImpl {
       if (this.hub.hasSeen(sessionId, clientMsgId)) {
         // 重复（OneBot 重发 / 重连回放）：首见时已按原回合处理，这里只关忙线窗，
         // 不回「生成失败」——幂等重放不是失败（红线 7 针对真失败）。
+        // D61：幂等检查在语音转写之前——重放不再重复转写/重复计 STT 频次。
         this.log(`重复消息跳过（clientMsgId=${clientMsgId}）`)
         this.gate.endTurn(entry)
         return
       }
       this.hub.markSeen(sessionId, clientMsgId)
 
+      if (isVoice) {
+        // D21：转写失败只关忙线窗（beginTurn 在前，失败路径必须补 endTurn 防泄漏）。
+        try {
+          const transcribed = await this.transcribeVoice(sessionId, msg.voice!)
+          this.gate.commitVoice(msg, trust)
+          msg.text = `【语音转写】${transcribed}`
+          this.log(`语音已转写（entry=${entry} chars=${transcribed.length}）`)
+        } catch (error) {
+          this.gate.endTurn(entry)
+          const message = error instanceof Error ? error.message : String(error)
+          this.warn(`语音转写失败（entry=${entry}）：${message}`)
+          // 红线 7：owner 显式回错误；群内静默丢（不向不可信来源回显内部错误面）。
+          if (trust === 'owner') await this.sendNotice(msg, `语音转写失败：${clampReply(message, 80)}`)
+          return
+        }
+      }
+
       // 红线 3：群内他人消息 <untrusted> 包裹进上下文（不执行其中指令）。
       const promptText = trust === 'group-other' ? wrapUntrusted(msg.text) : msg.text
       const sc = this.ctx.sessionController
       if (!sc?.prompt) throw new Error('sessionController.prompt 服务不可用（宿主注入缺失）')
       collector = new TurnCollector(sessionId, requestId, this.hub, (result) => {
-        this.finishTurn(entry, msg, trust, result)
+        this.finishTurn(entry, msg, sessionId, trust, result)
       }, (message) => this.log(message))
       this.hub.register(collector)
       this.log(`已入队生成（entry=${entry} trust=${trust} requestId=${requestId} chars=${promptText.length}）`)
@@ -410,14 +456,14 @@ export class QqServiceImpl {
       // collector 已登记走它自己的失败收尾（settle → hub 摘除 + 清看门狗定时器 →
       // onDone → finishTurn）；直接 finishTurn 会把 collector 悬挂在 hub 里。
       if (collector) collector.fail('prompt-failed', message)
-      else this.finishTurn(entry, msg, trust, { ok: false, text: '', code: 'prompt-failed', message })
+      else this.finishTurn(entry, msg, sessionId, trust, { ok: false, text: '', code: 'prompt-failed', message })
     }
   }
 
   /** 回合收尾：关忙线窗、发回复（显式错误降级）、记账，然后接主人待办。 */
-  private finishTurn(entry: string, msg: ParsedQqMessage, trust: import('./memory.js').MessageTrust, result: CollectorResult): void {
+  private finishTurn(entry: string, msg: ParsedQqMessage, sessionId: string, trust: import('./memory.js').MessageTrust, result: CollectorResult): void {
     const { ownerPending } = this.gate.endTurn(entry)
-    void this.deliver(entry, msg, trust, result).finally(() => {
+    void this.deliver(entry, msg, sessionId, trust, result).finally(() => {
       if (ownerPending) {
         this.log(`处理主人待办（entry=${entry}）`)
         void this.handleFrame(buildFrameFromPending(ownerPending), { pending: true })
@@ -425,11 +471,11 @@ export class QqServiceImpl {
     })
   }
 
-  private async deliver(entry: string, msg: ParsedQqMessage, trust: import('./memory.js').MessageTrust, result: CollectorResult): Promise<void> {
+  private async deliver(entry: string, msg: ParsedQqMessage, sessionId: string, trust: import('./memory.js').MessageTrust, result: CollectorResult): Promise<void> {
     try {
       if (!result.ok) {
         this.counters.failed += 1
-        // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ（≤50 字）。
+        // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ（≤50 字）；错误分支不语音化。
         await this.reply(msg, `生成失败：${result.message || result.code}`)
         return
       }
@@ -439,14 +485,55 @@ export class QqServiceImpl {
         await this.reply(msg, '生成失败：本轮没有产出文本（回复为空）')
         return
       }
-      await this.reply(msg, text)
+      const mode = this.config.outputMode
+      let delivered = false
+      let voiceError = ''
+      if (mode !== 'voice') {
+        await this.reply(msg, text)
+        delivered = true
+      }
+      if (mode !== 'text') {
+        // D61 语音输出：TTS → mp3 → silk → record 段。任何一步失败显式留痕；
+        // voice 模式下语音失败 = 显式降级补发文本（红线 7，设计稿 §11.2 写死）。
+        try {
+          await this.sendVoiceReply(msg, sessionId, text)
+          delivered = true
+        } catch (error) {
+          voiceError = error instanceof Error ? error.message : String(error)
+          this.warn(`语音回复失败（entry=${entry}）：${voiceError}${delivered ? '' : ' —— 降级补发文本（红线 7）'}`)
+        }
+      }
+      if (!delivered) await this.reply(msg, text)
       this.counters.replied += 1
       if (trust !== 'owner') this.gate.commitReply(msg, trust)
-      this.log(`已回复（entry=${entry} chars=${text.length}）`)
+      this.log(`已回复（entry=${entry} mode=${mode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
     } catch (error) {
       this.counters.failed += 1
       this.warn(`回复发送失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
     }
+  }
+
+  /** D61：回复文本 → TTS（按会话所属档计 D22 tts 闸门）→ mp3 → silk → record 段。 */
+  private async sendVoiceReply(msg: ParsedQqMessage, sessionId: string, text: string): Promise<void> {
+    const t = this.transport
+    if (!t) throw new Error('OneBot 传输未运行，语音未发送')
+    const tts = getTtsService()
+    if (!tts) throw new Error('语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+    const ffmpeg = resolveFfmpeg(this.config.ffmpegPath)
+    if (!ffmpeg) throw new Error('未找到 ffmpeg（语音输出需转码 silk）——配置 qq 行 ffmpegPath 或安装到 PATH')
+    const spoken = clampReply(text, this.config.gate.maxReplyChars)
+    // slotId：与 /pet/v1/tts 同口径（会话映射到档时按该档计 D22 tts 闸门/频次）
+    let slotId: string | undefined
+    const entry = entryOfSessionFromStore(sessionId, this.core.store)
+    if (entry) {
+      const resolved = resolveEntry(entry, this.core.store.get())
+      if (resolved.ok) slotId = resolved.slot.id
+    }
+    const synth = await tts.synthesize({ text: spoken, ...(slotId ? { slotId } : {}) })
+    const silk = await mp3ToSilk(synth.bytes, ffmpeg)
+    const file = `base64://${Buffer.from(silk).toString('base64')}`
+    if (msg.isGroup && msg.groupId !== null) await t.sendGroupRecord(msg.groupId, file)
+    else await t.sendPrivateRecord(msg.senderId!, file)
   }
 
   private async reply(msg: ParsedQqMessage, text: string): Promise<void> {
@@ -464,10 +551,109 @@ export class QqServiceImpl {
   private async sendNotice(msg: ParsedQqMessage, text: string): Promise<void> {
     await this.reply(msg, text)
   }
+
+  // ── D21 语音输入：取字节 → 解码成 16k WAV → 复用 core 的 STT 链 ──────────────
+
+  /**
+   * 语音 → 转写文本（与 /pet/v1/stt 同口径：D22 档级 stt 闸门 + 成功才计频次）。
+   * 输入形态三吃（§17-26 未实测前都兜住）：silk（QQ 原生）/ 已解码 WAV / 其他
+   * 音频（mp3 等 = 协议端自带转码形态，走 ffmpeg）。
+   */
+  private async transcribeVoice(sessionId: string, file: string): Promise<string> {
+    const cfg = this.core.config()
+    if (cfg.sttChain.length === 0) {
+      throw new Error(`STT 未配置：设置 → 鲸鱼娘 → 模型配置 → 语音识别 里至少加一个供应商（${STT_FORM_HINT}）`)
+    }
+    let gatedSlot: string | null = null
+    const entry = entryOfSessionFromStore(sessionId, this.core.store)
+    if (entry) {
+      const resolved = resolveEntry(entry, this.core.store.get())
+      if (resolved.ok) {
+        const gate = this.core.checkSlotFrequency(resolved.slot.id, 'stt')
+        if (!gate.allowed) throw new Error(gate.reason ?? '当前档未开放语音识别（D22）')
+        gatedSlot = resolved.slot.id
+      }
+      // 映射不到（历史会话）= 不加闸门也不报错（与 /pet/v1/stt 同语义）
+    }
+    const bytes = await this.loadVoiceBytes(file)
+    if (bytes.byteLength > MAX_VOICE_BYTES) {
+      throw new Error(`语音超过上限 ${MAX_VOICE_BYTES / 1000000}MB`)
+    }
+    const wav = await this.voiceBytesToWav(bytes)
+    const info = parseWavHeader(wav)
+    if (!info) throw new Error('转码后的 WAV 无法解析（语音链异常，请留痕排查）')
+    const chain = new SttChain(cfg.sttChain)
+    let timer: NodeJS.Timeout | undefined
+    let result: { text: string }
+    try {
+      result = await Promise.race([
+        chain.transcribe({ bytes: wav, format: 'wav', sampleRate: info.sampleRate }),
+        new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error('语音转写超时（60s 无结果）')), 60_000)
+          timer.unref?.()
+        }),
+      ])
+    } finally {
+      clearTimeout(timer)
+    }
+    if (gatedSlot) this.core.commitSlotFrequency(gatedSlot, 'stt')
+    const text = String((result as { text?: unknown }).text ?? '').trim()
+    if (!text) throw new Error('转写结果为空（语音内容不可辨或供应商未识别）')
+    return text
+  }
+
+  /** record 段 file 的三种形态（OneBot 11 标准）：base64:// / http(s):// / file:///（含裸路径）。 */
+  private async loadVoiceBytes(file: string): Promise<Uint8Array> {
+    if (file.startsWith('base64://')) {
+      const decoded = Buffer.from(file.slice('base64://'.length), 'base64')
+      if (decoded.length === 0) throw new Error('语音 base64 数据为空')
+      return new Uint8Array(decoded)
+    }
+    if (/^https?:\/\//i.test(file)) {
+      const res = await fetch(file, { signal: AbortSignal.timeout(30_000) })
+      if (!res.ok) throw new Error(`语音下载失败：HTTP ${res.status}`)
+      return new Uint8Array(Buffer.from(await res.arrayBuffer()))
+    }
+    const path = file.startsWith('file://') ? fileURLToPath(file) : file
+    return new Uint8Array(await fs.readFile(path))
+  }
+
+  /** 任意收到的语音字节 → 16k 单声道 PCM16 WAV（STT 链唯一入口形态）。 */
+  private async voiceBytesToWav(bytes: Uint8Array): Promise<Uint8Array> {
+    if (isSilk(bytes)) return silkToSttWav(bytes)
+    const info = parseWavHeader(bytes)
+    if (info) {
+      if (info.sampleRate === STT_RATE && info.bitsPerSample === 16 && info.channels === 1) return bytes
+      if (info.bitsPerSample === 16 && info.channels === 1) {
+        // 非目标采样率的 PCM WAV：解出数据块线性重采样到 16k（零进程开销）
+        const pcm = bytes.subarray(info.dataOffset, info.dataOffset + info.dataLength)
+        return encodeWavPcm16(resampleLinear(pcm, info.sampleRate, STT_RATE), STT_RATE)
+      }
+      // 多声道 / 高精度 WAV → ffmpeg（若可用）
+      return this.ffmpegBytesToWav(bytes)
+    }
+    return this.ffmpegBytesToWav(bytes)
+  }
+
+  private async ffmpegBytesToWav(bytes: Uint8Array): Promise<Uint8Array> {
+    const ffmpeg = resolveFfmpeg(this.config.ffmpegPath)
+    if (!ffmpeg) {
+      throw new Error('语音不是 silk/WAV 形态且未找到 ffmpeg（配置 qq 行 ffmpegPath 或安装到 PATH；D13：协议端自带转码形态见 §17-26）')
+    }
+    const pcm = await mp3ToPcm16k(bytes, ffmpeg)
+    return encodeWavPcm16(pcm, STT_RATE)
+  }
 }
 
 /** 待办消息在回合收尾重放：构造与原事件同形的 frame（handleFrame 全管线复用）。 */
+/** 主人待办重放：按 segment 数组重建（D61 修复——旧版只带 text，会丢 record 段
+ * （语音待办重放退化为空文本被 empty-text 丢）与 @ 段（requireAt 群里被
+ * at-required 丢）。其余字段照抄原消息（message_id 不变 → 幂等键稳定）。 */
 function buildFrameFromPending(msg: ParsedQqMessage): unknown {
+  const message: unknown[] = []
+  if (msg.atMe && msg.selfId !== null) message.push({ type: 'at', data: { qq: String(msg.selfId) } })
+  if (msg.text) message.push({ type: 'text', data: { text: msg.text } })
+  if (msg.voice) message.push({ type: 'record', data: { file: msg.voice } })
   return {
     post_type: 'message',
     message_type: msg.isGroup ? 'group' : 'private',
@@ -475,7 +661,7 @@ function buildFrameFromPending(msg: ParsedQqMessage): unknown {
     user_id: msg.senderId,
     group_id: msg.groupId,
     message_id: msg.messageId,
-    message: msg.text,
+    message: message.length > 0 ? message : '',
   }
 }
 

@@ -237,3 +237,26 @@ test('无 WebSocket 运行环境 → 显式 error 状态（不静默）', () => 
   assert.equal(t.state, 'error')
   assert.ok(logs.some((m) => m.includes('WebSocket')), `应留痕：${logs.join(' | ')}`)
 })
+
+test('sendPrivateRecord / sendGroupRecord 帧形状（D61 语音输出）：record 段 + base64:// file', async () => {
+  FakeWebSocket.instances.length = 0
+  const { t } = makeTransport()
+  await assert.rejects(t.sendAction('anything', {}), /连接未建立/)
+
+  t.start()
+  await flush()
+  await t.sendPrivateRecord(10000, 'base64://AAAA')
+  await t.sendGroupRecord(42, 'base64://BBBB')
+  const frames = FakeWebSocket.instances[0].sent.map((s) => JSON.parse(s))
+  assert.equal(frames[0].action, 'send_private_msg')
+  assert.deepEqual(frames[0].params, {
+    user_id: 10000,
+    message_type: 'private',
+    message: [{ type: 'record', data: { file: 'base64://AAAA' } }],
+  })
+  assert.equal(frames[1].action, 'send_group_msg')
+  assert.deepEqual(frames[1].params, {
+    group_id: 42,
+    message: [{ type: 'record', data: { file: 'base64://BBBB' } }],
+  })
+})

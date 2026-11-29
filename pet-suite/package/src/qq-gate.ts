@@ -23,10 +23,12 @@ export interface ParsedQqMessage {
   selfId: number | null
   senderId: number | null
   groupId: number | null
-  /** 纯文本正文（CQ 码剥离 / segment 拼接）。 */
+  /** 纯文本正文（CQ 码剥离 / segment 拼接）；纯语音消息为空串。 */
   text: string
   /** 群内 @ 了机器人（@全体成员不算，宁勿误）。 */
   atMe: boolean
+  /** 语音消息（D61）：首个 record 段的 data.file（base64:// / file:/// / http(s)）。 */
+  voice: string | null
 }
 
 export interface ParsedQqMeta {
@@ -85,6 +87,13 @@ function atTargets(segments: readonly CqSegment[]): string[] {
     .filter(Boolean)
 }
 
+function firstRecordFile(segments: readonly CqSegment[]): string | null {
+  const hit = segments.find((s) => s.type === 'record')
+  if (!hit) return null
+  const file = hit.data.file
+  return typeof file === 'string' && file ? file : null
+}
+
 /** 解析一条 OneBot 11 ws 帧；非消息/心跳帧归 `other`。 */
 export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
   if (!frame || typeof frame !== 'object') return { kind: 'other' }
@@ -118,6 +127,7 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
     groupId,
     text,
     atMe,
+    voice: firstRecordFile(segments),
   }
 }
 
@@ -141,6 +151,8 @@ export interface QqGateParams {
   perGroupPerMinute: number
   /** 同用户冷却秒数（D23：60s）。 */
   userCooldownSec: number
+  /** 单群每分钟语音转写上限（D21：防 STT 成本攻击面，出厂 3）。 */
+  voicePerGroupPerMinute: number
 }
 
 export type GateReason =
@@ -148,6 +160,7 @@ export type GateReason =
   | 'at-required'
   | 'user-cooldown'
   | 'group-limit'
+  | 'voice-limit'
   | 'busy'
   | 'empty-text'
 
@@ -166,6 +179,8 @@ interface BusyWindow {
 /** 每入口一份的节流与忙线状态（QQ row 持有实例，测试注入 clock）。 */
 export class QqGate {
   private readonly windows = new Map<number, number[]>()
+  /** 群语音转写窗口（D21：与回复窗口分开计，防 STT 成本攻击面）。 */
+  private readonly voiceWindows = new Map<number, number[]>()
   private readonly userLast = new Map<number, number>()
   private readonly busy = new Map<string, BusyWindow>()
 
@@ -175,8 +190,8 @@ export class QqGate {
   ) {}
 
   /** 判定该消息是否接话。唯一副作用：忙线窗口内主人的待办登记（depth-1）。 */
-  decide(msg: ParsedQqMessage, trust: MessageTrust, entryKey: string): GateDecision {
-    if (!msg.text) return { reply: false, reason: 'empty-text', pending: false }
+  decide(msg: ParsedQqMessage, trust: MessageTrust, entryKey: string, opts: { isVoice?: boolean } = {}): GateDecision {
+    if (!msg.text && !msg.voice) return { reply: false, reason: 'empty-text', pending: false }
     if (msg.isGroup && this.params.requireAt && !msg.atMe) {
       return { reply: false, reason: 'at-required', pending: false }
     }
@@ -194,11 +209,19 @@ export class QqGate {
       if (last !== undefined && this.clock() - last < this.params.userCooldownSec * 1000) {
         return { reply: false, reason: 'user-cooldown', pending: false }
       }
-      const stamps = this.windows.get(msg.groupId ?? -1) ?? []
       const now = this.clock()
+      const stamps = this.windows.get(msg.groupId ?? -1) ?? []
       const recent = stamps.filter((t) => now - t < 60_000)
       if (recent.length >= Math.max(1, this.params.perGroupPerMinute)) {
         return { reply: false, reason: 'group-limit', pending: false }
+      }
+      // D21：群语音单独限频（转写有真实成本），owner 豁免
+      if (opts.isVoice) {
+        const vstamps = this.voiceWindows.get(msg.groupId ?? -1) ?? []
+        const vrecent = vstamps.filter((t) => now - t < 60_000)
+        if (vrecent.length >= Math.max(1, this.params.voicePerGroupPerMinute)) {
+          return { reply: false, reason: 'voice-limit', pending: false }
+        }
       }
     }
     return { reply: true, reason: 'ok', pending: false }
@@ -226,9 +249,19 @@ export class QqGate {
     }
   }
 
+  /** 语音转写成功后记账（D21 群语音窗口；owner 不占）。 */
+  commitVoice(msg: ParsedQqMessage, trust: MessageTrust): void {
+    if (msg.groupId !== null && trust !== 'owner') {
+      const stamps = this.voiceWindows.get(msg.groupId) ?? []
+      stamps.push(this.clock())
+      this.voiceWindows.set(msg.groupId, stamps)
+    }
+  }
+
   snapshot(): {
     entries: Array<{ key: string; busy: boolean; ownerPending: boolean }>
     groups: Array<{ groupId: number; windowCount: number }>
+    voiceGroups: Array<{ groupId: number; windowCount: number }>
     users: number
   } {
     return {
@@ -238,6 +271,12 @@ export class QqGate {
         ownerPending: w.ownerPending !== null,
       })),
       groups: [...this.windows.entries()]
+        .map(([groupId, stamps]) => {
+          const now = this.clock()
+          return { groupId, windowCount: stamps.filter((t) => now - t < 60_000).length }
+        })
+        .filter((g) => g.windowCount > 0),
+      voiceGroups: [...this.voiceWindows.entries()]
         .map(([groupId, stamps]) => {
           const now = this.clock()
           return { groupId, windowCount: stamps.filter((t) => now - t < 60_000).length }
