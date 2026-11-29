@@ -1439,4 +1439,19 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **留 §17-37（真机联调，待用户填凭据）**：q.qq.com 真实 appid+secret → 配置页填入 → 状态卡 token 有效期与网关连接态 → 沙箱群 @ 机器人 → 回复落群；`/pet 状态` 命令；ownerOpenids 从状态卡「最近 openid」复制；intents 若 identify 被关需在开放平台事件订阅处确认群/单聊事件已开通；频控 30–60 qpm、单群日 1000 条。
 
+## D71（2026-11-30，vendor 测试侧）：M3 收尾补测·自动化半——D24 四窗并行压测
+
+**范围**：补上「一条管线在途/阻塞不阻塞其余管线」的**跨管线并行**确定性回归（此前只有各窗**窗内**串行的 busy 互斥钉，零跨管线钉）。纯测试侧交付，产品代码零改动；M3 收尾的另一半（带窗实机麦克风/热键点按）留实机验收。
+
+**先探明再钉的并行性来源**（探查报告入档）：AI 对话窗 / 快速对话 / 文件识别各自持有**独立 ChatService 实例**（`app.py` L784/L733、`file_interpret` L264-266——同实例内新 send 取消旧请求 = 窗内串行；跨窗并行 = 实例隔离）；截图提问/看看屏幕**不走 ChatService**——daemon 线程 + `vision.py` 直连 urllib（`_post_vision_request`），与 worker 池完全无关。四窗回复经两个汇入点进同一「回复完成」订阅：ChatService `_finished` 自动（service.py L171）+ 视觉层手动 `notify_reply_finished`（window/overlay/ask_dialog）。
+
+**新 `tests/test_four_pipeline_parallel.py` 3 条（全确定性事件同步，0.66s）**：
+1. 聊天窗 BlockingProvider 挂起 → 快速对话 / 文件识别（`FileInterpretController(service_factory=真 ChatService)`）/ 视觉（`post_vision_messages` + urlopen mock）三条照常完成 → 放行快速对话独立完成（聊天窗仍在途 = 实例隔离实证）→ 放行聊天窗最后完成；收尾 cancel + `_workers` 排空。
+2. 反方向：视觉线程事件阻塞 → 聊天窗独立完成 → 放行视觉完成。
+3. 四条管线回复**全部汇入全局订阅**且视觉恰一次（「念出回复」统一覆盖的压测版；文件识别走真 ChatService 自动进订阅，视觉走 `notify_reply_finished` 汇入点）。
+
+**实做坑两条（探查/调试记录）**：① 压测首版给视觉线程打了**真网**（test 1 漏 mock urlopen，默认端点 60s×3 重试挂着）——测试内所有出网点必须 mock；② `"file-reply" in win.bubbles` 是**列表成员精确匹配**（元素是「解读完成：file-reply」）而非子串——pump 逻辑自洽性被这条低级谓词伪装成了「事件循环矛盾」，靠插桩定位；改 `any(... in b for b in bubbles)`。
+
+**验收**：切片（chat_service/lifetime/file_interpret/vision/chat_reply_voice/screen_capture_ask_dialog）**104 passed + 1 skipped** + ruff 净；裸全量 **`7107 passed / 16 skipped`（18:01 零失败零原生崩溃）** = 7104 基线 + 3 条新压测。
+
 ### （待续）
