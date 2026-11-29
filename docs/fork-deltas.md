@@ -1357,4 +1357,26 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **留后续刀**：① live 桌宠半（输出仲裁器 + 气泡分源 + speak 元数据消费，§14.3 item5）；② §17-36 风控路径裁定（桌宠半带 token / bili_ticket+gaia 引导 / 等放宽）后的真房间端到端验收；③ 主人弹幕记忆张力裁定（§13.1 裁定 3）；④ 被抑制弹幕写上下文的宿主 append 面（若裁定要补）。
 
+## D67（2026-11-29，vendor `v4.4.0-whale.19` + 插件一行）：M6 live 桌宠半表达侧（输出仲裁器 + 气泡分源 + 功能门）
+
+**范围**（用户裁定：只做表达侧，§17-36 B 站 token 中继留下一刀）。设计权威 = 设计稿 §14.3 item5 后新增「live 桌宠半表达侧（D67）」小节（四条实现裁定：①呈现 = 头顶气泡 + subtitle 来源徽标 + 三套出厂配色，聊天窗不动红线 6；②传输 = 三窗增量轮询 3s，**轮询即在线心跳**；③朗读优先级 = ChatReplyReader 队列元素带 `{source, priority}`；④弹幕气泡合并后置，第一刀串行排队）+ 决策表 D67 行。
+
+**改动面（vendor `dsh-pet-indesktop`）**：
+
+- **`pet/live_relay.py`（新）**：`window_of`（`live:<房>:<窗>` → p0/p1/p2，非 live/未知窗段 None）+ `LiveReplyEvent`（entry/sessionId/text/seq/priority/sourceLabel/speak 快照）+ `LiveArbiter`（锁保护堆，P0>P1>P2 同级 FIFO，seq 保证 event 永不参与比较）+ `LiveRelay`（QObject）：`_LivePollWorker`（QThread，3s 周期 + 退避乘数封顶 200×，sleep 0.2s 小片保证 stop 秒级响应）→ `poll_cycle`（顶层失败 logger.error 留痕 + 指数退避，恢复复位——红线 7）→ `_poll_once`：`_current_provider()`（settings 每轮现读，base_url/token 变了就地重建 DshProvider + 清游标；DSH 关 = None 静默等待）→ `list_sessions()` 过滤 `live:` 前缀 → `_refresh_speak`（live_status speak 快照，fail-soft 保持上次值——偏好不是数据）→ 每窗 `_fetch_pages`（最新页起步；页满且最旧行高出游标一格以上向更旧翻页补齐，有界 5 页——积压超一页不丢中间段）→ `_poll_window`：**首轮只定位尾部（历史最大 seq 含 user 行，绝不回放旧回复）**，此后 seq 游标增量、**只吃 assistant 行**（弹幕 user 行推游标不出事件）、空文本跳过 → 事件 submit → `arrived` 信号 queued 回 GUI 线程 `drain()`（单条 on_reply 异常不丢队列，继续出队）。
+- **`pet/chat/dsh_backend.py`**：DshProvider 加 `list_sessions()`（GET /pet/v1/sessions → sessions 投影）+ `live_status()`（GET /pet/v1/live/status；组件关 = HTTP 404 → None 不算错误，借 `exc.__cause__.code` 判别不靠字符串）。
+- **`pet/chat_reply_voice.py`**：`_QueuedSentence`（NamedTuple source/priority/text）+ 常量（SOURCE_MAIN=""、MASTER_PRIORITY=0 与礼物 P0 同级 FIFO——不让主人新回复作废已排队的谢礼、DEFAULT_REMOTE_PRIORITY=2）+ `feed(text, *, source, priority)`：**无参 = 主人路径行为与 D67 前逐位一致**（队列里只有主人句时整队替换等价）；同源连发只替换该源未播句、跨源按优先级稳定排序共存（不得作废更高优先级的排队）；`pump` 不动（通道空闲才送下一句 = 正在播不打断）。
+- **`pet/speech_bubble.py`**：`show_text` 加 `accent: str | None`——存 `self._accent`，paintEvent 边框 `QColor(self._accent) if self._accent else QColor(preset["border"])`，徽标（subtitle）颜色 accent 优先且**每次 show_text 无条件重挂样式表**（盖掉上一条 accent 的残留）；`__init__` 初始 None = 既有调用方零变化。
+- **`pet/sprite_bubble.py` / `pet/overlay_shell.py`**：`show`/`show_bubble` 加 `accent` 透传（sticky 路径存 `_sticky_accent`，`_restore_sticky_bubble` 恢复带上；`_clear_sticky_state` 清零）。
+- **`pet/features.py`**：`FeatureSpec("live")`（CATEGORY_LINK、BATCH_THIRD、requires=("chat",)（复用 chat 的 DSH 连接面）、config_keys=() **刻意空**（连接寄生 chat.dsh、直播配置全在插件 live row——写假键制造两份真相）、needs_brain=True「对接」徽标、needs_paid=True（每条弹幕回复一次模型调用））+ `MENU_LESS_FEATURES` + **不进 MIGRATION_BASELINE**（升级用户不静默获得，test_features 按当年预案改子集断言）。
+- **`pet/app.py`**：`__init__` 双闸初始化（`self.live_relay = None`）+ `_live_relay_wanted()`（feature gate ∧ DSH enabled）+ `_ensure_live_relay()`（单例，注入 `settings_source=_dsh_settings_for_relay` + `on_reply=_present_live_reply`）+ `_release_live_relay`/`_sync_live_relay`（启动 + 两处设置保存路径 + 退出收口四处接线）+ `_present_live_reply(event)`（GUI 线程：头顶气泡 `show_bubble(text, 8000, subtitle=来源徽标, accent=分源色)` + `event.speak ∧ reader 存在` 才 `reader.feed(text, source=entry, priority=priority)`——朗读双闸 = 插件 speak 快照 × 桌宠「念出回复」开关）。
+
+**插件一行（pet-suite）**：`live.ts` LiveStatus 加 `speak: boolean`（status() 回传 `this.config.speak`——「是否朗读」配置在插件、桌宠消费，设计稿 line 131）+ live.test.mjs 两处断言。
+
+**测试**：新 `tests/test_live_relay.py` 19 条（窗口解析纯函数/仲裁器优先级+同级 FIFO+插队/零 live 静默/非 live 不拉历史/首轮定位不回放/增量 assistant/user 推游标不出声/三窗优先级徽标映射/积压超页补齐/失败退避留痕恢复复位/speak 消费+读失败保持/DSH 关静默/provider 随配置重建（顺带修掉 `_provider` 属性遮蔽同名方法的实做 bug）/drain 单条失败不丢队列/AppShell 双闸矩阵/呈现接线气泡徽标+accent+reader 投喂带 source/priority/speak=False 只出气泡/reader 缺席安全）；`test_chat_reply_voice.py` +6 条（主人无参回归/主人不废礼物排队/P0 插队/同源替换/同级 FIFO 跨源/正在播不打断——句子断言带句末标点，与切句器真实形状一致）；`test_speech_bubble.py` +3 条（accent 徽标样式+复位/无副标题只染边框/paint 冒烟）；受影响面更新四处（test_features EXPECTED_IDS+config_keys 豁免+批次+依赖边+基线子集断言、test_feature_modules_gating 未判定安装=基线且 live 关、test_settings_features 13 模块+live 卡默认关+两处 pending=基线）。
+
+**活宿主实测（whale 宿主，offscreen 真 DshProvider + 真 LiveRelay）**：重启宿主（speak 字段上线）→ sessions 枚举 3 个非 live 窗、live 窗零 = 静默等待 ✓ → 两轮 poll_cycle 无错 + speak 快照 True ✓ → **轮询即在线心跳双向验证**：轮询后 `GET /pet/v1/live/status online:true` ✓；停轮询 35s → `online:false` ✓（30s TTL 同一机制自动暂停生成）。顺带实证：**上一宿主进程 B 站 ws 曾真实连上并收到 5 条弹幕**（authenticated=true、lastError「弹幕连接就绪」）——D66 的 -352 是**间歇性**指纹风控而非恒定拦截（新进程又 -352），§17-36 三可行解的价值重估为「提高通过率」而非「解锁」；`/pet/v1/pet/status` 404 = pet 组件未启用（预期，在线门不依赖它）。
+
+**留后续刀**：① §17-36 风控路径裁定后的真房间端到端（弹幕→生成→桌宠气泡+朗读真机）；② 弹幕气泡多用户合并旋钮（裁定 4 后置）；③ 分源样式配置面（三套出厂配色写死后置项）；④ 真机（带窗）功能卡开关 + F 区回归（M4 前置清单已有）。
+
 ### （待续）

@@ -139,6 +139,8 @@ export interface LiveStatus {
   }
   /** 桌宠在线门（§13：clients(30) 空 = 暂停全部生成）。 */
   online: boolean
+  /** 是否朗读回复（D67：桌宠半表达侧消费；配置在插件、呈现归桌宠）。 */
+  speak: boolean
   counters: { received: number; generated: number; dropped: number; sampled: number; unbound: number; unavailable: number; failed: number }
   gate: ReturnType<LiveGate['snapshot']>
   /** 弹幕窗口预览（最近 N 条原文行）。 */
@@ -268,6 +270,7 @@ export class LiveServiceImpl {
         authenticated: c?.authenticated ?? false,
       },
       online: this.petOnline(),
+      speak: this.config.speak,
       counters: { ...this.counters },
       gate: this.gate.snapshot(),
       window: this.windowLines(this.config.danmakuWindow),

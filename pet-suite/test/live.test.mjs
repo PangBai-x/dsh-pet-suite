@@ -121,6 +121,7 @@ test('观众弹幕 → p2：<untrusted> 包裹 + 计数（红线 3）', async (t
   const st = h.impl.status()
   assert.equal(st.counters.received, 1)
   assert.equal(st.online, true)
+  assert.equal(st.speak, true, 'D67：LiveStatus 回传 speak（默认开）')
 })
 
 test('主人弹幕（UID 匹配）→ p1：原文不包裹 + 不占计数', async (t) => {
@@ -300,6 +301,7 @@ test('status：连接/在线门/计数/窗口/最近回复全字段', async (t) 
     popularity: 0, lastHeartbeatAt: 0, authenticated: false,
   }, 'ws 客户端未启动（单测直接驱动 handleEvent）')
   assert.equal(typeof st.online, 'boolean')
+  assert.equal(typeof st.speak, 'boolean', 'D67：speak 元数据随状态面回传')
   assert.deepEqual(Object.keys(st.counters).sort(), [
     'dropped', 'failed', 'generated', 'received', 'sampled', 'unavailable', 'unbound',
   ])
