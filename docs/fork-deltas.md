@@ -1319,4 +1319,21 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **待额度/待实机**：TTS 执行面真机出声（绑定环优先 + voiceIds 音色）待账户额度 + ttsChain 配置（§17-35 同口径）；QQ 群入口的换绑/切卡真机走一遍待 NotRainMeow 部署（§17-35）。
 
+## D65（2026-11-29，插件侧）：M5 第三刀——QQ 文本命令解析（全形态，插件内自解析）
+
+**范围**（用户三选一裁定：M5 后续刀 / 官方 Bot 传输 / live 插件半 → 命令解析；形态裁定 = 全形态）：D60 拆刀原文列名的后续刀；设计权威 = 设计稿 §12 管理员指令条 + **§9.3**（admin_qqs / 群 @ / 名单外静默 / 直播间永不——既有设计非新增裁定）+ §9 #60 平台事实（slash 命令不经 prompt 通道 → QQ 须插件内自解析）。
+
+**改动面（插件 `pet-suite/package`）**：
+
+- **`src/commands.ts`（纯命令层抽取，GUI 行为零变化）**：`matchPetCommandText(rawText)`（全形态匹配：`/pet <子命令>` + ASCII 别名 `/pet-role` 等 + 裸中文 `/角色` `/档位` `/记忆` `/状态` `/搜索` `/推理`——§9.3 原文形态，插件内自解析无宿主 ASCII 命令名限制；未知命令/非 `/` 前缀 → undefined）；六个 handler 的 agent 依赖抽成 `PetCommandContext { entry, notify? }`（entry 直传，`injectNote(agent,·)` → `ctx.notify?.(·)`，QQ 侧无 agent 句柄不传）；导出 `runPetCommand(deps, ctx, rawInput)` + `PetDeps`（QQ/任何非 agent 调用方的构造面）；`registerCommands` GUI handler 变薄包装（agent → entryOfSession → runPetCommand/dispatchCommand），GUI 路径行为零变化（commands.test.mjs 回归锁）。
+- **`src/core.ts`**：`PetCoreService` 加 `distill?: DistillService`（DistillService 创建前移到 petCore 服务构造之前；`agents` 句柄随之前移）——QQ 通道 owner 私聊 `/pet 记忆 提炼` 经 `getPetCore().distill` 可达。
+- **`src/qq.ts`**：`handleFrame` 在 trust 分级/入口 resolve 之后、gate.decide 之前插**命令拦截**：`trust === 'owner'` &&（私聊免 @ || 群 `msg.atMe`）&& `matchPetCommandText` 命中 → `runPetCommand(commandDeps(), { entry }, input)` → 直达 `sendPrivateText/sendGroupText` 回复（**不走 clampReply**——管理面输出非聊天）→ `counters.commands++` → return（不进 LLM、不占 D23 闸门/幂等/会话 resolve）。名单外（group-other/dm-other）的命令形态文本不进这段 = 按普通消息走原路径（群 untrusted 进生成）= 静默忽略语义。`commandDeps()` 从 petCore 构造（store/slots/memory/config().toolWhitelist/channelDefaults/distill）。`QqStatus.counters` 加 `commands`。
+- **`client/voice.mjs`**：QqStatusCard 计数行加「命令 N（D65）」。零新配置键。
+
+**单测**：`node --test pet-suite/test/` **271/271**（D64 基线 261 + 10：matchPetCommandText 全形态表（/pet 系/别名大小写/裸中文/petfoo 不命中）；runPetCommand 直调（entry 直传/notify 缺省/未知子命令用法）；QQ 全管线 7 条（owner 私聊状态卡 + 零 prompt + 计数、ASCII 别名 + 裸中文、群 owner @ 必需 + 无 @ 走 at-required、群他人 untrusted 进生成、dm-other 普通消息、确认码两段式链、提炼 owner ack + 群红线 3 拒绝 + distill 缺失显式报错）；qq.test.mjs counters deepEqual 补 commands 字段）。
+
+**活宿主 E2E（whale 宿主重启 + onebot-mock 驱动）**：`private 10000 /pet 状态` → 完整状态卡直达（入口/档/人设/模型/TTS/能力/搜索推理旋钮/工具白名单，零 LLM 调用）→ `/角色 列表` → 卡库 → 群 owner @ `/pet 状态` → 命令执行（未绑档显式错误回复）→ 群 owner @ `/pet 档位 群测档D65` → **换绑成功**（审计 `slot.rebind`）→ 群他人（20001）`你好啊 /pet 状态` → **untrusted 进生成**（回复「生成失败：回合结束（reason=error）」= LLM 路径而非命令路径——名单外静默忽略实证）→ 删档确认码两段式（发码 136560 → 提码确认 → 删档 + **级联解绑 qq-group:42** + DSH 会话归档 1 条，审计 `slot.delete`）→ `/pet foo` → 用法说明。真浏览器 QQ 行配置页状态卡渲染「命令 N（D65）」计数。
+
+**留后续刀**：官方 Bot 传输（M5 收尾，需开放平台 appid+secret）、命令重放幂等（同 message_id 重发——真机联调 §17-35 见到刷屏再补）、channelDefaults 接入 QQ 生成请求（D60 拆刀清单最后一项）。
+
 ### （待续）

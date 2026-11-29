@@ -26,7 +26,7 @@ import z from '@deepseek-ai/schemastery'
 
 import { ChatHub, requestIdOf, TurnCollector, type CollectorResult } from './chat.js'
 import { getPetCore } from './coreregistry.js'
-import { entryOfSessionFromStore } from './commands.js'
+import { entryOfSessionFromStore, matchPetCommandText, runPetCommand, type PetDeps } from './commands.js'
 import type { HostContext } from './hostservices.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import { buildPromptContent, resolveEntry, type EntryId } from './model.js'
@@ -162,14 +162,14 @@ export interface QqStatus {
     reconnects: number
     lastHeartbeatAt: number
   }
-  counters: { received: number; replied: number; dropped: number; unbound: number; failed: number }
+  counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
   gate: ReturnType<QqGate['snapshot']>
 }
 
 export class QqServiceImpl {
   private transport: OnebotTransport | null = null
   private gate: QqGate
-  private counters = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0 }
+  private counters = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }
   private config: QqConfig
   private lastTransportKey = ''
 
@@ -190,6 +190,21 @@ export class QqServiceImpl {
       userCooldownSec: this.config.gate.userCooldownSec,
       voicePerGroupPerMinute: this.config.gate.voicePerGroupPerMinute,
     })
+  }
+
+  /** D65：命令层 deps（runPetCommand 构造面；distill 经 petCore 服务面取，缺 = 提炼命令显式报错）。 */
+  private commandDeps(): PetDeps {
+    const core = this.core
+    const cfg = core.config()
+    return {
+      slots: core.slots,
+      memory: core.memory,
+      store: core.store,
+      toolWhitelist: () => cfg.toolWhitelist,
+      channelDefaults: () => cfg.channelDefaults,
+      entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, core.store),
+      ...(core.distill ? { distill: core.distill } : {}),
+    }
   }
 
   private log(message: string): void {
@@ -284,6 +299,25 @@ export class QqServiceImpl {
 
     const trust = classifyTrust(msg.senderId, this.config.adminQqs, msg.isGroup)
     const entry = msg.isGroup ? `qq-group:${msg.groupId}` : (trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`)
+
+    // D65：QQ 通道命令解析（插件内自解析，§9 #60；边界 = §12 管理员指令条）。
+    // 只认 admin_qqs（owner trust）；owner 私聊免 @、群 @ 必需；名单外的命令形态
+    // 文本不进这段（按普通消息走原路径 = 静默忽略语义）。命令回复直达 QQ：
+    // 不进 LLM、不占 D23 闸门/幂等、不走 maxReplyChars 钳制（管理面输出非聊天）。
+    if (trust === 'owner' && (!msg.isGroup || msg.atMe)) {
+      const commandInput = matchPetCommandText(msg.text ?? '')
+      if (commandInput !== undefined) {
+        this.counters.commands += 1
+        if (!this.transport) throw new Error('OneBot 传输未运行，命令回复未发送')
+        const result = runPetCommand(this.commandDeps(), { entry: entry as EntryId }, commandInput)
+        const replyText = result.text || '完成'
+        if (msg.isGroup && msg.groupId !== null) await this.transport.sendGroupText(msg.groupId, replyText)
+        else await this.transport.sendPrivateText(msg.senderId!, replyText)
+        this.log(`命令已执行（entry=${entry} input=${JSON.stringify(commandInput)} kind=${result.kind} chars=${replyText.length}）`)
+        return
+      }
+    }
+
     // D21：语音消息（无文本 + 有 record 段）。先过 D23（含群语音限频——转写有真实
     // 成本，限频必须在花钱之前），再 resolve → 转写 → text 回填 → 同一生成管线。
     const isVoice = !msg.text && Boolean(msg.voice)

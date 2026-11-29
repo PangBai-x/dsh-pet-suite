@@ -40,6 +40,8 @@ export interface PetCoreService {
   /** 桌宠在线状态（D44）：任意 /pet/v1 请求按 x-pet-client-id 记 lastSeen。 */
   touchClient(id: string, version?: string, now?: number): void
   clients(ttlSec: number, now?: number): Array<{ id: string; lastSeen: number; version?: string }>
+  /** M1.5 蒸馏服务（D65 上服务面：QQ 通道 owner 私聊 `/pet 记忆 提炼` 用）。 */
+  readonly distill?: DistillService
 }
 
 class PetCoreServiceImpl {
@@ -53,6 +55,8 @@ class PetCoreServiceImpl {
     public readonly sessions: SessionMap,
     private readonly cfg: () => CoreConfig,
     private readonly rev: () => number,
+    /** M1.5 蒸馏服务（D65 上服务面：QQ 通道命令 `/pet 记忆 提炼` 用）。 */
+    public readonly distill?: DistillService,
   ) {}
 
   config(): CoreConfig {
@@ -168,9 +172,36 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // 与 SSE 共用同一分发与 turn/start 仲裁（ChatSink 泛型面）。
   const chat = new ChatHub()
 
+  // agent 列表句柄（distillDeps 与 agent 生命周期共用；缺失 = 绑定/蒸馏降级面见各自日志）
+  const agents = ctx.agents
+
+  // M1.5 记忆蒸馏（§10.1）：隐藏蒸馏会话 + 定时触发。enabled 出厂 false 只门控
+  // 自动触发；手动 /pet 记忆 提炼 走同一个 DistillService（不受门控）。
+  // D65：创建前移到 petCore 服务构造之前——distill 上服务面，QQ 通道命令
+  // `/pet 记忆 提炼`（owner 私聊）经 getPetCore().distill 可达。
+  const distillDeps: DistillDeps = {
+    store,
+    memory,
+    sessionController: ctx.sessionController!,
+    workspaceController: ctx.workspaceController,
+    workspacePath: () => cfgRef().workspacePath,
+    agentPreset: () => cfgRef().agentPreset,
+    chainDefault: () => cfgRef().chatChain[0],
+    config: () => cfgRef().distill,
+    sessionQuery: ctx.sessionQuery as DistillDeps['sessionQuery'],
+    chat,
+    agents,
+    log: (level, message) => {
+      if (level === 'info') logger?.info?.(message)
+      else if (level === 'warn') logger?.warn?.(message)
+      else logger?.error?.(message)
+    },
+  }
+  const distill = new DistillService(distillDeps)
+
   // petCore 服务提供（同进程模块单例：coreregistry；子行经 getPetCore() 读取，
   // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
-  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision)
+  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill)
   setPetCore(service)
 
   // 设置面声明：本行有自定义页面（设置 → 鲸鱼娘），不要让宿主再自动生成一份
@@ -180,7 +211,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   })
 
   // agent 生命周期：pet 会话的 agent 创建即绑定（persona/模型/工具）
-  const agents = ctx.agents
   const bindDeps = (): AgentBindDeps => ({
     store,
     revision,
@@ -222,27 +252,6 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     logger?.warn?.('[pet-suite] agents 服务缺失：persona/模型/工具绑定未挂载（petCore 数据面仍可用）')
   }
 
-  // M1.5 记忆蒸馏（§10.1）：隐藏蒸馏会话 + 定时触发。enabled 出厂 false 只门控
-  // 自动触发；手动 /pet 记忆 提炼 走同一个 DistillService.runSlot（不受门控）。
-  const distillDeps: DistillDeps = {
-    store,
-    memory,
-    sessionController: ctx.sessionController!,
-    workspaceController: ctx.workspaceController,
-    workspacePath: () => cfgRef().workspacePath,
-    agentPreset: () => cfgRef().agentPreset,
-    chainDefault: () => cfgRef().chatChain[0],
-    config: () => cfgRef().distill,
-    sessionQuery: ctx.sessionQuery as DistillDeps['sessionQuery'],
-    chat,
-    agents,
-    log: (level, message) => {
-      if (level === 'info') logger?.info?.(message)
-      else if (level === 'warn') logger?.warn?.(message)
-      else logger?.error?.(message)
-    },
-  }
-  const distill = new DistillService(distillDeps)
   const distillTick = (): void => {
     void autoDueSlots(distillDeps, Date.now())
       .then((due) => {

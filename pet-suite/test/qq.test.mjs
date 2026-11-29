@@ -172,7 +172,7 @@ test('主人私聊全链：prompt 形状 + 完成后私聊回复 + 计数', asyn
   assert.equal(out.action, 'send_private_msg')
   assert.deepEqual(out.params, { user_id: 10000, message_type: 'private', message: '你好呀，今天过得怎么样？' })
   const st = impl.status()
-  assert.deepEqual(st.counters, { received: 1, replied: 1, dropped: 0, unbound: 0, failed: 0 })
+  assert.deepEqual(st.counters, { received: 1, replied: 1, dropped: 0, unbound: 0, failed: 0, commands: 0 })
 })
 
 /* ------------------------------------------------- 显式失败路径（红线 7） */

@@ -65,6 +65,63 @@ export function routePetInput(rawInput: string): { kind: PetCommandKind; rest: s
   return kind ? { kind, rest } : undefined
 }
 
+/* ── D65：QQ 通道命令解析（插件内自解析，§9 #60：slash 命令不经 prompt 通道） ──
+ * 全形态（§12 管理员指令条）：/pet <子命令> + ASCII 别名 + 裸中文 /角色 等。
+ * 边界在调用方（qq.ts）：只认 admin_qqs（owner）、群 @ 必需、名单外静默忽略。 */
+
+/** ASCII 别名（pet- 前缀避免与内置命令撞名——与 GUI 注册面同款）。 */
+const ASCII_ALIASES: Record<string, PetCommandKind> = {
+  'pet-role': 'role',
+  'pet-slot': 'slot',
+  'pet-memory': 'memory',
+  'pet-status': 'status',
+  'pet-search': 'search',
+  'pet-reasoning': 'reasoning',
+}
+
+/**
+ * 纯函数：QQ 消息文本是否为 /pet 命令（全形态）。命中 → 返回 routePetInput
+ * 可直接消费的 rawInput（如「状态」「角色 溟月」）；非命令 / 未知命令 → undefined。
+ */
+export function matchPetCommandText(rawText: string): string | undefined {
+  const text = rawText.trim()
+  if (!text.startsWith('/')) return undefined
+  const body = text.slice(1).trim()
+  if (!body) return undefined
+  const sp = body.search(/\s/)
+  const head = (sp === -1 ? body : body.slice(0, sp)).toLowerCase()
+  const rest = sp === -1 ? '' : body.slice(sp + 1).trim()
+  if (head === 'pet') return rest // '/pet 状态' → '状态'；裸 '/pet' → ''（用法说明）
+  const alias = ASCII_ALIASES[head]
+  if (alias) return `${alias}${rest ? ` ${rest}` : ''}`
+  if (CHINESE_SUBCOMMANDS[head]) return body // 裸中文：'/角色 溟月' → '角色 溟月'
+  return undefined
+}
+
+/** 命令执行上下文：入口直传（QQ 侧不经 agent 反查）；notify = 会话内留痕（GUI=injectNote，QQ 无 agent 句柄不传）。 */
+export interface PetCommandContext {
+  entry: EntryId
+  notify?: (note: string) => void
+}
+
+/** 纯命令层（D65）：GUI 注册面与 QQ 通道共用的执行入口。 */
+export function runPetCommand(deps: PetDeps, ctx: PetCommandContext, rawInput: string): CommandResultLike {
+  const routed = routePetInput(rawInput)
+  if (!routed) return { kind: 'success', text: PET_USAGE }
+  return dispatchCommand(deps, ctx, routed.kind, routed.rest)
+}
+
+function dispatchCommand(deps: PetDeps, ctx: PetCommandContext, kind: PetCommandKind, rest: string): CommandResultLike {
+  switch (kind) {
+    case 'role': return handleRole(deps, ctx, rest)
+    case 'slot': return handleSlot(deps, ctx, rest)
+    case 'memory': return handleMemory(deps, ctx, rest)
+    case 'status': return handleStatus(deps, ctx)
+    case 'search': return handleSearch(deps, ctx, rest)
+    case 'reasoning': return handleReasoning(deps, ctx, rest)
+  }
+}
+
 /** 从会话映射反查入口（sessionMap 键 = entry|slot）。 */
 export function entryOfSessionFromStore(sessionId: string, store: PetStore): EntryId | undefined {
   for (const [key, rec] of Object.entries(store.get().sessionMap)) {
@@ -96,7 +153,7 @@ function text(result: { ok: boolean; note?: string; error?: string; extra?: stri
   return { kind: 'success', text: parts.join('\n') || '完成' }
 }
 
-interface PetDeps {
+export interface PetDeps {
   slots: SlotManager
   memory: MemoryStore
   store: PetStore
@@ -108,9 +165,8 @@ interface PetDeps {
   distill?: import('./distill.js').DistillService
 }
 
-function handleRole(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleRole(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
   if (!input || input === '列表') {
     const cards = deps.slots.listCards()
     const current = deps.store.binding(entry)?.cardId
@@ -118,13 +174,12 @@ function handleRole(deps: PetDeps, agent: PetAgentLike, input: string): CommandR
     return { kind: 'success', text: `角色卡库：\n${lines.join('\n')}` }
   }
   const outcome = deps.slots.switchCard(entry, input)
-  if (outcome.ok && outcome.note) injectNote(agent, outcome.note)
+  if (outcome.ok && outcome.note) ctx.notify?.(outcome.note)
   return text(outcome)
 }
 
-function handleSlot(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleSlot(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
   const slots = deps.slots.listSlots()
   const describe = (): CommandResultLike => {
     const binding = deps.store.binding(entry)
@@ -140,13 +195,13 @@ function handleSlot(deps: PetDeps, agent: PetAgentLike, input: string): CommandR
   // /pet 档位 回 —— 退出临时换档
   if (input === '回' || input === '恢复') {
     const outcome = deps.slots.restoreBinding(entry)
-    if (outcome.ok && outcome.note) injectNote(agent, outcome.note)
+    if (outcome.ok && outcome.note) ctx.notify?.(outcome.note)
     return text(outcome)
   }
   const tempMatch = /^(?:临时)\s+(.+)$/.exec(input)
   if (tempMatch?.[1]) {
     const outcome = deps.slots.temporaryRebind(entry, tempMatch[1].trim())
-    if (outcome.ok && outcome.note) injectNote(agent, outcome.note)
+    if (outcome.ok && outcome.note) ctx.notify?.(outcome.note)
     return text(outcome)
   }
   const delMatch = /^(?:删除)\s+(.+)$/.exec(input)
@@ -174,13 +229,12 @@ function handleSlot(deps: PetDeps, agent: PetAgentLike, input: string): CommandR
   }
   // /pet 档位 <名> —— 正式换绑（粘性）
   const outcome = deps.slots.rebindSlot(entry, input)
-  if (outcome.ok && outcome.note) injectNote(agent, outcome.note)
+  if (outcome.ok && outcome.note) ctx.notify?.(outcome.note)
   return text(outcome)
 }
 
-function handleMemory(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
   const resolved = resolveEntry(entry, deps.store.get())
   if (!resolved.ok) return { kind: 'error', text: resolved.message }
   if (input === '清空') {
@@ -207,8 +261,8 @@ function handleMemory(deps: PetDeps, agent: PetAgentLike, input: string): Comman
     }
     void deps.distill
       .runSlot(resolved.slot.id, { manual: true })
-      .then((outcome) => injectNote(agent, `【记忆蒸馏】${outcome.ok ? '完成' : '失败'}：${outcome.message}${outcome.warn ? `（${outcome.warn}）` : ''}`))
-      .catch((error) => injectNote(agent, `【记忆蒸馏】失败：${error instanceof Error ? error.message : String(error)}`))
+      .then((outcome) => ctx.notify?.(`【记忆蒸馏】${outcome.ok ? '完成' : '失败'}：${outcome.message}${outcome.warn ? `（${outcome.warn}）` : ''}`))
+      .catch((error) => ctx.notify?.(`【记忆蒸馏】失败：${error instanceof Error ? error.message : String(error)}`))
     return {
       kind: 'success',
       text: `已启动档「${resolved.slot.name}」蒸馏（含今天的增量；每次蒸馏是一次模型调用）。\n完成后 /pet 记忆 状态 查看，结果也会以系统注释留痕。`,
@@ -235,9 +289,8 @@ function handleMemory(deps: PetDeps, agent: PetAgentLike, input: string): Comman
   return { kind: 'success', text: lines.join('\n') }
 }
 
-function handleStatus(deps: PetDeps, agent: PetAgentLike): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleStatus(deps: PetDeps, ctx: PetCommandContext): CommandResultLike {
+  const entry = ctx.entry
   const resolved = resolveEntry(entry, deps.store.get())
   if (!resolved.ok) return { kind: 'error', text: resolved.message }
   const { slot, card, temporary } = resolved
@@ -274,9 +327,8 @@ const SRC_LABEL: Record<string, string> = { scope: '本入口覆盖', channel: '
 
 const SEARCH_LABEL: Record<SearchMode, string> = { off: '关（工具表不可见）', auto: '自动（按需搜索）', always: '总是（先搜索再回答）' }
 
-function handleSearch(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleSearch(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
   if (!resolveEntry(entry, deps.store.get()).ok) return { kind: 'error', text: '入口未绑定档，先 /pet 档位 配置' }
   const parsed = parseSearchMode(input)
   if (parsed === undefined) {
@@ -292,7 +344,7 @@ function handleSearch(deps: PetDeps, agent: PetAgentLike, input: string): Comman
     deps.store.putKnob(entry, { search: parsed.mode })
   }
   const after = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
-  injectNote(agent, `联网搜索 → ${SEARCH_LABEL[after.search]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.searchSource]}，下一轮生效）`)
+  ctx.notify?.(`联网搜索 → ${SEARCH_LABEL[after.search]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.searchSource]}，下一轮生效）`)
   deps.store.audit(auditOf('admin', entry, 'knob.search', 'ok', `search=${after.search}（${after.searchSource}）`))
   return {
     kind: 'success',
@@ -314,9 +366,8 @@ function parseReasoningLevel(input: string): { level?: 'default' | 'low' | 'medi
   return undefined
 }
 
-function handleReasoning(deps: PetDeps, agent: PetAgentLike, input: string): CommandResultLike {
-  const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
-  if (!entry) return { kind: 'error', text: NOT_PET }
+function handleReasoning(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
   if (!resolveEntry(entry, deps.store.get()).ok) return { kind: 'error', text: '入口未绑定档，先 /pet 档位 配置' }
   const parsed = parseReasoningLevel(input)
   if (parsed === undefined) {
@@ -332,7 +383,7 @@ function handleReasoning(deps: PetDeps, agent: PetAgentLike, input: string): Com
     deps.store.putKnob(entry, { reasoning: parsed.level })
   }
   const after = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
-  injectNote(agent, `推理等级 → ${REASONING_LABEL[after.reasoning]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.reasoningSource]}，下一轮生效）`)
+  ctx.notify?.(`推理等级 → ${REASONING_LABEL[after.reasoning]}（入口 ${entryLabel(entry)}，来源 ${SRC_LABEL[after.reasoningSource]}，下一轮生效）`)
   deps.store.audit(auditOf('admin', entry, 'knob.reasoning', 'ok', `reasoning=${after.reasoning}（${after.reasoningSource}）`))
   return {
     kind: 'success',
@@ -348,15 +399,12 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
     return () => {}
   }
 
-  const dispatch = (agent: PetAgentLike, kind: PetCommandKind, rest: string): CommandResultLike => {
-    switch (kind) {
-      case 'role': return handleRole(deps, agent, rest)
-      case 'slot': return handleSlot(deps, agent, rest)
-      case 'memory': return handleMemory(deps, agent, rest)
-      case 'status': return handleStatus(deps, agent)
-      case 'search': return handleSearch(deps, agent, rest)
-      case 'reasoning': return handleReasoning(deps, agent, rest)
-    }
+  // D65：GUI handler 只做 agent → entry 反查 + injectNote 绑定，命令主体在
+  // runPetCommand/dispatchCommand（与 QQ 通道共用同一纯命令层）。
+  const guiCtx = (agent: PetAgentLike): PetCommandContext | undefined => {
+    const entry = deps.entryOfSession(String(agent.session?.id ?? agent.id))
+    if (!entry) return undefined
+    return { entry, notify: (note) => injectNote(agent, note) }
   }
 
   const define = (name: string, description: string, handler: (inv: { agent: PetAgentLike; rawInput: string }) => Promise<CommandResultLike> | CommandResultLike, input?: { hint: string }): void => {
@@ -387,16 +435,42 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
   define('pet', '鲸鱼娘管理命令（中文子命令）：/pet 角色|档位|记忆|状态 …', (inv) => {
     const routed = routePetInput(inv.rawInput)
     if (!routed) return { kind: 'success', text: PET_USAGE }
-    return dispatch(inv.agent, routed.kind, routed.rest)
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return dispatchCommand(deps, commandCtx, routed.kind, routed.rest)
   }, { hint: '角色|档位|记忆|状态|搜索|推理 [参数]' })
 
   // ASCII 快捷别名（pet- 前缀避免与内置命令撞名）
-  define('pet-role', '鲸鱼娘：切换/查看角色卡（= /pet 角色）', (inv) => handleRole(deps, inv.agent, inv.rawInput.trim()), { hint: '[列表|卡名]' })
-  define('pet-slot', '鲸鱼娘：切换/查看人格档（= /pet 档位）', (inv) => handleSlot(deps, inv.agent, inv.rawInput.trim()), { hint: '[列表|档名|临时 <名>|回|新建 <名>|删除 <名>]' })
-  define('pet-memory', '鲸鱼娘：查看/清空当前档记忆（= /pet 记忆）', (inv) => handleMemory(deps, inv.agent, inv.rawInput.trim()), { hint: '[状态|清空]' })
-  define('pet-status', '鲸鱼娘：当前档、人设、模型、能力开关（= /pet 状态）', (inv) => handleStatus(deps, inv.agent), { hint: '（本命令无参数）' })
-  define('pet-search', '鲸鱼娘：本入口联网搜索开关（= /pet 搜索，§9.4 粘性）', (inv) => handleSearch(deps, inv.agent, inv.rawInput.trim()), { hint: '[关|自动|总是|清除]' })
-  define('pet-reasoning', '鲸鱼娘：本入口推理等级（= /pet 推理，§9.4 粘性）', (inv) => handleReasoning(deps, inv.agent, inv.rawInput.trim()), { hint: '[默认|低|中|高|清除]' })
+  define('pet-role', '鲸鱼娘：切换/查看角色卡（= /pet 角色）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleRole(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[列表|卡名]' })
+  define('pet-slot', '鲸鱼娘：切换/查看人格档（= /pet 档位）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleSlot(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[列表|档名|临时 <名>|回|新建 <名>|删除 <名>]' })
+  define('pet-memory', '鲸鱼娘：查看/清空当前档记忆（= /pet 记忆）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleMemory(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[状态|清空]' })
+  define('pet-status', '鲸鱼娘：当前档、人设、模型、能力开关（= /pet 状态）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleStatus(deps, commandCtx)
+  }, { hint: '（本命令无参数）' })
+  define('pet-search', '鲸鱼娘：本入口联网搜索开关（= /pet 搜索，§9.4 粘性）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleSearch(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[关|自动|总是|清除]' })
+  define('pet-reasoning', '鲸鱼娘：本入口推理等级（= /pet 推理，§9.4 粘性）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleReasoning(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[默认|低|中|高|清除]' })
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()

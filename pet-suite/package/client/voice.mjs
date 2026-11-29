@@ -847,7 +847,7 @@ window.__ModuleLoader__.load({
           : null,
         h('div', { style: { fontSize: 12 } },
           `计数：收 ${counters.received ?? 0} · 回 ${counters.replied ?? 0} · 丢 ${counters.dropped ?? 0}`
-          + ` · 未绑档 ${counters.unbound ?? 0} · 失败 ${counters.failed ?? 0}`),
+          + ` · 未绑档 ${counters.unbound ?? 0} · 失败 ${counters.failed ?? 0} · 命令 ${counters.commands ?? 0}（D65）`),
         busyEntries.length > 0 || groups.length > 0 || voiceGroups.length > 0
           ? h('div', { style: { fontSize: 11.5, opacity: 0.7 } },
             busyEntries.length > 0 ? `忙线：${busyEntries.map((e) => e.key).join('、')}${groups.length > 0 || voiceGroups.length > 0 ? '　' : ''}` : '',
