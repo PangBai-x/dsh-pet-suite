@@ -228,6 +228,20 @@ test('直播保存面（D66）：全字段落 patch + sensitiveWords 数组化',
   assert.match(source, /value: base\.enabled === true && roomId !== ''/, 'enabled 与房间号联动（空房间号不启用）')
 })
 
+test('直播呈现面（D69）：合并窗 + 三色可配落表单与 patch（配置归插件、呈现归桌宠）', () => {
+  assert.match(source, /checked: base\.bubbleMerge, disabled: !writable, onChange: \(e\) => patch\(\{ bubbleMerge: e\.target\.checked \}\)/, '合并 checkbox（出厂开）')
+  assert.match(source, /合并窗口（毫秒，0 = 不合并）/, '合并窗字段（0 = 不合并回归锁）')
+  assert.match(source, /\{ op: 'set', path: \['bubbleMerge'\]/, 'bubbleMerge 落配置')
+  assert.match(source, /\{ op: 'set', path: \['bubbleMergeWindowMs'\]/, '合并窗落配置')
+  assert.match(source, /\{ op: 'set', path: \['bubbleAccents'\]/, '三色对象落配置')
+  assert.match(source, /礼物气泡色（p0）/, 'p0 色字段')
+  assert.match(source, /主人弹幕气泡色（p1）/, 'p1 色字段')
+  assert.match(source, /弹幕回复气泡色（p2）/, 'p2 色字段')
+  assert.match(source, /normalizeLiveDraft/, '草稿归一补 D69 字段')
+  assert.match(source, /bubbleMerge: v\.bubbleMerge !== false/, 'draft 归一：出厂开')
+  assert.match(source, /非法值按出厂色处理/, '非法色值回退口径可见')
+})
+
 test('直播页面文案（D66）：三窗 + D22 + 在线门口径写进页面', () => {
   assert.match(source, /「直播·主人」窗/, '主人窗口径')
   assert.match(source, /三窗出厂不绑档（D22 零自动建档）/, 'D22 口径')

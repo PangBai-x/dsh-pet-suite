@@ -989,6 +989,7 @@ window.__ModuleLoader__.load({
         const words = Array.isArray(v.sensitiveWords)
           ? v.sensitiveWords.map((w) => String(w ?? '').trim()).filter(Boolean)
           : []
+        const accentsSrc = v.bubbleAccents && typeof v.bubbleAccents === 'object' ? v.bubbleAccents : {}
         return {
           enabled: v.enabled === true,
           roomId: typeof v.roomId === 'string' ? v.roomId : '',
@@ -1002,6 +1003,13 @@ window.__ModuleLoader__.load({
           maxReplyChars: num(v.maxReplyChars, 50),
           sensitiveWords: words,
           danmakuWindow: num(v.danmakuWindow, 10),
+          bubbleMerge: v.bubbleMerge !== false,
+          bubbleMergeWindowMs: num(v.bubbleMergeWindowMs, 2000),
+          bubbleAccents: {
+            p0: typeof accentsSrc.p0 === 'string' ? accentsSrc.p0 : '#e8a33d',
+            p1: typeof accentsSrc.p1 === 'string' ? accentsSrc.p1 : '#6fb7ff',
+            p2: typeof accentsSrc.p2 === 'string' ? accentsSrc.p2 : '#8fd07a',
+          },
         }
       }
 
@@ -1117,11 +1125,18 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['maxReplyChars'], value: clampNum(base.maxReplyChars, 50, 10, 500) },
               { op: 'set', path: ['sensitiveWords'], value: words },
               { op: 'set', path: ['danmakuWindow'], value: clampNum(base.danmakuWindow, 10, 0, 50) },
+              { op: 'set', path: ['bubbleMerge'], value: base.bubbleMerge !== false },
+              { op: 'set', path: ['bubbleMergeWindowMs'], value: clampNum(base.bubbleMergeWindowMs, 2000, 0, 10000) },
+              { op: 'set', path: ['bubbleAccents'], value: {
+                p0: String(base.bubbleAccents?.p0 || '').trim(),
+                p1: String(base.bubbleAccents?.p1 || '').trim(),
+                p2: String(base.bubbleAccents?.p2 || '').trim(),
+              } },
             ]
             const ok = await form.mutate(ops, snapshot?.revision)
             if (ok) {
               setDraft(null)
-              setStatus('已保存（房间号变更即热重连，节流参数即时生效）')
+              setStatus('已保存（房间号变更即热重连，节流/呈现参数即时生效）')
             } else {
               setStatus('保存失败：宿主拒绝了这次配置（请检查字段）')
             }
@@ -1168,7 +1183,17 @@ window.__ModuleLoader__.load({
               '新关注时生成欢迎（互动窗，默认关）'),
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.speak, disabled: !writable, onChange: (e) => patch({ speak: e.target.checked }) }),
-              '朗读直播回复（元数据；桌宠半消费）')),
+              '朗读直播回复（元数据；桌宠半消费）'),
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', { type: 'checkbox', checked: base.bubbleMerge, disabled: !writable, onChange: (e) => patch({ bubbleMerge: e.target.checked }) }),
+              '弹幕气泡合并（合并窗内多条折叠一条多行气泡 + 一次朗读；礼物/主人不受影响）'),
+            h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              numberField('合并窗口（毫秒，0 = 不合并）', base.bubbleMergeWindowMs, (v) => patch({ bubbleMergeWindowMs: v }), { min: 0, max: 10000, step: 100 }),
+              field('礼物气泡色（p0）', textInput(base.bubbleAccents.p0, (v) => patch({ bubbleAccents: { ...base.bubbleAccents, p0: v } }), { placeholder: '#e8a33d', disabled: !writable, spellCheck: false })),
+              field('主人弹幕气泡色（p1）', textInput(base.bubbleAccents.p1, (v) => patch({ bubbleAccents: { ...base.bubbleAccents, p1: v } }), { placeholder: '#6fb7ff', disabled: !writable, spellCheck: false })),
+              field('弹幕回复气泡色（p2）', textInput(base.bubbleAccents.p2, (v) => patch({ bubbleAccents: { ...base.bubbleAccents, p2: v } }), { placeholder: '#8fd07a', disabled: !writable, spellCheck: false }))),
+            h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
+              '呈现面配置由桌宠每轮从状态接口现取（改完约 3 秒内生效）；色值格式 #rgb 或 #rrggbb，非法值按出厂色处理。')),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             field('附加敏感词（逗号分隔；在内置底表之上叠加，只拦弹幕文本）',
               textInput(base.sensitiveWordsText, (v) => patch({ sensitiveWordsText: v }), { placeholder: '词1, 词2', disabled: !writable })),

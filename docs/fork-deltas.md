@@ -1399,4 +1399,22 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **留后续**：中风险家族成员（AppShell `_config_reload_timer`/`_settings_watch_timer`/`QFileSystemWatcher` 无父、festival/todo/divination/chime/sound_winmm/webm_clip 的无主 QTimer——现状「C++ 连接钉住到进程退出」，有 `_LIVE_SHELLS`/`_shutdown_live_for_tests` 每测收口防线）暂不 blanket 治理，留证据驱动：若裸全量仍现漂移崩，按同模式（过继 app / 注册收口）逐个补修。
 
+## D69（2026-11-29，vendor `v4.4.0-whale.21` + 插件三字段）：live 表达面收尾——弹幕气泡合并 + 分源样式配置面
+
+**范围**：兑现 D67 两项显式后置（裁定 4 弹幕气泡合并、三套 accent 色写死桌宠）。两条实现裁定（设计稿 §14.3 item5 后 D69 小节 + 决策表 D69 行先改后码）：
+
+1. **配置面归插件 live row，桌面零新设置域**：与 `speak` 同口径（配置归插件、呈现归桌宠）。`live.ts` Config 新增三个 volatile 字段——`bubbleMerge`（出厂 true）、`bubbleMergeWindowMs`（出厂 2000，clamp 0–10000）、`bubbleAccents`（`{p0,p1,p2}` 三色，出厂 `#e8a33d/#6fb7ff/#8fd07a`，normalize 校验 `#rgb/#rrggbb` 非法逐键回退出厂）；`LiveStatus` 加 `presentation` 对象（status() 回传，api.ts `{ok,...status}` 透传直达 `/pet/v1/live/status`）。客户端 `voice.mjs` LiveConfigPage：合并 checkbox + 窗口 numberField（0 = 不合并）+ 三色 textInput（placeholder 出厂色）+ 归一/保存 ops。
+2. **合并 = p2-only 的 presenter 侧合并窗**：`pet/live_relay.py`——`_refresh_speak` 泛化 `_refresh_presentation`（speak + presentation 快照，fail-soft 保持上次：初值 `_bubble_merge=False`/窗 2000/出厂色 = 插件读不到时 D67 旧行为回归锁）；合并器放 LiveRelay（drain 执行处，GUI 线程）：`_merge_buffer` + `_merge_timer=QTimer(self)`（singleShot **带父**，D68 家族纪律）；drain 出队 `window_of=='p2'` ∧ merge 开 ∧ 窗 > 0 → 缓冲（首条起窗、**满 3 条 `MERGE_MAX_ITEMS` 立即冲刷**——单条 maxReplyChars 50 天然限 150 字无需字符 cap）；`_flush_merge()` 折叠成一个 `LiveReplyEvent`（text `\n` 拼接、seq/entry/source_label/speak 取最后一条）走原 `on_reply`；**P0/P1 插队零特殊处理**（即时 on_reply + reader 优先级队列）；`stop()` 先冲缓冲（不静默丢，红线 7）。`ACCENT_BY_WINDOW` 降级为出厂默认 + `accents()` 快照方法；`app.py _present_live_reply` 仅 accent 取值一行改 `relay.accents().get(...)`（relay 缺席回退出厂）。AppShell 其余零改动（看到的仍是「一条事件」）。
+
+**测试**：桌面 `test_live_relay.py` 21→33（+12：窗内两条折叠/3 条 cap 即冲刷/50ms 短窗实转 QTimer 接线/P0 不被缓冲挡/merge 关逐条回归/窗 0 逐条/accents 覆盖 + 非法逐键回退/presentation fail-soft/计时器带父形状守卫/stop 冲刷/AppShell relay accents 覆盖与缺席出厂/**relay 过继 app 形状守卫**）；现有 21 条**零改动**全绿——relay 呈现面初值 = D67 行为使然（顺带勘误：D67 台账记「19 条」实为 21 条，本刀按 git HEAD 复核）。插件 `live.test.mjs` +2（normalize 出厂默认/非法色回退/clamp + reconfigure 热更新 presentation 回传）+ status 形状补 presentation 深比较；`client-ui.test.mjs` +1（D69 表单/patch 形状）。**插件 315/315**。
+
+**执行期抓到的两件事（真浏览器 + 全量的验收价值）**：
+
+1. **voice.mjs 语法错误被真浏览器当场拦下（红线 7 又一功）**：首次交付时插入段落多了一个闭括号——`tsc` 只编译 src/（client 是纯 JS 不走构建链），`node --test` 的 client-ui 断言只匹配**源码文本**不执行，双双放行；真浏览器里客户端半整包加载失败 → plugins.row.config 三个槽全未注册 → 插件详情页「配置 dsh-pet-suite/…」按钮全消失，当场暴露。`node --check client/voice.mjs` 定位修复，315/315 复绿。教训收口：**改 client/*.mjs 后必须 `node --check` + 真浏览器过一遍插件页**（§9 后续可立事实）。
+2. **`_release_live_relay` 命中 §9 #63 同族形状（D69 执行期加固）**：relay 无父子、挂着跨线程 queued 事件（`worker.arrived`→drain），release 时置空 `self.live_relay` = 最后一个 Python 引用在栈内清零 → shiboken 立即删 C++ → 在途排队事件悬垂；D69 又给 relay 加了子 QTimer， stakes 升高。按 D68 治理口径就地加固：`LiveRelay.__init__` 过继 QApplication（`parent is None and app is not None` 才 setParent——无 app 的纯单测行为不变）+ `_release_live_relay` 补 `relay.deleteLater()`（DeferredDelete FIFO）。设计稿 §14.3 D69 小节补裁定 3。
+
+**活宿主真浏览器 E2E（D69 全链，127.0.0.1:3080 whale 宿主重启后）**：`GET /pet/v1/live/status` 出现 `presentation` 三字段（出厂 `bubbleMerge:true`/`2000`/三出厂色）；插件详情页出现「配置 dsh-pet-suite/live」→ LiveConfigPage 渲染合并 checkbox（checked）+ 合并窗口 spinbutton（2000）+ 三色输入（出厂值，placeholder 同值）+「改完约 3 秒生效」说明行；保存往返：窗 2000→3000 + p0 `#e8a33d`→`#ff0000` → 已保存提示 → **status 热更新回传 `{3000, #ff0000}`**（volatile-update→normalize→presentation 全链）；非法色 `nope` 保存 → normalize 逐键回退，status p0 回出厂 `#e8a33d`；恢复出厂保存 → status 回 `2000/#e8a33d`。状态卡 -352 风控口径照常显式（B 站间歇性，§9 #62）。
+
+**裸全量（两轮）**：① **加固前取证跑**（完整日志，19:19）：**7102 passed / 16 skipped / 1 failed，全程零原生崩溃**——唯一失败 = `test_menu_outside_dismiss::test_tray_menu_gets_the_guard`（D68 已定性的并发切片抢 CPU 时序 flake：单跑复验即过）；首轮被 `tail -5` 截断的「崩溃栈尾巴」实为误读——完整日志里根本没有 `Windows fatal exception`（教训：后台验收跑禁用截断管道，全量输出必须完整落盘）。② **最终代码验收跑（D69 定稿，18:44）：`7104 passed / 16 skipped`——零失败、零原生崩溃**（= 7092 + D69 净增 12 条，全程无 freeze）。
+
 ### （待续）

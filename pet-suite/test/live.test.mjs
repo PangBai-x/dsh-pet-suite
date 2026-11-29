@@ -302,7 +302,47 @@ test('status：连接/在线门/计数/窗口/最近回复全字段', async (t) 
   }, 'ws 客户端未启动（单测直接驱动 handleEvent）')
   assert.equal(typeof st.online, 'boolean')
   assert.equal(typeof st.speak, 'boolean', 'D67：speak 元数据随状态面回传')
+  assert.deepEqual(st.presentation, {
+    bubbleMerge: true, bubbleMergeWindowMs: 2000,
+    accents: { p0: '#e8a33d', p1: '#6fb7ff', p2: '#8fd07a' },
+  }, 'D69：呈现面快照随状态面回传（出厂默认）')
   assert.deepEqual(Object.keys(st.counters).sort(), [
     'dropped', 'failed', 'generated', 'received', 'sampled', 'unavailable', 'unbound',
   ])
+})
+
+/* ── D69 呈现面（合并窗 + 分源配色）───────────────────────────────────── */
+
+test('normalizeLiveConfig：D69 呈现面出厂默认 + 非法色值逐键回退 + 窗口 clamp', () => {
+  const defaults = normalizeLiveConfig({})
+  assert.equal(defaults.bubbleMerge, true, '出厂开（D67 后置项兑现）')
+  assert.equal(defaults.bubbleMergeWindowMs, 2000)
+  assert.deepEqual(defaults.bubbleAccents, { p0: '#e8a33d', p1: '#6fb7ff', p2: '#8fd07a' })
+
+  const custom = normalizeLiveConfig({
+    bubbleMerge: false,
+    bubbleMergeWindowMs: 99999,
+    bubbleAccents: { p0: '#f00', p1: 'nope', p2: '#0f0f0f' },
+  })
+  assert.equal(custom.bubbleMerge, false)
+  assert.equal(custom.bubbleMergeWindowMs, 10000, '窗 clamp 0..10000')
+  assert.deepEqual(custom.bubbleAccents, { p0: '#f00', p1: '#6fb7ff', p2: '#0f0f0f' },
+    '#rgb/#rrggbb 合法；非法 p1 逐键回退出厂色')
+
+  const absent = normalizeLiveConfig({ bubbleAccents: { p2: 42 } })
+  assert.equal(absent.bubbleAccents.p2, '#8fd07a', '非字符串 = 回退出厂')
+})
+
+test('reconfigure 热更新：presentation 随新配置回传（volatile 生效面）', async (t) => {
+  const h = await makeHarness()
+  t.after(h.cleanup)
+  h.impl.reconfigure(normalizeLiveConfig({
+    enabled: true, roomId: '1234', ownerUid: 999, sampleRate: 1,
+    bubbleMerge: false, bubbleMergeWindowMs: 500,
+    bubbleAccents: { p0: '#123456', p1: '#abcdef', p2: '#654321' },
+  }))
+  assert.deepEqual(h.impl.status().presentation, {
+    bubbleMerge: false, bubbleMergeWindowMs: 500,
+    accents: { p0: '#123456', p1: '#abcdef', p2: '#654321' },
+  }, '桌宠 relay 每轮 live_status 现取的就是这份快照')
 })

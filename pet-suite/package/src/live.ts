@@ -46,6 +46,13 @@ export const Config = z.object({
   maxReplyChars: z.number().default(50).description('回复单条上限字符数（§13：50）'),
   sensitiveWords: z.array(z.string()).default([]).description('附加敏感词表（在内置底表之上叠加，只拦弹幕文本）'),
   danmakuWindow: z.number().default(10).description('主人回复注入的近期弹幕条数（§13 跨会话上下文）'),
+  bubbleMerge: z.boolean().default(true).description('弹幕（p2）气泡合并：窗内多条折叠一条多行气泡（D69）'),
+  bubbleMergeWindowMs: z.number().default(2000).description('合并窗毫秒数（0 = 不合并；上限 1 万，D69）'),
+  bubbleAccents: z.object({
+    p0: z.string().default('#e8a33d').description('礼物/上舰气泡配色（#rgb 或 #rrggbb）'),
+    p1: z.string().default('#6fb7ff').description('主人弹幕气泡配色'),
+    p2: z.string().default('#8fd07a').description('弹幕回复气泡配色'),
+  }).description('分源气泡配色（桌宠呈现面消费；非法色值逐键回退出厂，D69）'),
 }).volatile()
 
 export interface LiveConfig {
@@ -61,6 +68,9 @@ export interface LiveConfig {
   maxReplyChars: number
   sensitiveWords: string[]
   danmakuWindow: number
+  bubbleMerge: boolean
+  bubbleMergeWindowMs: number
+  bubbleAccents: { p0: string; p1: string; p2: string }
 }
 
 /** volatile 字段是 `{ get() }` 引用；普通配置是原值（与 tts.ts 同口径）。 */
@@ -69,6 +79,15 @@ function readOf<T>(input: unknown): T | undefined {
     return (input as { get: () => T }).get()
   }
   return input as T | undefined
+}
+
+/** 合法色值（桌宠侧同口径）：#rgb / #rrggbb；其余逐键回退出厂色。 */
+const HEX_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/
+const FACTORY_ACCENTS = { p0: '#e8a33d', p1: '#6fb7ff', p2: '#8fd07a' }
+
+function colorOf(raw: unknown, factory: string): string {
+  const v = readOf<unknown>(raw)
+  return typeof v === 'string' && HEX_COLOR_RE.test(v) ? v : factory
 }
 
 export function normalizeLiveConfig(raw: unknown): LiveConfig {
@@ -85,6 +104,7 @@ export function normalizeLiveConfig(raw: unknown): LiveConfig {
       if (w) words.push(w)
     }
   }
+  const accentsRaw = readOf<Record<string, unknown>>(source.bubbleAccents)
   return {
     enabled: readOf<boolean>(source.enabled) === true,
     roomId: String(readOf<unknown>(source.roomId) ?? '').trim(),
@@ -98,6 +118,13 @@ export function normalizeLiveConfig(raw: unknown): LiveConfig {
     maxReplyChars: num(readOf<unknown>(source.maxReplyChars), 50, 10, 500),
     sensitiveWords: words,
     danmakuWindow: num(readOf<unknown>(source.danmakuWindow), 10, 0, 50),
+    bubbleMerge: readOf<boolean>(source.bubbleMerge) !== false,
+    bubbleMergeWindowMs: num(readOf<unknown>(source.bubbleMergeWindowMs), 2000, 0, 10000),
+    bubbleAccents: {
+      p0: colorOf(accentsRaw?.p0, FACTORY_ACCENTS.p0),
+      p1: colorOf(accentsRaw?.p1, FACTORY_ACCENTS.p1),
+      p2: colorOf(accentsRaw?.p2, FACTORY_ACCENTS.p2),
+    },
   }
 }
 
@@ -141,6 +168,12 @@ export interface LiveStatus {
   online: boolean
   /** 是否朗读回复（D67：桌宠半表达侧消费；配置在插件、呈现归桌宠）。 */
   speak: boolean
+  /** 呈现面快照（D69：合并窗 + 分源配色；桌宠 relay 每轮现取，fail-soft 保持上次）。 */
+  presentation: {
+    bubbleMerge: boolean
+    bubbleMergeWindowMs: number
+    accents: { p0: string; p1: string; p2: string }
+  }
   counters: { received: number; generated: number; dropped: number; sampled: number; unbound: number; unavailable: number; failed: number }
   gate: ReturnType<LiveGate['snapshot']>
   /** 弹幕窗口预览（最近 N 条原文行）。 */
@@ -271,6 +304,11 @@ export class LiveServiceImpl {
       },
       online: this.petOnline(),
       speak: this.config.speak,
+      presentation: {
+        bubbleMerge: this.config.bubbleMerge,
+        bubbleMergeWindowMs: this.config.bubbleMergeWindowMs,
+        accents: { ...this.config.bubbleAccents },
+      },
       counters: { ...this.counters },
       gate: this.gate.snapshot(),
       window: this.windowLines(this.config.danmakuWindow),
