@@ -38,6 +38,7 @@ import {
   QqGate,
   type ParsedQqMessage,
 } from './qq-gate.js'
+import { OfficialTransport } from './qq-official.js'
 import { OnebotTransport, type OnebotState } from './qq-onebot.js'
 import {
   encodeWavPcm16,
@@ -62,6 +63,14 @@ export const Config = z.object({
     token: z.string().default('').description('access token（明文，可空；也可改用凭据名）'),
     tokenEnv: z.string().default('').description('token 凭据名（DSH 凭据文件 / 环境变量，如 ONEBOT_TOKEN）'),
   }).default({}),
+  official: z.object({
+    enabled: z.boolean().default(false).description('启用官方 Bot 传输（QQ 开放平台，v1 文本闭环，D70）'),
+    appId: z.string().default('').description('开放平台 AppID'),
+    appSecret: z.string().default('').description('开放平台 AppSecret（明文，可空；也可改用凭据名）'),
+    secretEnv: z.string().default('').description('AppSecret 凭据名（DSH 凭据文件 / 环境变量，如 QQ_OFFICIAL_SECRET）'),
+    ownerOpenids: z.array(z.string()).default([]).description('主人 openid 列表（官方传输 owner 判定；状态卡「最近 openid」复制）'),
+    apiBase: z.string().default('').description('REST 基域名（留空 = 官方 api.bot.qq.com；沙箱/测试 mock 指向用）'),
+  }).default({}),
   adminQqs: z.array(z.number()).default([]).description('管理员 QQ 号（owner 判定，只看号码）'),
   gate: z.object({
     requireAt: z.boolean().default(true).description('群内仅 @ 机器人触发'),
@@ -77,6 +86,7 @@ export const Config = z.object({
 
 export interface QqConfig {
   onebot: { enabled: boolean; wsUrl: string; token: string; tokenEnv: string }
+  official: { enabled: boolean; appId: string; appSecret: string; secretEnv: string; ownerOpenids: string[]; apiBase: string }
   adminQqs: number[]
   gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; maxReplyChars: number; voicePerGroupPerMinute: number }
   outputMode: string
@@ -95,6 +105,7 @@ function readOf<T>(input: unknown): T | undefined {
 export function normalizeQqConfig(raw: unknown): QqConfig {
   const source = readOf<Record<string, unknown>>(raw) ?? {}
   const onebotRaw = readOf<Record<string, unknown>>(source.onebot) ?? {}
+  const officialRaw = readOf<Record<string, unknown>>(source.official) ?? {}
   const gateRaw = readOf<Record<string, unknown>>(source.gate) ?? {}
   const adminQqs: number[] = []
   const list = readOf<unknown>(source.adminQqs)
@@ -102,6 +113,14 @@ export function normalizeQqConfig(raw: unknown): QqConfig {
     for (const item of list) {
       const n = Number(item)
       if (Number.isSafeInteger(n) && n > 0) adminQqs.push(n)
+    }
+  }
+  const ownerOpenids: string[] = []
+  const openidList = readOf<unknown>(officialRaw.ownerOpenids)
+  if (Array.isArray(openidList)) {
+    for (const item of openidList) {
+      const s = String(item ?? '').trim()
+      if (s) ownerOpenids.push(s)
     }
   }
   const num = (v: unknown, d: number, min: number, max: number): number => {
@@ -115,6 +134,14 @@ export function normalizeQqConfig(raw: unknown): QqConfig {
       wsUrl: String(readOf<unknown>(onebotRaw.wsUrl) ?? '').trim(),
       token: String(readOf<unknown>(onebotRaw.token) ?? '').trim(),
       tokenEnv: String(readOf<unknown>(onebotRaw.tokenEnv) ?? '').trim(),
+    },
+    official: {
+      enabled: readOf<boolean>(officialRaw.enabled) === true,
+      appId: String(readOf<unknown>(officialRaw.appId) ?? '').trim(),
+      appSecret: String(readOf<unknown>(officialRaw.appSecret) ?? '').trim(),
+      secretEnv: String(readOf<unknown>(officialRaw.secretEnv) ?? '').trim(),
+      ownerOpenids,
+      apiBase: String(readOf<unknown>(officialRaw.apiBase) ?? '').trim(),
     },
     adminQqs,
     gate: {
@@ -162,16 +189,35 @@ export interface QqStatus {
     reconnects: number
     lastHeartbeatAt: number
   }
+  /** 官方 Bot 传输状态（D70；传输未启用/未创建 = undefined）。 */
+  official?: {
+    enabled: boolean
+    appId: string
+    state: OnebotState
+    lastError: string
+    reconnects: number
+    lastHeartbeatAt: number
+    /** token 过期时间戳（0 = 尚未获取）。 */
+    tokenExpiresAt: number
+    /** seq 管理器跟踪中的被动回复数。 */
+    pendingReplies: number
+    /** 最近收到事件的 openid（ownerOpenids 配置面：状态卡显示供复制）。 */
+    lastOpenids: string[]
+  }
   counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
   gate: ReturnType<QqGate['snapshot']>
 }
 
 export class QqServiceImpl {
-  private transport: OnebotTransport | null = null
+  /** 双传输（D9/D70）：OneBot 与官方 Bot 可并存，回复按 msg.source 路由。 */
+  private transports: { onebot: OnebotTransport | null; official: OfficialTransport | null } = { onebot: null, official: null }
   private gate: QqGate
   private counters = { received: 0, replied: 0, dropped: 0, unbound: 0, failed: 0, commands: 0 }
   private config: QqConfig
   private lastTransportKey = ''
+  private lastOfficialKey = ''
+  /** 官方传输最近事件的 openid（状态卡显示供 ownerOpenids 复制；≤5 条去重）。 */
+  private readonly recentOpenids: string[] = []
 
   constructor(
     private readonly core: NonNullable<ReturnType<typeof getPetCore>>,
@@ -219,25 +265,34 @@ export class QqServiceImpl {
     return `${cfg.onebot.wsUrl}|${cfg.onebot.token}|${cfg.onebot.tokenEnv}`
   }
 
-  /** 按（新）配置同步传输生命周期；配置变更（地址/凭据）即重建连接。 */
+  private officialKey(cfg: QqConfig): string {
+    return `${cfg.official.appId}|${cfg.official.appSecret}|${cfg.official.secretEnv}|${cfg.official.apiBase}`
+  }
+
+  /** 按（新）配置同步两条传输生命周期；配置变更（地址/凭据）即重建连接。 */
   syncTransport(): void {
+    this.syncOnebot()
+    this.syncOfficial()
+  }
+
+  private syncOnebot(): void {
     const cfg = this.config
     const key = this.transportKey(cfg)
     const shouldRun = cfg.onebot.enabled && cfg.onebot.wsUrl !== ''
     if (!shouldRun) {
-      if (this.transport) {
-        this.transport.stop()
-        this.transport = null
+      if (this.transports.onebot) {
+        this.transports.onebot.stop()
+        this.transports.onebot = null
         this.lastTransportKey = ''
         this.warn('OneBot 传输已停（未启用或未配置 ws 地址）')
       }
       return
     }
-    if (this.transport && key === this.lastTransportKey) return
-    if (this.transport) this.transport.stop()
+    if (this.transports.onebot && key === this.lastTransportKey) return
+    if (this.transports.onebot) this.transports.onebot.stop()
     const token = ringApiKey({ apiKey: cfg.onebot.token, apiKeyEnv: cfg.onebot.tokenEnv })
     this.lastTransportKey = key
-    this.transport = new OnebotTransport({
+    this.transports.onebot = new OnebotTransport({
       url: cfg.onebot.wsUrl,
       token,
       onEvent: (frame) => {
@@ -247,7 +302,7 @@ export class QqServiceImpl {
       },
       log: (message) => this.log(message),
     })
-    this.transport.start()
+    this.transports.onebot.start()
     if (cfg.outputMode !== 'text' && !resolveFfmpeg(cfg.ffmpegPath)) {
       // D61：语音输出要经 silk 转码（mp3 → PCM → silk）；ffmpeg 缺失 = 语音必败
       // → 每次都会降级补发文本。开局就显式说清（红线 7），不等人踩。
@@ -255,25 +310,65 @@ export class QqServiceImpl {
     }
   }
 
+  private syncOfficial(): void {
+    const cfg = this.config
+    const key = this.officialKey(cfg)
+    const shouldRun = cfg.official.enabled && cfg.official.appId !== ''
+      && (cfg.official.appSecret !== '' || cfg.official.secretEnv !== '')
+    if (!shouldRun) {
+      if (this.transports.official) {
+        this.transports.official.stop()
+        this.transports.official = null
+        this.lastOfficialKey = ''
+        this.warn('官方 Bot 传输已停（未启用或 appId/secret 未配置）')
+      }
+      return
+    }
+    if (this.transports.official && key === this.lastOfficialKey) return
+    if (this.transports.official) this.transports.official.stop()
+    const secret = ringApiKey({ apiKey: cfg.official.appSecret, apiKeyEnv: cfg.official.secretEnv })
+    this.lastOfficialKey = key
+    this.transports.official = new OfficialTransport({
+      appId: cfg.official.appId,
+      appSecret: secret,
+      ...(cfg.official.apiBase ? { baseUrl: cfg.official.apiBase } : {}),
+      onEvent: (message) => {
+        this.handleMessage(message).catch((error) => {
+          this.warn(`处理消息异常：${error instanceof Error ? error.message : String(error)}`)
+        })
+      },
+      log: (message) => this.log(message),
+    })
+    this.transports.official.start()
+    if (cfg.outputMode !== 'text') {
+      this.warn('官方 Bot 传输暂不支持语音输出（v1 文本闭环，§12.1）——语音模式将显式降级补发文本')
+    }
+  }
+
   /** volatile 热更新入口：闸门参数变了重建窗口状态，传输键变了重连。 */
   reconfigure(cfg: QqConfig): void {
     const paramsChanged = JSON.stringify(cfg.gate) !== JSON.stringify(this.config.gate)
     const wasEnabled = this.config.onebot.enabled
+    const wasOfficial = this.config.official.enabled
     this.config = cfg
     if (paramsChanged) this.gate = this.makeGate()
     if (!cfg.onebot.enabled && wasEnabled) this.warn('OneBot 传输随配置关闭')
+    if (!cfg.official.enabled && wasOfficial) this.warn('官方 Bot 传输随配置关闭')
     this.syncTransport()
   }
 
   stop(): void {
-    this.transport?.stop()
-    this.transport = null
+    this.transports.onebot?.stop()
+    this.transports.onebot = null
+    this.transports.official?.stop()
+    this.transports.official = null
   }
 
   status(): QqStatus {
-    const t = this.transport
+    const t = this.transports.onebot
+    const o = this.transports.official
     return {
-      enabled: this.config.onebot.enabled,
+      enabled: this.config.onebot.enabled || this.config.official.enabled,
       outputMode: this.config.outputMode,
       voicePending: this.config.outputMode !== 'text',
       connection: {
@@ -283,9 +378,52 @@ export class QqServiceImpl {
         reconnects: t?.reconnects ?? 0,
         lastHeartbeatAt: t?.lastHeartbeatAt ?? 0,
       },
+      ...(o
+        ? {
+            official: {
+              enabled: this.config.official.enabled,
+              appId: o.appId,
+              state: o.state,
+              lastError: o.lastError,
+              reconnects: o.reconnects,
+              lastHeartbeatAt: o.lastHeartbeatAt,
+              tokenExpiresAt: o.tokenExpiresAt,
+              pendingReplies: o.pendingReplies,
+              lastOpenids: [...this.recentOpenids],
+            },
+          }
+        : {}),
       counters: { ...this.counters },
       gate: this.gate.snapshot(),
     }
+  }
+
+  /** trust 判定（D70）：OneBot 看号码 ∈ admin_qqs；官方看 openid ∈ ownerOpenids。 */
+  private trustOf(msg: ParsedQqMessage): import('./memory.js').MessageTrust {
+    if (msg.source === 'official') {
+      if (this.config.official.ownerOpenids.includes(String(msg.senderId))) return 'owner'
+      return msg.isGroup ? 'group-other' : 'dm-other'
+    }
+    return classifyTrust(msg.senderId, this.config.adminQqs, msg.isGroup)
+  }
+
+  /** 入口 id（D70 映射）：owner 私聊共用 qq-private（§12.3）；官方群独立 openid 入口。 */
+  private entryOf(msg: ParsedQqMessage, trust: import('./memory.js').MessageTrust): string {
+    if (msg.isGroup) {
+      return msg.source === 'official' ? `qq-official-group:${msg.groupId}` : `qq-group:${msg.groupId}`
+    }
+    return trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`
+  }
+
+  private transportOf(source: 'onebot' | 'official'): OnebotTransport | OfficialTransport | null {
+    return source === 'official' ? this.transports.official : this.transports.onebot
+  }
+
+  private recordOfficialOpenid(msg: ParsedQqMessage): void {
+    const openid = String(msg.senderId ?? '')
+    if (!openid || this.recentOpenids.includes(openid)) return
+    this.recentOpenids.push(openid)
+    if (this.recentOpenids.length > 5) this.recentOpenids.shift()
   }
 
   /** 一条 ws 帧 → 全管线（异步；异常由调用方捕获留痕）。pending = 主人待办重放。 */
@@ -293,12 +431,17 @@ export class QqServiceImpl {
     const parsed = parseOnebotFrame(frame)
     if (parsed.kind === 'meta') return
     if (parsed.kind !== 'message' || parsed.self) return
-    const msg = parsed as ParsedQqMessage
+    await this.handleMessage(parsed as ParsedQqMessage, { pending })
+  }
+
+  /** 归一后的消息 → 全管线（OneBot 与官方传输共用；D70 双传输接缝）。 */
+  private async handleMessage(msg: ParsedQqMessage, { pending = false }: { pending?: boolean } = {}): Promise<void> {
     if (!msg.senderId || (msg.isGroup && msg.groupId === null)) return
     if (!pending) this.counters.received += 1
+    if (msg.source === 'official') this.recordOfficialOpenid(msg)
 
-    const trust = classifyTrust(msg.senderId, this.config.adminQqs, msg.isGroup)
-    const entry = msg.isGroup ? `qq-group:${msg.groupId}` : (trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`)
+    const trust = this.trustOf(msg)
+    const entry = this.entryOf(msg, trust)
 
     // D65：QQ 通道命令解析（插件内自解析，§9 #60；边界 = §12 管理员指令条）。
     // 只认 admin_qqs（owner trust）；owner 私聊免 @、群 @ 必需；名单外的命令形态
@@ -308,11 +451,13 @@ export class QqServiceImpl {
       const commandInput = matchPetCommandText(msg.text ?? '')
       if (commandInput !== undefined) {
         this.counters.commands += 1
-        if (!this.transport) throw new Error('OneBot 传输未运行，命令回复未发送')
+        const transport = this.transportOf(msg.source)
+        if (!transport) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，命令回复未发送`)
         const result = runPetCommand(this.commandDeps(), { entry: entry as EntryId }, commandInput)
         const replyText = result.text || '完成'
-        if (msg.isGroup && msg.groupId !== null) await this.transport.sendGroupText(msg.groupId, replyText)
-        else await this.transport.sendPrivateText(msg.senderId!, replyText)
+        const opts = { msgId: msg.messageId || undefined }
+        if (msg.isGroup && msg.groupId !== null) await transport.sendGroupText(msg.groupId, replyText, opts)
+        else await transport.sendPrivateText(msg.senderId!, replyText, opts)
         this.log(`命令已执行（entry=${entry} input=${JSON.stringify(commandInput)} kind=${result.kind} chars=${replyText.length}）`)
         return
       }
@@ -413,7 +558,9 @@ export class QqServiceImpl {
     void this.deliver(entry, msg, sessionId, trust, result).finally(() => {
       if (ownerPending) {
         this.log(`处理主人待办（entry=${entry}）`)
-        void this.handleFrame(buildFrameFromPending(ownerPending), { pending: true })
+        // D70：待办直接以归一消息重放（原 ParsedQqMessage 全字段保真——旧版重建
+        // OneBot frame 再 parse 会丢官方传输的 openid 形态）。
+        void this.handleMessage(ownerPending, { pending: true })
       }
     })
   }
@@ -462,7 +609,11 @@ export class QqServiceImpl {
 
   /** D61：回复文本 → TTS（按会话所属档计 D22 tts 闸门）→ mp3 → silk → record 段。 */
   private async sendVoiceReply(msg: ParsedQqMessage, sessionId: string, text: string): Promise<void> {
-    const t = this.transport
+    if (msg.source === 'official') {
+      // D70：官方传输 v1 无语音发送能力（§12.1）——显式报错走 deliver 的降级补文本。
+      throw new Error('官方 Bot 传输暂不支持语音输出（v1 文本闭环）——降级补发文本')
+    }
+    const t = this.transports.onebot
     if (!t) throw new Error('OneBot 传输未运行，语音未发送')
     const tts = getTtsService()
     if (!tts) throw new Error('语音合成组件未启用（插件页「包含的组件」里开启 tts）')
@@ -484,14 +635,15 @@ export class QqServiceImpl {
   }
 
   private async reply(msg: ParsedQqMessage, text: string): Promise<void> {
-    const t = this.transport
-    if (!t) throw new Error('OneBot 传输未运行，回复未发送')
+    const t = this.transportOf(msg.source)
+    if (!t) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，回复未发送`)
     const clamped = clampReply(text, this.config.gate.maxReplyChars)
+    const opts = { msgId: msg.messageId || undefined }
     if (msg.isGroup && msg.groupId !== null) {
-      await t.sendGroupText(msg.groupId, clamped)
+      await t.sendGroupText(msg.groupId, clamped, opts)
       return
     }
-    await t.sendPrivateText(msg.senderId!, clamped)
+    await t.sendPrivateText(msg.senderId!, clamped, opts)
   }
 
   /** 通知类消息（未绑档提示 / 会话创建失败）：不走闸门（owner 主动面），照发。 */
@@ -592,26 +744,6 @@ export class QqServiceImpl {
   }
 }
 
-/** 待办消息在回合收尾重放：构造与原事件同形的 frame（handleFrame 全管线复用）。 */
-/** 主人待办重放：按 segment 数组重建（D61 修复——旧版只带 text，会丢 record 段
- * （语音待办重放退化为空文本被 empty-text 丢）与 @ 段（requireAt 群里被
- * at-required 丢）。其余字段照抄原消息（message_id 不变 → 幂等键稳定）。 */
-function buildFrameFromPending(msg: ParsedQqMessage): unknown {
-  const message: unknown[] = []
-  if (msg.atMe && msg.selfId !== null) message.push({ type: 'at', data: { qq: String(msg.selfId) } })
-  if (msg.text) message.push({ type: 'text', data: { text: msg.text } })
-  if (msg.voice) message.push({ type: 'record', data: { file: msg.voice } })
-  return {
-    post_type: 'message',
-    message_type: msg.isGroup ? 'group' : 'private',
-    self_id: msg.selfId,
-    user_id: msg.senderId,
-    group_id: msg.groupId,
-    message_id: msg.messageId,
-    message: message.length > 0 ? message : '',
-  }
-}
-
 // ── row 装配 ─────────────────────────────────────────────────────────────────
 
 export const name = 'dsh-pet-suite-qq'
@@ -637,6 +769,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     impl.syncTransport()
     ctx.logger?.info?.(
       `[pet-suite:qq] QQ 组件已装载（onebot=${cfg.onebot.enabled ? cfg.onebot.wsUrl || '未配置地址' : '关'}，` +
+      `official=${cfg.official.enabled ? cfg.official.appId || '未配置 appId' : '关'}，` +
       `admin=${cfg.adminQqs.length} 人，输出=${cfg.outputMode}${cfg.outputMode !== 'text' ? '（未实现→text）' : ''}）`,
     )
   }

@@ -86,6 +86,7 @@
 | D66 | **M6 前置：live row 插件半（2026-11-29，插件侧）**：B 站弹幕 ws 客户端（`bilibili.ts`，社区通用协议 blivedm 同款——匿名 uid=0、protover=2 zlib、danmu.info token、30s 心跳，仅 `node:zlib`）+ 节流状态机（`live-gate.ts`：敏感词可配+内置底表 → 抽样 → 同用户冷却 → 忙线 P2 抑制 P0/P1 豁免）+ `live.ts` 三窗管线（DANMU_MSG→p2 / 主人 UID→p1 / 礼物·上舰·关注→p0；谢礼/关注文案 LLM 生成；`pet-live-<seq>` 幂等；桌宠在线门 `petCore.clients(30)`；弹幕环形缓冲 `danmakuWindow()`）+ agentbind 主人回复注入【弹幕】段（`<untrusted>`）+ `GET /pet/v1/live/status` + 客户端 LiveConfigPage。三处实现裁定见 §13.1（关注随礼物窗 / 被抑制弹幕暂不写上下文 / 主人弹幕记忆张力留裁定）。 | M6 前置（用户裁定方向）；§13 既有行为设计非新增，三处留白按最保守路径取定并显式记录；B 站认证细节零条文 → §16 风险兜底（连通性实测 = 唯一真验，失败显式报错）。桌宠半（输出仲裁器 + 气泡分源）留下一刀。 |
 | D67 | **M6 live 桌宠半表达侧（2026-11-29，vendor `v4.4.0-whale.19` + 插件一行）**：四条实现裁定见 §14.3 item5 后 D67 小节（①呈现 = 头顶气泡 + subtitle 来源徽标 + 三套出厂配色，聊天窗不动红线 6；②传输 = 三窗增量轮询 3s seq 游标，**轮询即在线心跳**——`clients(30)` 恒非空 = 在线门常开，轮询停 30s 后自动关 = 暂停生成；③朗读优先级 = `ChatReplyReader` 队列元素带 `{source, priority}`，跨源按优先级插入、同源连发替换未播句、正在播句子不打断、主人无参路径零变化；④弹幕气泡合并后置，第一刀串行排队）。新模块 `pet/live_relay.py`（LiveRelay 轮询线程 + LiveArbiter 优先级队列）+ 功能门 `FeatureSpec('live')` needs_brain、AppShell 双闸接线。§17-36 B 站 token 中继不在本刀。 | §14.3 item5 输出仲裁器是既有设计（非新增裁定）；表达侧不依赖 §17-36 风控路径（桌宠只读既有 `/pet/v1/sessions` 面零新端点）；轮询即心跳 = line 622「SSE/health 恢复自动续上」的最小落地形态。端到端（弹幕→生成→桌宠出声）待 §17-36 落定后验收。 |
 | D69 | **live 表达面收尾：气泡合并 + 分源样式配置面（2026-11-29，vendor `v4.4.0-whale.21` + 插件三字段）**：两条实现裁定见 §14.3 item5 后 D69 小节（①配置面归插件 live row——`bubbleMerge`/`bubbleMergeWindowMs`/`bubbleAccents` 三 volatile 字段 + `LiveStatus.presentation` 回传，relay 每轮现取 fail-soft，桌面零新设置域；②合并 = p2-only presenter 侧合并窗——首条 p2 进缓冲起 2s 窗、满 3 条即冲刷、冲刷折叠一个合并事件走原 `on_reply`（text `\n` 拼接、元数据取最后一条），P0/P1 插队零特殊处理，AppShell 零改动）。`ACCENT_BY_WINDOW` 降级为出厂默认、accent 取值走 `relay.accents()`。 | D67 裁定 4 与「样式写死」两项显式后置项兑现；配置面归插件与 `speak` 同口径（配置归插件、呈现归桌宠），LiveConfigPage 表单 + 真浏览器验收链现成；p0 保持逐条 = 谢礼每条单独气泡；merge 关/窗 0 = D67 回归锁。真实弹幕端的合并呈现依赖 B 站放行（§17-36 间歇性），单测假注入覆盖全链路。 |
+| D70 | **M5 收尾：QQ 官方 Bot 传输（2026-11-30，插件侧，v1 文本闭环）**：设计稿 §12.1 后 D70 实现小节（v2 API 事实全档：token 端点/`Authorization: QQBot` 头/网关 op 表/`GROUP_AND_C2C_EVENT=1<<25`/被动回复 msg_id 60min·5 次·msg_seq 递增/频控）。新 `src/qq-official.ts`（TokenManager + ws op 状态机 + 官方事件归一为 ParsedQqMessage(source:'official') + REST 发送 + per-msgId seq 管理器）；qq.ts 双传输接缝（`transports` Map 按 msg.source 路由 + Config.official + ownerOpenids 主人识别 + voice 能力缺席显式降级文本）+ QqStatus.official；客户端官方 Bot 卡 + 状态卡 official 行。入口映射：owner 私聊 `qq-private`（§12.3 共用）/群 `qq-official-group:<openid>`/非 owner 私聊 `dm:<openid>`；§12.3 active_transport 仲裁不实现（openid 与群号无映射 → 入口分离天然无冲突，偏差已记录）。§17-36 B 站风控路径用户自行裁定，不在本刀。 | D9 双传输裁定与 §12.1 口径的落地刀；API 事实已按官方 wiki v2 逐条核对（含被动窗 60min/5 次、去重 40054005、域名统一 api.bot.qq.com）；群机器人只收 @ 消息 = D23 atRequired 平台天然满足；真机验收待用户填 appid+secret（§17-37：intents 开通/频控/富媒体上限实测）；mock E2E（qq-official-mock）覆盖凭据到位前全链路。 |
 
 ---
 
@@ -572,6 +573,21 @@ interface SttProvider {
 - 语音：官方富媒体消息（`file_type=3`），**格式要求待验证**（silk / amr 需实测）。
 - 适用：对外公开、陌生人场景、需要正规机器人身份。
 - 影响：群聊 scope 只能记录「被 @ 的那几句」，不是整场对话。
+
+   **官方 Bot 传输实现（D70，2026-11-30，M5 收尾刀，v1 = 文本闭环）**——已核实的开放平台 v2 API 事实与实现裁定：
+
+   **API 事实（bot.q.qq.com/wiki v2，2026-11-30 核）**：
+   - token = `POST https://api.bot.qq.com/app/getAppAccessToken`（body `{appId, clientSecret}`）→ `{access_token, expires_in≈7200s}`；有效期内重复获取返回同值（重启安全），临期 60 秒内获取会拿到新值；**业务错误 HTTP 恒 200 看 body code**（100016 invalid appid or secret / 100001 Too many requests）。
+   - REST 基域名统一 `https://api.bot.qq.com`（v1 旧域名 api.sgroup.qq.com 不用）；鉴权头 = `Authorization: QQBot <access_token>`（无 AppID 头）。
+   - ws：`GET /gateway/bot` → `{url: "wss://api.bot.qq.com/websocket", session_start_limit}`；op 表 = 10 Hello `{d:{heartbeat_interval(毫秒)}}` → 2 Identify `{d:{token:"QQBot <token>", intents, shard:[0,1]}}` → op0 READY（`t:"READY"`，d.session_id）→ 上行 1 心跳 `{op:1, d:<最新 s>}`（首连 null）→ 下行 11 ACK → 0 Dispatch `{t, d, s, id}`；op9 Invalid Session / op7 Reconnect → 重连（v1 不做 op6 Resume：重连直接 identify，幂等 `clientMsgId` 已防重放，漏事件超被动窗本就不该回）。
+   - intents = `GROUP_AND_C2C_EVENT`（`1<<25`，十进制 33554432）：群事件 `GROUP_AT_MESSAGE_CREATE`（`d:{id, author:{id|user_openid|member_openid}, content, group_openid}`——群机器人**只收 @ 消息**，D23 atRequired 天然满足）与单聊 `C2C_MESSAGE_CREATE`（`author.user_openid`）。intents 需在开放平台事件订阅处开通，否则 identify 直接被关（真机验证项 §17-37）。
+   - 发送 = `POST /v2/groups/{group_openid}/messages` 与 `POST /v2/users/{user_openid}/messages`，body `{msg_type:0, content, msg_id, msg_seq}`；**被动回复 = 带 msg_id（事件 d.id），60 分钟内有效、每条消息最多 5 次（管理员群 50 次）；无 msg_id = 主动消息**（有独立配额，v1 恒带 msg_id）；**同 msg_id+msg_seq 会被去重（40054005）→ 每次回复必须递增 msg_seq**；content 长度超限 40054007、不允许 URL 40054010、msg_id 过期 304103/40034005；频控 bot 30（未认证）–60（认证）qpm、单群每天最多收 1000 条。
+
+   **实现裁定四条**：
+   1. **入口 id 映射**：owner 私聊 → `qq-private`（§12.3 权威语义：主人私聊两传输共用一份，出厂绑 default 开箱即用）；群（@ 触发）→ `qq-official-group:<group_openid>`；非 owner 私聊 → `dm:<openid>`（dm-other 语义不变）。**偏差记录**：openid 与真实群号**无映射**（openid 每 appid 独立但稳定）→ 官方群入口无法并进 OneBot 的 `qq-group:<群号>`，同一群开两传输 = 两个入口两份记忆，天然无冲突——§12.3 的 `active_transport` 并发仲裁**不实现**（v1 无双嘴场景）。
+   2. **主人识别**：官方 API 不给 QQ 号，只给 openid → 配置 `official.ownerOpenids`（等价 admin_qqs 信任级，用户显式配置）；classifyTrust 前官方事件先按 ownerOpenids 映射；状态卡显「最近 openid」供复制。
+   3. **seq 管理器 + token 刷新**：per-msgId 递增 seq（LRU ≤200 条）；token 缓存 + 提前 60s 刷新 + REST 401/identify 被拒强刷重试一次。
+   4. **v1 范围**：文本收发（msg_type=0）；`capabilities.voice=false` → 输出模式选语音时**显式降级补文本**（红线 7）；语音输入不做（官方事件无语音文本，§17-26 后置）；markdown/卡片/全量群消息权限/op6 Resume 全部后置。
 
 ### 12.2 传输 B：OneBot 11（NotRainMeow / 个人小号）
 

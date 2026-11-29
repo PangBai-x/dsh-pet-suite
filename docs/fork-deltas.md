@@ -1417,4 +1417,26 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **裸全量（两轮）**：① **加固前取证跑**（完整日志，19:19）：**7102 passed / 16 skipped / 1 failed，全程零原生崩溃**——唯一失败 = `test_menu_outside_dismiss::test_tray_menu_gets_the_guard`（D68 已定性的并发切片抢 CPU 时序 flake：单跑复验即过）；首轮被 `tail -5` 截断的「崩溃栈尾巴」实为误读——完整日志里根本没有 `Windows fatal exception`（教训：后台验收跑禁用截断管道，全量输出必须完整落盘）。② **最终代码验收跑（D69 定稿，18:44）：`7104 passed / 16 skipped`——零失败、零原生崩溃**（= 7092 + D69 净增 12 条，全程无 freeze）。
 
+## D70（2026-11-30，插件侧）：M5 收尾——QQ 官方 Bot 传输（v1 文本闭环）
+
+**范围**：D9 双传输裁定与 §12.1 口径的落地刀。设计稿先改（§12.1 后 D70 实现小节：v2 API 事实全档 + 实现裁定四条 + 决策表 D70 行）再写码。**用户裁定**：官方 QQ 先行（appid/secret 已申请到，真机联调待用户填凭据）；B 站 §17-36 用户自行考虑（浏览器中继方案被 CORS 探针判死：B 站对第三方 origin 不发 ACAO 头、JSONP 不支持，探针记录见本条尾注）。
+
+**API 事实（官方 wiki v2 逐条核对，2026-11-30）**：token = `POST api.bot.qq.com/app/getAppAccessToken`（`{appId, clientSecret}`，无 grantType；HTTP 恒 200 看 body code）；鉴权头 `Authorization: QQBot <token>`；ws = `GET /gateway/bot` → op10 Hello（心跳毫秒）→ op2 Identify（`QQBot <token>` + intents `1<<25`）→ op0 READY → op1 心跳（d=最新 s）→ op11；事件 `GROUP_AT_MESSAGE_CREATE`/`C2C_MESSAGE_CREATE`（群机器人只收 @ 消息 = D23 atRequired 平台天然满足）；发送 = `POST /v2/groups|users/{openid}/messages`（`msg_type:0 + msg_id + msg_seq`）；被动回复 msg_id 60 分钟内最多 5 次、同 msg_id+msg_seq 去重（40054005）→ 必须递增。
+
+**改动面**：
+- **新 `src/qq-official.ts`**（OfficialTransport）：TokenManager（缓存 + 提前 60s 刷新 + 并发共享在途请求 + 401/identify 被拒强刷重试一次）→ gateway 拉取（失败回落官方常量地址，显式留痕）→ ws op 状态机（op9 拆线走退避：立即置空 ws 防 start() 卫语句挡住重连 timer；op7 → close 走退避）→ 事件归一 `parseOfficialDispatch`（senderId 宽容三字段 author.id/user_openid/member_openid；群剥 `<@…>` 段、atMe=true；source:'official'）→ REST 发送（per-msgId 递增 seq 管理器 LRU ≤200）+ `baseUrl` 注入面（默认官方域名；沙箱/测试 mock 指向用）。
+- **`src/qq-gate.ts`**：ParsedQqMessage 加 `source: 'onebot'|'official'`、senderId/groupId 放宽 `number|string|null`（openid 形态；gate 窗口 Map/snapshot 类型同步）。
+- **`src/qq.ts` 双传输接缝**：Config 加 `official {enabled, appId, appSecret, secretEnv, ownerOpenids, apiBase}`；`transports {onebot, official}` 双启停（键变即重建）；`handleFrame` 拆出 `handleMessage(msg)`（管线归一消息直入，OneBot/官方共用）；trust 判定分流（官方看 `ownerOpenids`）；入口映射（owner 私聊 `qq-private` 共用 / 群 `qq-official-group:<openid>` / 非 owner `dm:<openid>`）；回复按 `msg.source` 路由 + `{msgId}` opts（OneBot 忽略、官方必带）；**待办重放改直接 `handleMessage(ownerPending)`**（旧 `buildFrameFromPending` 删除——重建 OneBot frame 再 parse 会丢 openid 形态，D61 的 record 段保留语义由 ParsedQqMessage 直传天然满足）；官方传输 voice 能力缺席 → `sendVoiceReply` 首行显式报错走 deliver 降级补文本（红线 7）；QqStatus 加 `official` 块（state/appId/tokenExpiresAt/pendingReplies/lastOpenids ≤5 条）；OneBotTransport 签名放宽（target `number|string` + opts，行为零变化）。
+- **客户端 `voice.mjs`**：QqConfigPage 加「官方 Bot（QQ 开放平台）」卡（启用开关 + AppID + secretEnv + AppSecret password + 主人 openid 逗号文本，保存 ops 照 onebot 整对象模式；平台特性/入口形态/被动窗口径写进页面文案）；QqStatusCard 加 `officialCard`（连接态/AppID/token 剩余/最近错误/最近 openid 展示——ownerOpenids 的复制来源）。
+- **测试**：新 `test/qq-official.test.mjs` 11 条（token 形状/缓存/临期刷新/401 强刷/gateway 回落/op 状态机/心跳/事件归一/REST 形状/seq 递增 LRU/业务错误显式抛/op9 重连/stop 清理/URL 编码）+ `qq.test.mjs` +5 管线级（官方群 @ 全链/ownerOpenids/命令直达/voice 降级/幂等+未绑档+状态面）+ client-ui +1 段。**插件 332/332**。真 store/slots/memory 管线重构（handleMessage 拆出 + buildFrameFromPending 删除）零回归 = 行为等效实证。
+- **新 `test/fixtures/qq-official-mock.mjs`**（零依赖）：token/gateway/发送三 REST 面 + 同端口 ws 网关（op10→校验 identify→READY）+ stdin 注入（group/c2c/failnext/status/quit）。E2E 驱动（临时脚本）五段全 PASS：握手（token→gateway→identify→READY）/ owner 命令直达（msg_id 带）/ owner 生成回复 / 群未绑档静默丢（零发送）/ 群绑定后 untrusted 全链 + 幂等重放。
+
+**活宿主真浏览器 E2E（127.0.0.1:3080 whale 重启后）**：QQ 配置页官方卡全字段渲染；保存往返（启用+appId+secret → `GET /pet/v1/qq/status` 出现 official 块：state=connecting、reconnects=2、`lastError="接入失败：获取 access_token 失败：HTTP 200 code=100007 appid invalid"`——**假凭据的显式报错同时实证了真宿主对 api.bot.qq.com 的出网与 API 应答**：QQ 开放端点不拦我们的 TLS 指纹，与 B 站 -352 形成对照，用户填真凭据即通）；secret 留空时 shouldRun 守卫拦（不建传输）行为正确；回滚保存 → official 块消失。
+
+**执行期一抓**：mock E2E 首跑发现 BASE_URL 写死官方域名 → E2E/沙箱无法指向 mock → 补 `baseUrl` 注入面 + `official.apiBase` 配置（重连键含 apiBase）。
+
+**B 站 §17-36 探针记录（用户裁定自行考虑，路径数据留档）**：真浏览器在 whale 页面（origin 127.0.0.1:3080）fetch B 站三 API（room_init/nav/getDanmuInfo）全部 `Failed to fetch`（CORS 无 ACAO 头；对照组 GitHub API 可读排除自家 CSP）；JSONP script 加载失败（对照组 unpkg 可加载）；ws 对 `broadcastlv.chat.bilibili.com/sub` TLS+upgrade 可达。结论：浏览器页内中继不可行（ws 认证 key 只能从 getDanmuInfo 拿，而该调用被 CORS 挡）；唯一指纹关卡 = getDanmuInfo 这一个 HTTP 调用（ws 握手不查指纹，D66 实证），若未来走中继路径 = 给这一个调用找可信指纹方。
+
+**留 §17-37（真机联调，待用户填凭据）**：q.qq.com 真实 appid+secret → 配置页填入 → 状态卡 token 有效期与网关连接态 → 沙箱群 @ 机器人 → 回复落群；`/pet 状态` 命令；ownerOpenids 从状态卡「最近 openid」复制；intents 若 identify 被关需在开放平台事件订阅处确认群/单聊事件已开通；频控 30–60 qpm、单群日 1000 条。
+
 ### （待续）

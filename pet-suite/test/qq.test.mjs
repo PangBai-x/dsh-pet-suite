@@ -7,12 +7,16 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readdirSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 import { ChatHub, requestIdOf } from '../package/dist/chat.js'
 import { setPetCore } from '../package/dist/coreregistry.js'
+import { MemoryStore } from '../package/dist/memory.js'
+import { PetStore } from '../package/dist/store.js'
+import { SlotManager } from '../package/dist/slots.js'
 import { SlotNotConfiguredError } from '../package/dist/sessionmap.js'
 import { encodeWavPcm16, isSilk, pcmToSilk, silkToPcm } from '../package/dist/silk.js'
 import { setTtsService } from '../package/dist/tts.js'
@@ -766,4 +770,181 @@ test('apply：装配成功 + volatile 热更新（改地址重连 / 关闭停机
     setQqService(undefined)
     setPetCore(undefined)
   }
+})
+
+/* ── D70：官方 Bot 传输全管线（真 store/slots/memory + fetch mock + 假 ws） ── */
+
+const jsonRes = (status, json) => ({ ok: status < 300, status, json: async () => json })
+
+/** 官方传输 fetch mock：token/gateway 固定应答；发送端点记账。 */
+function withOfficialFetch() {
+  const calls = []
+  const prev = globalThis.fetch
+  globalThis.fetch = async (url, init = {}) => {
+    const u = String(url)
+    calls.push({ url: u, init: { ...init, headers: init.headers ?? {} }, body: init.body })
+    if (u.includes('/app/getAppAccessToken')) return jsonRes(200, { access_token: 'tok-off', expires_in: 7200 })
+    if (u.includes('/gateway/bot')) return jsonRes(200, { url: 'ws://official-gateway' })
+    return jsonRes(200, { id: 'sent-1', timestamp: '2026-11-30T00:00:00+08:00' })
+  }
+  return { calls, restore: () => { globalThis.fetch = prev } }
+}
+
+function officialCfg({ ownerOpenids = ['openid-owner'], outputMode = 'text' } = {}) {
+  return {
+    onebot: { enabled: false, wsUrl: '', token: '', tokenEnv: '' },
+    official: { enabled: true, appId: '100001', appSecret: 'sec-x', secretEnv: '', ownerOpenids },
+    adminQqs: [10000],
+    gate: { requireAt: true, perGroupPerMinute: 6, userCooldownSec: 60, maxReplyChars: 50, voicePerGroupPerMinute: 3 },
+    outputMode,
+    unboundNotice: false,
+  }
+}
+
+async function makeOfficialHarness({ config = officialCfg(), coreOpts = {}, prompts = [] } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-qq-off-'))
+  const store = new PetStore(Date.parse('2026-11-30T10:00:00+08:00'), dir)
+  const slots = new SlotManager(store, { now: () => Date.now(), audit: () => store.audit })
+  const memory = new MemoryStore(join(dir, 'mem'))
+  slots.setEntryBinding('qq-private', { slotId: 'default', cardId: 'card-mingyue' })
+  const logs = []
+  const core = {
+    chat: new ChatHub(),
+    store,
+    slots,
+    memory,
+    config: () => ({ sttChain: [], toolWhitelist: ['memory', 'attachment', 'todo'], channelDefaults: {}, chatChain: [] }),
+    checkSlotFrequency: () => ({ allowed: true }),
+    commitSlotFrequency: () => {},
+    sessions: {
+      resolve: async (entry) => {
+        if (coreOpts.throwUnbound && !String(entry).startsWith('qq-private')) {
+          throw new SlotNotConfiguredError(`该入口（${entry}）未绑定人格档，去 DSH 插件设置页配置后再用`)
+        }
+        return { sessionId: 'sess-1', created: false }
+      },
+    },
+  }
+  const ctx = {
+    logs,
+    logger: { info: (m) => logs.push(String(m)), warn: (m) => logs.push(`WARN ${String(m)}`) },
+    sessionController: { prompt: async (req) => prompts.push(req) },
+    on: () => ({}),
+    effect: () => {},
+  }
+  const fetchMock = withOfficialFetch()
+  const impl = new QqServiceImpl(core, ctx, core.chat, normalizeQqConfig(config))
+  const wsBefore = FakeWebSocket.instances.length
+  impl.syncTransport()
+  // 官方连接是异步链（token→gateway→ws），等**新** ws 实例出现（旧实例不数）
+  for (let i = 0; i < 100 && FakeWebSocket.instances.length <= wsBefore; i++) await new Promise((r) => setTimeout(r, 10))
+  const ws = FakeWebSocket.instances.at(-1)
+  // 官方握手：Hello →（transport 发 Identify）→ READY
+  ws.emit('message', { data: JSON.stringify({ op: 10, d: { heartbeat_interval: 45_000 } }) })
+  for (let i = 0; i < 20 && !ws.sent.length; i++) await flush()
+  ws.emit('message', { data: JSON.stringify({ op: 0, t: 'READY', s: 1, d: { session_id: 'sess-off', user: { id: 'bot-1' } } }) })
+  for (let i = 0; i < 20 && impl.status().official?.state !== 'connected'; i++) await flush()
+  const sends = () => fetchMock.calls.filter((c) => c.url.includes('/messages'))
+  return {
+    impl, hub: core.chat, store, slots, memory, prompts, logs, ws, sends, slotsSvc: slots,
+    dispatch: async (t, d, s = 10) => {
+      ws.emit('message', { data: JSON.stringify({ op: 0, t, s, d }) })
+      await flush()
+    },
+    cleanup: () => {
+      fetchMock.restore()
+      impl.stop()
+      rmSync(dir, { recursive: true, force: true })
+    },
+  }
+}
+
+test('D70 官方群 @ 全链：qq-official-group:<openid> 入口 + <untrusted> + REST 回复（msg_id/msg_seq）', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', { id: 'm1', author: { id: 'openid-u1' }, content: '<@!BOT_9> 主播好', group_openid: 'g-open-1' })
+  await waitFor(() => h.prompts.length === 1)
+  assert.equal(h.prompts[0].sessionId, 'sess-1')
+  const hubSession = 'sess-1'
+  driveGeneration(h.hub, hubSession, h.prompts[0].requestId)
+  await waitFor(() => h.sends().length === 1)
+  const send = h.sends()[0]
+  assert.equal(send.url, 'https://api.bot.qq.com/v2/groups/g-open-1/messages', '官方群端点按 openid')
+  const body = JSON.parse(send.body)
+  assert.equal(body.msg_type, 0)
+  assert.equal(body.content, '好的呀')
+  assert.equal(body.msg_id, 'm1', '被动回复带 msg_id')
+  assert.equal(body.msg_seq, 1)
+  assert.equal(send.init.headers.authorization, 'QQBot tok-off')
+  assert.ok(JSON.stringify(h.prompts[0].content).includes('<untrusted>'), '群他人 untrusted 包裹进生成')
+})
+
+test('D70 ownerOpenids：命中 = owner trust + 私聊进 qq-private（开箱共用）；未命中 = dm:<openid>', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-owner' }, content: '在吗' })
+  await waitFor(() => h.prompts.length === 1)
+  assert.ok(h.logs.some((l) => l.includes('trust=owner')), 'openid 命中 = owner')
+  driveGeneration(h.hub, 'sess-1', h.prompts[0].requestId)
+  await waitFor(() => h.sends().length === 1)
+  assert.ok(h.sends()[0].url.includes('/v2/users/openid-owner/messages'), 'owner 私聊官方端点')
+
+  const h2 = await makeOfficialHarness()
+  t2.after(h2.cleanup)
+  await h2.dispatch('C2C_MESSAGE_CREATE', { id: 'm9', author: { user_openid: 'openid-u9' }, content: '你好' })
+  await waitFor(() => h2.prompts.length === 1)
+  assert.ok(h2.logs.some((l) => l.includes('trust=dm-other')), '未命中 = dm-other')
+})
+
+test('D70 命令直达：owner c2c /pet 状态 → 零 LLM + REST 直发（不占闸门）', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-owner' }, content: '/pet 状态' })
+  await waitFor(() => h.sends().length === 1)
+  assert.equal(h.prompts.length, 0, '命令不进 LLM')
+  const body = JSON.parse(h.sends()[0].body)
+  assert.ok(body.content.length > 10, '状态卡文本直达')
+  assert.equal(body.msg_id, 'm1')
+  assert.equal(h.impl.status().counters.commands, 1)
+})
+
+test('D70 voice 模式：官方传输显式降级补文本（零 TTS 调用）', async (t2) => {
+  const h = await makeOfficialHarness({ config: officialCfg({ outputMode: 'voice' }) })
+  t2.after(h.cleanup)
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-owner' }, content: '在吗' })
+  await waitFor(() => h.prompts.length === 1)
+  driveGeneration(h.hub, 'sess-1', h.prompts[0].requestId)
+  await waitFor(() => h.sends().length === 1)
+  assert.equal(JSON.parse(h.sends()[0].body).content, '好的呀', '文本送达')
+  assert.ok(h.logs.some((l) => l.includes('语音回复失败')), '语音失败显式留痕')
+  assert.ok(h.logs.some((l) => l.includes('官方 Bot 传输暂不支持语音输出')), '能力边界显式说清（红线 7）')
+  assert.equal(h.impl.status().counters.replied, 1)
+})
+
+test('D70 幂等重放 + 未绑档静默 + 状态面 official 块', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  // 幂等：同事件重放只生成一次
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', { id: 'm1', author: { id: 'openid-u1' }, content: '<@!B> hi', group_openid: 'g1' })
+  await waitFor(() => h.prompts.length === 1)
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', { id: 'm1', author: { id: 'openid-u1' }, content: '<@!B> hi', group_openid: 'g1' })
+  await flush()
+  assert.equal(h.prompts.length, 1, 'clientMsgId 幂等（qq-<id>）')
+  // 未绑档（非 qq-private 入口）→ unbound 计数 + 零发送
+  const h2 = await makeOfficialHarness({ coreOpts: { throwUnbound: true } })
+  t2.after(h2.cleanup)
+  await h2.dispatch('GROUP_AT_MESSAGE_CREATE', { id: 'm2', author: { id: 'openid-u1' }, content: '<@!B> hi', group_openid: 'g1' })
+  await flush()
+  await waitFor(() => h2.impl.status().counters.unbound === 1)
+  assert.equal(h2.sends().length, 0, '未绑档零发送（D22）')
+  // 状态面：official 块形状（connected 时）
+  const h3 = await makeOfficialHarness()
+  t2.after(h3.cleanup)
+  await h3.dispatch('C2C_MESSAGE_CREATE', { id: 'm3', author: { user_openid: 'openid-zz' }, content: 'x' })
+  await waitFor(() => h3.prompts.length === 1)
+  const official = h3.impl.status().official
+  assert.equal(official.state, 'connected')
+  assert.equal(official.appId, '100001')
+  assert.ok(official.tokenExpiresAt > 0, 'token 有效期记账')
+  assert.ok(official.lastOpenids.includes('openid-zz'), '最近 openid 供 ownerOpenids 复制')
 })

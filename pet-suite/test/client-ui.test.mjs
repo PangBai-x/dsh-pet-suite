@@ -117,6 +117,29 @@ test('QQ 配置页：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suit
   assert.match(source, /回复单条上限（字）/, 'D23 群闸门：回复钳制')
 })
 
+test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表单与 patch', () => {
+  // 表单面（红线 8：官方 Bot 配置全在 DSH 插件设置）
+  assert.match(source, /启用官方 Bot 传输（可与 OneBot 并存；v1 只做文本，语音模式自动降级补发文本）/, '启用开关 + 能力边界口径')
+  assert.match(source, /AppID/, 'appId 字段')
+  assert.match(source, /AppSecret 凭据名（DSH 凭据文件 \/ 环境变量）/, 'secretEnv 字段')
+  assert.match(source, /AppSecret（明文，可留空则用凭据名）/, 'appSecret 字段')
+  assert.match(source, /主人 openid 列表（逗号分隔；官方传输 owner 判定）/, 'ownerOpenids 字段')
+  assert.match(source, /从上方状态卡「最近 openid」复制/, 'openid 出处指引（状态卡联动）')
+  // 草稿归一 + 保存 ops（照 onebot 整对象模式）
+  assert.match(source, /official: \{\s*enabled: ofc\.enabled === true/, 'draft 归一：official 对象')
+  assert.match(source, /\{ op: 'set', path: \['official'\], value: \{/, 'official 整对象落配置')
+  assert.match(source, /ownerOpenidsText: saved\.official\.ownerOpenids\.join\(', '\)/, 'ownerOpenids 草稿态为逗号文本')
+  // 能力边界与 D22 口径写进页面
+  assert.match(source, /官方传输只收「@ 它」的群消息与「私聊它」的消息/, '平台特性口径')
+  assert.match(source, /qq-official-group:\*/, '群入口形态可见（档与入口绑定指引）')
+  assert.match(source, /被动回复每条消息最多 5 次/, '被动窗口径')
+  // 状态卡 official 行
+  assert.match(source, /function officialCard/, 'officialCard 必须存在')
+  assert.match(source, /官方 Bot 传输/, '状态卡 official 标题')
+  assert.match(source, /最近 openid：/, '最近 openid 展示（ownerOpenids 联动）')
+  assert.match(source, /token 剩余 /, 'token 有效期展示')
+})
+
 test('QQ 状态卡：10s 轮询 /pet/v1/qq/status 且带同源凭据；失败显式报错', () => {
   assert.match(source, /fetch\('\/pet\/v1\/qq\/status',\s*\{\s*credentials:\s*'same-origin'/, '状态轮询必须带 same-origin 凭据')
   assert.match(source, /QQ_STATUS_POLL_MS = 10_000/, '轮询间隔常量必须存在（10s）')

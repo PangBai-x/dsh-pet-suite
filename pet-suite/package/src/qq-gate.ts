@@ -17,12 +17,16 @@ export interface ParsedQqMessage {
   kind: 'message'
   /** 机器人自己的消息（回声）→ 调用方直接忽略，防自环。 */
   self: boolean
+  /** 事件来源传输（D70）：回复发送按它路由到对应传输。 */
+  source: 'onebot' | 'official'
   isGroup: boolean
   /** OneBot message_id（幂等键：requestId = pet-qq-<message_id>）。 */
   messageId: string
   selfId: number | null
-  senderId: number | null
-  groupId: number | null
+  /** OneBot = QQ 号（数字）；官方传输 = openid（字符串，每 appid 独立但稳定）。 */
+  senderId: number | string | null
+  /** OneBot = 群号（数字）；官方传输 = group_openid（字符串）。 */
+  groupId: number | string | null
   /** 纯文本正文（CQ 码剥离 / segment 拼接）；纯语音消息为空串。 */
   text: string
   /** 群内 @ 了机器人（@全体成员不算，宁勿误）。 */
@@ -120,6 +124,7 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
   return {
     kind: 'message',
     self,
+    source: 'onebot',
     isGroup: messageType === 'group',
     messageId,
     selfId,
@@ -138,8 +143,8 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
  * 群内非 owner = group-other（<untrusted> 包裹、不进 L2/L3）；
  * 私聊非 owner = dm-other（按人独立入口，M1.5 时不进 L2/L3）。
  */
-export function classifyTrust(senderId: number | null, adminQqs: readonly number[], isGroup: boolean): MessageTrust {
-  if (senderId !== null && adminQqs.includes(senderId)) return 'owner'
+export function classifyTrust(senderId: number | string | null, adminQqs: readonly number[], isGroup: boolean): MessageTrust {
+  if (senderId !== null && adminQqs.includes(senderId as number)) return 'owner'
   return isGroup ? 'group-other' : 'dm-other'
 }
 
@@ -178,10 +183,10 @@ interface BusyWindow {
 
 /** 每入口一份的节流与忙线状态（QQ row 持有实例，测试注入 clock）。 */
 export class QqGate {
-  private readonly windows = new Map<number, number[]>()
+  private readonly windows = new Map<number | string, number[]>()
   /** 群语音转写窗口（D21：与回复窗口分开计，防 STT 成本攻击面）。 */
-  private readonly voiceWindows = new Map<number, number[]>()
-  private readonly userLast = new Map<number, number>()
+  private readonly voiceWindows = new Map<number | string, number[]>()
+  private readonly userLast = new Map<number | string, number>()
   private readonly busy = new Map<string, BusyWindow>()
 
   constructor(
@@ -260,8 +265,8 @@ export class QqGate {
 
   snapshot(): {
     entries: Array<{ key: string; busy: boolean; ownerPending: boolean }>
-    groups: Array<{ groupId: number; windowCount: number }>
-    voiceGroups: Array<{ groupId: number; windowCount: number }>
+    groups: Array<{ groupId: number | string; windowCount: number }>
+    voiceGroups: Array<{ groupId: number | string; windowCount: number }>
     users: number
   } {
     return {

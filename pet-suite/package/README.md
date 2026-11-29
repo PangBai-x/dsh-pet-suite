@@ -20,6 +20,14 @@ ffmpeg 管道（`ffmpegPath` 显式→PATH，零系统安装可用 .venv 内嵌 
 防成本攻击面）→「【语音转写】」进会话；语音输出 = 回复 → TTS（slotId 档映射）→ mp3 →
 ffmpeg → silk → record 段（text+voice 先文后语 / voice 纯语音），**任何语音失败显式
 降级补发文本**（红线 7）。官方 Bot 传输 / 命令解析留 M5 后续刀。
+**收尾刀（M5 / D70）：官方 Bot 传输（v1 文本闭环，与 OneBot 可并存）**——开放平台 v2
+ws 事件 + REST 发送（token 自动刷新 / op 状态机 / 事件归一 / per-msgId msg_seq 递增
+防去重）；主人识别 = `official.ownerOpenids`（openid 从状态卡「最近 openid」复制），
+主人私聊与 OneBot 共用 `qq-private` 同一份记忆，群入口 `qq-official-group:<openid>`
+独立绑定；群机器人只收 @ 消息（平台特性，D23 atRequired 天然满足）；**v1 只做文本**，
+语音模式对官方传输自动降级补发文本（显式留痕）；凭据到位前的全链路可用
+`test/fixtures/qq-official-mock.mjs` 预演（握手/命令/生成/未绑档/幂等五段已验）；
+真机联调注意点见 DEVELOPMENT §9 #37（intents 开通 / 沙箱 / 30qpm / 被动窗口径）。
 **M1.5 第一刀（D63）：记忆蒸馏全链**——`src/distill.ts`（L2 日摘要 / L3 事实抽取写回
 MemoryStore）：喂料只认 owner 入口（pet-*/qq-private；群/dm/live 永不进——红线 3
 保守化）；自动触发 = `distill.enabled`（出厂 false）×（每日 04:00 / 攒够 40 条），
@@ -27,7 +35,7 @@ MemoryStore）：喂料只认 owner 入口（pet-*/qq-private；群/dm/live 永�
 绑 chatChain 链首）；**注入面** = persona 区尾部【记忆】段（昨日+今日摘要 + 近 5 条
 事实，空零噪音）；设置页「记忆蒸馏」页签（六页签）。平台事实：slash 命令不经 prompt
 通道（#60）、`ctx.interval` 需 inject 'timer'（#61）。
-live 仍为显式"未实现"桩（M6）。
+live row 已落地（D66 插件半 + D67/D69 桌宠半表达侧与呈现面收尾，见上方「已知限制」B 站 -352 条目）。
 
 设计权威：[docs/DSH原生人格与多通道-设计稿-v1.0.md](../../docs/DSH原生人格与多通道-设计稿-v1.0.md)；
 开发入口：[docs/DEVELOPMENT.md](../../docs/DEVELOPMENT.md)（§8 有 M1 平台事实 10 条，改代码前必读）。

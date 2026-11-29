@@ -764,6 +764,7 @@ window.__ModuleLoader__.load({
       function normalizeQqDraft(value) {
         const v = value && typeof value === 'object' ? value : {}
         const ob = v.onebot && typeof v.onebot === 'object' ? v.onebot : {}
+        const ofc = v.official && typeof v.official === 'object' ? v.official : {}
         const g = v.gate && typeof v.gate === 'object' ? v.gate : {}
         const num = (raw, d) => (Number.isFinite(Number(raw)) ? Number(raw) : d)
         return {
@@ -772,6 +773,13 @@ window.__ModuleLoader__.load({
             wsUrl: typeof ob.wsUrl === 'string' ? ob.wsUrl : '',
             token: typeof ob.token === 'string' ? ob.token : '',
             tokenEnv: typeof ob.tokenEnv === 'string' ? ob.tokenEnv : '',
+          },
+          official: {
+            enabled: ofc.enabled === true,
+            appId: typeof ofc.appId === 'string' ? ofc.appId : '',
+            appSecret: typeof ofc.appSecret === 'string' ? ofc.appSecret : '',
+            secretEnv: typeof ofc.secretEnv === 'string' ? ofc.secretEnv : '',
+            ownerOpenids: Array.isArray(ofc.ownerOpenids) ? ofc.ownerOpenids.map(String).filter(Boolean) : [],
           },
           adminQqs: Array.isArray(v.adminQqs)
             ? v.adminQqs.map(Number).filter((n) => Number.isSafeInteger(n) && n > 0)
@@ -853,7 +861,32 @@ window.__ModuleLoader__.load({
             busyEntries.length > 0 ? `忙线：${busyEntries.map((e) => e.key).join('、')}${groups.length > 0 || voiceGroups.length > 0 ? '　' : ''}` : '',
             groups.length > 0 ? `群窗口：${groups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '',
             voiceGroups.length > 0 ? `群语音窗口：${voiceGroups.map((g) => `${g.groupId}×${g.windowCount}`).join('、')}` : '')
-          : null)
+          : null,
+        officialCard(data.official))
+      }
+
+      /** 官方 Bot 传输状态块（D70；传输未创建 = data.official 缺席 → 不渲染）。 */
+      function officialCard(official) {
+        if (!official) return null
+        const ofcColor = official.state === 'connected'
+          ? '#2e9e5b'
+          : official.state === 'error' ? 'var(--destructive, #d9534f)' : 'inherit'
+        const tokenLeft = official.tokenExpiresAt
+          ? `${Math.max(0, Math.round((official.tokenExpiresAt - Date.now()) / 60000))} 分钟`
+          : '未获取'
+        return h('div', { style: { borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+            h('strong', { style: { fontSize: 13 } }, '官方 Bot 传输'),
+            h('span', { style: { fontSize: 12.5, color: ofcColor, fontWeight: 600 } }, QQ_STATE_LABELS[official.state] || official.state || '未知'),
+            h('span', { style: { flex: 1 } }),
+            h('span', { style: { fontSize: 11, opacity: 0.6 } },
+              `AppID ${official.appId || '—'} · token 剩余 ${tokenLeft} · 重连 ${official.reconnects ?? 0} 次`)),
+          official.lastError
+            ? h('div', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)', wordBreak: 'break-all' } }, `最近错误：${official.lastError}`)
+            : null,
+          h('div', { style: { fontSize: 11.5, opacity: 0.7, wordBreak: 'break-all' } },
+            `最近 openid：${(official.lastOpenids || []).length > 0 ? official.lastOpenids.join('、') : '—'}`
+            + `（主人识别：把主人的 openid 填进下方 ownerOpenids；被动回复在途 ${official.pendingReplies ?? 0} 条）`))
       }
 
       function QqConfigPage({ view, form }) {
@@ -862,14 +895,15 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         if (view === 'summary') {
-          return h('span', null, 'QQ（OneBot 11 正向 ws）：文本 + 语音（silk）闭环 + D23 群闸门；未绑档静默丢弃（D22）')
+          return h('span', null, 'QQ 双传输（官方 Bot + OneBot 11，可并存）：文本 + 语音（silk）闭环 + D23 群闸门；未绑档静默丢弃（D22）')
         }
         const saved = normalizeQqDraft(snapshot?.value)
-        // adminQqs 在草稿里是逗号分隔文本（编辑面），保存时才解析回号码数组
-        const base = draft ?? { ...saved, adminQqsText: saved.adminQqs.join(', ') }
+        // adminQqs/ownerOpenids 在草稿里是逗号分隔文本（编辑面），保存时才解析回数组
+        const base = draft ?? { ...saved, adminQqsText: saved.adminQqs.join(', '), ownerOpenidsText: saved.official.ownerOpenids.join(', ') }
         const writable = Boolean(snapshot?.writable) && !saving
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
         const patchOnebot = (next) => patch({ onebot: { ...base.onebot, ...next } })
+        const patchOfficial = (next) => patch({ official: { ...base.official, ...next } })
         const patchGate = (next) => patch({ gate: { ...base.gate, ...next } })
         const save = async () => {
           if (!form || !writable) return
@@ -884,6 +918,10 @@ window.__ModuleLoader__.load({
               .split(/[,，;；\s]+/)
               .map((s) => Number(s.trim()))
               .filter((n) => Number.isSafeInteger(n) && n > 0)
+            const ownerOpenids = String(base.ownerOpenidsText || '')
+              .split(/[,，;；\s]+/)
+              .map((s) => s.trim())
+              .filter(Boolean)
             const outputMode = ['text', 'voice', 'text+voice'].includes(String(base.outputMode))
               ? String(base.outputMode) : 'text'
             const ops = [
@@ -892,6 +930,13 @@ window.__ModuleLoader__.load({
                 wsUrl: String(base.onebot.wsUrl || '').trim(),
                 token: String(base.onebot.token || '').trim(),
                 tokenEnv: String(base.onebot.tokenEnv || '').trim(),
+              } },
+              { op: 'set', path: ['official'], value: {
+                enabled: base.official.enabled === true,
+                appId: String(base.official.appId || '').trim(),
+                appSecret: String(base.official.appSecret || '').trim(),
+                secretEnv: String(base.official.secretEnv || '').trim(),
+                ownerOpenids,
               } },
               { op: 'set', path: ['adminQqs'], value: adminQqs },
               { op: 'set', path: ['gate'], value: {
@@ -946,7 +991,24 @@ window.__ModuleLoader__.load({
                 h('label', { style: labelStyle }, 'token（明文，可留空则用凭据名）'),
                 h('input', { type: 'password', style: inputStyle, value: base.onebot.token, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOnebot({ token: e.currentTarget.value }) }))),
             field('管理员 QQ 号（逗号分隔；owner 判定，不受群闸门抑制）',
-              textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable }))),
+              textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable })),
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 10 } },
+              h('strong', { style: { fontSize: 13 } }, '官方 Bot（QQ 开放平台，D70）'),
+              h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+                h('input', { type: 'checkbox', checked: base.official.enabled, disabled: !writable, onChange: (e) => patchOfficial({ enabled: e.target.checked }) }),
+                '启用官方 Bot 传输（可与 OneBot 并存；v1 只做文本，语音模式自动降级补发文本）'),
+              h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+                field('AppID', textInput(base.official.appId, (v) => patchOfficial({ appId: v }), { placeholder: '开放平台 AppID', spellCheck: false, disabled: !writable })),
+                h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                  h('label', { style: labelStyle }, 'AppSecret 凭据名（DSH 凭据文件 / 环境变量）'),
+                  h('input', { type: 'text', style: inputStyle, value: base.official.secretEnv, spellCheck: false, disabled: !writable, onChange: (e) => patchOfficial({ secretEnv: e.currentTarget.value }) })),
+                h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                  h('label', { style: labelStyle }, 'AppSecret（明文，可留空则用凭据名）'),
+                  h('input', { type: 'password', style: inputStyle, value: base.official.appSecret, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOfficial({ appSecret: e.currentTarget.value }) }))),
+              field('主人 openid 列表（逗号分隔；官方传输 owner 判定）',
+                textInput(base.ownerOpenidsText, (v) => patch({ ownerOpenidsText: v }), { placeholder: '从上方状态卡「最近 openid」复制', spellCheck: false, disabled: !writable })),
+              h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
+                '官方传输只收「@ 它」的群消息与「私聊它」的消息（平台特性）；主人私聊与 OneBot 共用同一入口（同一份记忆），群入口按 openid 独立（qq-official-group:*，需在「档与入口」绑定档后才会生成）。被动回复每条消息最多 5 次（60 分钟内），回复单条上限沿用下方闸门配置。'))),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.gate.requireAt, disabled: !writable, onChange: (e) => patchGate({ requireAt: e.target.checked }) }),

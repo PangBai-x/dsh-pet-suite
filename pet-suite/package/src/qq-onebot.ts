@@ -222,27 +222,28 @@ export class OnebotTransport {
     })
   }
 
-  async sendPrivateText(userId: number, text: string): Promise<void> {
-    await this.sendAction('send_private_msg', { user_id: userId, message_type: 'private', message: text })
+  /** target = QQ 号（D70 起签名为 string|number 以容纳双传输公共面；opts 官方传输用，此处忽略）。 */
+  async sendPrivateText(target: number | string, text: string, _opts: { msgId?: string } = {}): Promise<void> {
+    await this.sendAction('send_private_msg', { user_id: target, message_type: 'private', message: text })
   }
 
-  async sendGroupText(groupId: number, text: string): Promise<void> {
-    await this.sendAction('send_group_msg', { group_id: groupId, message: text })
+  async sendGroupText(target: number | string, text: string, _opts: { msgId?: string } = {}): Promise<void> {
+    await this.sendAction('send_group_msg', { group_id: target, message: text })
   }
 
   /**
    * 发语音消息（D61）：record segment，`file` 支持 `base64://…` / `file:///…`
    * （OneBot 11 record 段标准形态；协议端是否再转码由其自身能力决定，D13 第①位）。
    */
-  async sendPrivateRecord(userId: number, file: string): Promise<void> {
+  async sendPrivateRecord(target: number | string, file: string): Promise<void> {
     await this.sendAction('send_private_msg', {
-      user_id: userId,
+      user_id: target,
       message_type: 'private',
       message: [{ type: 'record', data: { file } }],
     })
   }
 
-  async sendGroupRecord(groupId: number, file: string): Promise<void> {
-    await this.sendAction('send_group_msg', { group_id: groupId, message: [{ type: 'record', data: { file } }] })
+  async sendGroupRecord(target: number | string, file: string): Promise<void> {
+    await this.sendAction('send_group_msg', { group_id: target, message: [{ type: 'record', data: { file } }] })
   }
 }
