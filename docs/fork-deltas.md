@@ -1439,6 +1439,11 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 
 **留 §17-37（真机联调，待用户填凭据）**：q.qq.com 真实 appid+secret → 配置页填入 → 状态卡 token 有效期与网关连接态 → 沙箱群 @ 机器人 → 回复落群；`/pet 状态` 命令；ownerOpenids 从状态卡「最近 openid」复制；intents 若 identify 被关需在开放平台事件订阅处确认群/单聊事件已开通；频控 30–60 qpm、单群日 1000 条。
 
+**§17-37 真机联调第一轮实录（2026-11-30，用户填真实凭据后）——除 LLM 生成外全链真平台验证通过**：
+- **token/网关/Identify 全通**：配置页填入真实 appId+secret（顺手修正用户误把 secret 贴进 secretEnv 字段——该字段应留空）→ 热重连 → `official.state="connected"`、tokenExpiresAt ≈7200s、零错误；identify 直接过（intents `1<<25` 平台侧已具备，无需额外申请——真机钉住 §9 #37 的待验证点①）；心跳 op1→op11 回执导常；期间一次 `code=4009` 会话关闭被退避表自动恢复（官方会话过期语义，重连即续）。
+- **首条真实消息全链**：用户 QQ 私聊「哈喽」→ `lastOpenids` 捕获用户 openid → `received=1, unbound=1`（`dm:<openid>` 未绑档 D22 静默丢，零自动建档——**接收侧全链实证**）；openid 填入 ownerOpenids → 二条「在吗」→ owner 命中 → `qq-private`（出厂绑 default）→ prompt 落 DSH 会话（`03:38:51 [user] 在吗`）→ LLM 生成撞已知外部条件（额度/key，与 Web 会话同因）→ **「生成失败：…」显式错误文本以 HTTP 200 发回用户 QQ**（pendingReplies=1；failed=1 非嵌套即发送成功）——**传输层端到端闭环实证**，生成侧等额度即可复验成功路径。
+- **剩余真机项**：LLM 额度恢复后成功回复落 QQ；群 @ 全链（群入口绑档后）；`/pet 状态` 命令直达（owner c2c，mock E2E 已验）。
+
 ## D71（2026-11-30，vendor 测试侧）：M3 收尾补测·自动化半——D24 四窗并行压测
 
 **范围**：补上「一条管线在途/阻塞不阻塞其余管线」的**跨管线并行**确定性回归（此前只有各窗**窗内**串行的 busy 互斥钉，零跨管线钉）。纯测试侧交付，产品代码零改动；M3 收尾的另一半（带窗实机麦克风/热键点按）留实机验收。
