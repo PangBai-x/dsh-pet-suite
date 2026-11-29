@@ -153,3 +153,43 @@ test('记忆蒸馏页签（M1.5）：独立页签 + 开关/时刻/条数字段 +
   assert.match(source, /path: \['distill'\]/, '保存写 config.distill（volatile 热更新）')
   assert.match(source, /永不进蒸馏（红线 3）/, '喂料边界口径写进页面文案')
 })
+
+/* ---------------------------------------------------------------- D64 档卡编辑器 */
+
+test('档卡编辑器（D64）：SlotsEditor/SlotCard/CardRow 组件与页签接线', () => {
+  assert.match(source, /function SlotsEditor/, 'SlotsEditor 必须存在')
+  assert.match(source, /function SlotCard/, '单档编辑卡必须存在')
+  assert.match(source, /function CardRow/, '卡库行编辑器必须存在')
+  assert.match(source, /h\(SlotsEditor\)/, '「档与入口」页签渲染位必须接上 SlotsEditor')
+  assert.doesNotMatch(source, /SlotsOverview/, '旧只读 SlotsOverview 已退役（不留死代码）')
+  assert.match(source, /本页可编辑档\/卡\/模型与 TTS 绑定\/能力开关\/入口绑定/, '页签 desc 必须声明可编辑')
+  assert.match(source, /卡库（全局角色卡，任意档可引用）/, '卡库区必须存在')
+})
+
+test('档卡编辑器：三个 admin 写端点 + 数据源（overview/models）接线（D64）', () => {
+  assert.match(source, /'\/pet\/v1\/admin\/slots'/, 'slots 写端点')
+  assert.match(source, /'\/pet\/v1\/admin\/cards'/, 'cards 写端点')
+  assert.match(source, /'\/pet\/v1\/admin\/bindings'/, 'bindings 写端点')
+  assert.match(source, /fetch\('\/pet\/v1\/admin\/overview'\)/, '编辑器数据源 = overview')
+  assert.match(source, /data\.ttsChannels/, 'TTS 渠道下拉数据源 = overview.ttsChannels')
+  // 编辑器的 select 全走 selectInput helper（#48 护栏覆盖）；不得手搓 select
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.doesNotMatch(editor, /h\('select'/, '档编辑器不得手搓 select（统一 selectInput）')
+})
+
+test('档卡编辑器：确认码两段式显式可见（红线 7，D64）', () => {
+  assert.match(source, /function ConfirmPanel/, '确认面板组件必须存在')
+  assert.match(source, /confirm-required/, '第一段：无码请求识别 confirm-required')
+  assert.match(source, /confirmCode: pending\.code/, '第二段：带码重发')
+  assert.match(source, /60 秒内有效/, '确认码时效文案必须显式')
+  assert.match(source, /执行失败：\$\{data\.error/, '服务端拒绝必须回显到状态区（红线 7）')
+  // 出厂档不可删：按钮禁用（服务端仍兜底拒绝）
+  assert.match(source, /disabled: slot\.factory/, 'factory 档删档按钮必须禁用')
+})
+
+test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名修复）', () => {
+  assert.match(source, /slot\.ttsBinding\.channelId/, '绑定行必须读 channelId（旧 voiceId 恒空）')
+  assert.match(source, /slot\.ttsBinding\.voiceIds/, '音色列表必须读 voiceIds')
+  assert.doesNotMatch(source, /slot\.ttsBinding\.voiceId\b/, '旧字段名 voiceId 已退役')
+  assert.doesNotMatch(source, /slot\.ttsBinding\.channel\b/, '旧字段名 channel 已退役')
+})

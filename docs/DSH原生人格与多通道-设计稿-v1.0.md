@@ -81,6 +81,9 @@
 | D61 | **M5 第二刀：QQ 语音链（2026-11-29，插件侧）**：D13 转码链第②位 **silk-wasm 3.7.1 做实**（纯 Node wasm 双向，零原生编译；silk 无采样率头按 QQ 惯例 24k 解码，线性插值重采样到 STT 链唯一 16k）。**输入（D21）**：record 段（`base64://` / `file:///` / `http(s)://` 三形态，10MB 拦截）→ silk→16k WAV → 复用 core `sttChain`（与 `/pet/v1/stt` 同口径：D22 档级 stt 闸门 `checkSlotFrequency` 成功才 `commit`；60s 转写超时；空转写显式报错）→「【语音转写】」前缀进会话；顺序 = decide（含**群语音限频** `voicePerGroupPerMinute` 出厂 3，防 STT 成本攻击面，owner 豁免）→ resolve → **幂等检查先行**（重放不重复转写/计次）→ 转写 → prompt；转写失败 owner 显式报错、群内静默丢（红线 7）。**输出（§11.2）**：回复 → TTS（按会话所属档计 slotId，与 `/pet/v1/tts` 同款映射）→ mp3 → **ffmpeg 管道**（`resolveFfmpeg`：显式配置 → PATH，找不到 null 显式报错；本机用 .venv 内嵌 imageio-ffmpeg，零系统安装）→ PCM16k → silk → `base64://` record 段；`text+voice` 先文后语、`voice` 只语音；**任何语音失败显式降级补发文本**（红线 7），错误分支（生成失败）不语音化。连带修复：`buildFrameFromPending` 丢 record 段与 @ 段（主人语音待办重放退化为空文本被丢 / requireAt 群里被 at-required 丢）。客户端：输出模式三档全启用、新增「单群每分钟语音转写上限」「ffmpeg 路径」、状态卡加群语音窗口；`scripts/make-voice-sample.mjs`（SAPI→ffmpeg→silk 造真语音样本）+ mock `voice` 注入与 record 回执落地 %TEMP%。单测 211/211（真 silk-wasm 往返 + 真 ffmpeg 转码 + 假 STT/TTS 注入）；活宿主 E2E：SAPI 样本语音 → funasr-local 转写「你好，金鱼娘（鲸鱼娘）…」进会话、群语音无 @ 被 at-required 拦、带 @ 未绑档 D22 静默丢计数、生成错误分支纯文本回复；真浏览器配置页新字段渲染 + 保存往返（3→5→落 patch→热更新→回 3）。 | D13 三段链按「先做不依赖真机的中段」推进：silk-wasm 是唯一零原生编译的双向实现，上承协议端自带转码（§17-26 待真机）、下接 STT/TTS 已实证链。复用而非新端点：STT/TTS 的闸门与频次语义已在 M3/M4 实证，QQ 内部管线直接组合 core 面（无 HTTP 分叉）。群语音限频是成本闸门不是礼貌闸门——转写花钱（云端环）也耗 CPU（本地环），必须比回复窗口更紧。待办：真机 NotRainMeow 语音形态对比（§17-26）、TTS 链配好后 record 路径活宿主验证（当前额度+无凭据，单测已用真 ffmpeg 全覆盖）。 |
 | D62 | **§9.4 通道旋钮接入生成链（2026-11-29，插件侧）**：`channelDefaults`（config 已有、此前未消费）真正生效。**解析链（knobs.ts 纯函数）**：出厂矩阵（代码兜底，qq 群 off/low、qq 私聊 auto/default、live off/low、pet/web auto/default）→ `channelDefaults[通道]`（逐键宽容校验，缺键逐键回退）→ scope 覆盖（`store.knobs[entry]` 粘性，`/pet 搜索|推理` 写入，`清除` 删键回通道默认）。**执行面（agentbind，宿主调研定案）**：search off = 工具 allow 摘除 + 显式 `deny:['web_search','web_fetch']`；auto/always = 搜索工具进 allow（可用性由宿主 `searchReady` 按凭据门控）；always 另由 persona 区每轮注入「先搜索再回答」指令；reasoning = 档级显式 effort > 通道默认，走 `agent.model.select`（'default' 不传参）。入口→通道映射：`qq-private`/`dm:*`/`qq-group:*` → qq-onebot，`qq-official:*` → qq-official，`live:*` → live，`pet-*` → pet。`/pet 状态` 加「搜索：X（来源）· 推理：Y（来源）」行。单测 226/226（knobs 8 + commands 旋钮 2 + agentbind 5 新增）；活宿主实证：patch 矩阵生效（QQ 私聊 状态显示 off/low 通道默认）→ `/pet 推理 高` 落盘+审计+留痕注释 → 状态显示「本入口覆盖」→ `清除` 回通道默认 → `搜索 自动` 同链路。 | 宿主调研推翻了 §9.4 原文两处假设：①「每轮裁工具表 + 写 modelSelection.reasoningEffort（待验证）」——实际宿主**没有** searchMode/per-session 搜索开关，`tools.restrict` 是唯一 per-agent 搜索面，prompt 请求只有 5 字段不带任何旋钮；② `/搜索` `/推理` 顶层中文命令被平台拒（§9.3 已实证小写 ASCII only），故挂 /pet 子命令。设计上的「工具白名单默认只有 memory/attachment/todo」（红线 5）与「pet 通道 search auto」由两条正交旋钮合成：白名单管普通工具、search 旋钮单管搜索工具的进/出 allow。配置改后 revision +1 → pre-step 重应用，下一轮生效（与档切换同口径）。 |
 | D63 | **M1.5 第一刀：记忆蒸馏全链（2026-11-29，插件侧）**：§10.1 蒸馏落地段（先改设计稿再写码）→ `src/distill.ts` 全管线。喂料 = owner 入口静态判定（L1 无 trust 标记的保守化）；seq 游标按会话记（`DistillState.cursors`）；自动窗口只处理今天之前（「次日凌晨补昨日」，手动含今天）；7 天积压最老优先、游标只随处理日推进（不静默丢）；每档常驻隐藏蒸馏会话（sessionController.create + rename，模型 = chatChain 链首）；JSON 双产物容忍解析（L2 同日覆盖 / L3 superseded 时间新者胜）；失败 = lastStatus:'error' + 审计 `memory.distill`（红线 7）。触发 = `distill.enabled` **出厂 false**（用户裁定：每次蒸馏是一次模型调用）×（dailyAt 04:00 / 攒够 40 条）+ 手动 `/pet 记忆 提炼`（群入口显式拒绝；失败 6h 静默窗）。注入面 = agentbind persona 区尾部【记忆】段（recall 昨日+今日摘要 + 近 5 条事实，空零噪音，text() 现算 → 蒸馏写入下一轮生效）。`TurnCollector` 从 qq.ts 迁 chat.ts（SSE 外的生成消费方共用）。设置页五页签 → 六页签（「记忆蒸馏」）。单测 243/243；活宿主 E2E：GUI 命令 ack → 隐藏蒸馏会话真实创建（DSH Web 侧边栏可见）→ ACCOUNT_QUOTA 显式 error 留痕（store+审计+`/pet 记忆 状态`「上次失败」）→ 设置页保存往返（patch `distill.enabled` true→false 往返 + health.revision 0→4）；真蒸馏落盘待额度。 | 两个宿主面新事实（DEVELOPMENT §9 #60/#61）：① **slash 管理命令不经 prompt 通道**——`POST /pet/v1/sessions/{id}/messages` 发 `/pet …`（连 `/help`）直接进 LLM 生成路径，命令只在 GUI「/ 调用指令」RPC 通道生效 → 命令类 E2E 必须走真浏览器聊天框；② **`ctx.interval` 要求插件 inject `'timer'`**（不声明 = core row 整体拒绝激活）→ 插件周期任务用 `setInterval + unref + disposer`（localstt 纪律）。蒸馏会话上下文随运行增长（每轮自包含 prompt，增速慢）v1 接受（§10.1 已知限制）。档/卡编辑器（「档与入口」页签可编辑）= M1.5 第二刀。 |
+| D64 | **M1.5 第二刀：档/卡编辑器（2026-11-29，插件侧）**：设置页「档与入口」页签从只读变可编辑（§9.2.1）——档（新建/删除确认码/改名/主卡改绑/聊天模型绑定含推理等级/TTS 绑定/能力开关 D22 四项）、卡库（新建/全字段编辑 version+1/删除确认码+usedBy 守卫）、入口绑定（换绑/切卡/临时恢复；不做解绑入口）。TTS 绑定**接执行面**：`synthesize({slotId})` 消费 `slot.ttsBinding`（绑定环提尝试序列首位 + `voiceIds[0]` 覆盖音色，环缺失/失败回退原链，无绑定档零变化）——修复 M4 遗留的「绑定是死数据」。API = `POST /pet/v1/admin/slots|cards|bindings`（op 路由、确认码两段式、复用命令同款 60s TTL 码空间）+ overview 增 `ttsChannels`。SlotManager 补 `renameSlot`/`setMainCard`/`updateCard`（version+1），删档清记忆内聚进 `deleteSlot`（deps.memory）。 | 设计稿 §9 原文口径「角色卡设置页编辑、版本化发布」（doc:203）与 D22「设置页档卡内四项开关/频次」（doc:275）本就要求可编辑；D44 的「只读总览」是 M1 分期裁剪。删除类确认码 HTTP 两段式 = 命令「发码→确认」流程的 UI 同构，复用同一码空间避免两套时效语义。 |
+
+---
 
 ---
 
@@ -120,14 +123,14 @@
 | 归属 | 内容 |
 |---|---|
 | **桌宠本体**（`config.json` / `config-slot-N.json`） | 形象、缩放、穿透、置顶、快捷键、碰撞物理、音效音量、待办提醒、天气播报、节日提醒、抽签、自说自话、**DSH 连接（地址/令牌/连接测试）**；**不含聊天模型/深度思考/联网/记忆/场景扮演**（2026-11-26 删除，归 DSH）；TTS 本地配置保留至 M4；视觉（看看屏幕/截图翻译/主动识屏）暂留为「本地例外」 |
-| **插件 core** | **聊天 provider 链（可排序，D20）**、**档级模型绑定（聊天+TTS，D20）**、**深度思考=chatChain.reasoningEffort**、**联网/推理=channelDefaults（按通道）**、**视觉模型（独立）**、**STT provider 链（可排序，D17/D19/D20）**、**生图 provider**、**生视频 provider**、**表情包素材与频率**、**workspace 路径**、**agent preset 名**、**工具白名单**、**通道级搜索/推理默认表**、人格角色卡、记忆策略、附件限额、连接与鉴权、**档与入口总览（只读；换绑走 `/pet 档位`）** |
+| **插件 core** | **聊天 provider 链（可排序，D20）**、**档级模型绑定（聊天+TTS，D20）**、**深度思考=chatChain.reasoningEffort**、**联网/推理=channelDefaults（按通道）**、**视觉模型（独立）**、**STT provider 链（可排序，D17/D19/D20）**、**生图 provider**、**生视频 provider**、**表情包素材与频率**、**workspace 路径**、**agent preset 名**、**工具白名单**、**通道级搜索/推理默认表**、人格角色卡、记忆策略、附件限额、连接与鉴权、**档与入口（可编辑，§9.2.1；换绑也可走 `/pet 档位`）** |
 | **插件 tts** | 供应商列表（每渠道独立 base_url/密钥/模型 + **多条音色 id 列表**，D20）、**链序可拖拽（链首=主，D20）**、**回退链**、语速/音量、单条上限、缓存上限 |
 | **插件 qq** | **传输选择**（官方 Bot / OneBot，可分别启停）、官方 `appid`+`secret`、OneBot 地址+token、输出模式（`text` / `voice` / `text+voice`）、**管理员 QQ 列表（可多个）**、群聊闸门、限流参数 |
 | **插件 live** | 房间号、**主人 B 站 UID（身份判定）**、谢礼物/谢关注开关、是否朗读、接话抽样参数、同用户冷却、**气泡分源样式（主人/礼物/弹幕三套，出厂默认样式，渲染在桌宠侧）** |
 
 **人机工程规则**：桌宠设置页保留只读提示行 + 跳转按钮：「模型 / TTS / 人格配置已移至 DSH 插件设置」。避免用户在两个地方找同一个开关。
 
-**配置入口（2026-11-26 修订）**：主入口 = **DSH Web GUI 左下角头像 → 设置 → 左侧「鲸鱼娘」**（`settings.section`，id=`pet-suite`）——手机/电脑浏览器打开同一套界面、同一服务端，配置在哪个端做都一样，处处一致（桌面 Electron 不纳入，D41）。页内五个页签：必备配置 / 模型配置（聊天模型、语音识别 STT、语音合成 TTS 三个子按钮）/ 档与入口（只读总览）/ 可选组件 / 桌宠连接。Plugins → dsh-pet-suite 的「包含的组件」负责**启用/停用**可选组件，行配置页（`plugins.row.config`）保留为同一组件的快捷入口。
+**配置入口（2026-11-26 修订）**：主入口 = **DSH Web GUI 左下角头像 → 设置 → 左侧「鲸鱼娘」**（`settings.section`，id=`pet-suite`）——手机/电脑浏览器打开同一套界面、同一服务端，配置在哪个端做都一样，处处一致（桌面 Electron 不纳入，D41）。页内六个页签：必备配置 / 记忆蒸馏 / 模型配置（聊天模型、语音识别 STT、语音合成 TTS 三个子按钮）/ 档与入口（可编辑，§9.2.1）/ 可选组件 / 桌宠连接。Plugins → dsh-pet-suite 的「包含的组件」负责**启用/停用**可选组件，行配置页（`plugins.row.config`）保留为同一组件的快捷入口。
 
 **远程可达性纪律（2026-11-22，duet 反例教训，对本项目一切浏览器半 UI 生效：web-tts / Web 🎤 / duet 重写 / pet-suite 浏览器半）**：① **设置内嵌当前面板**——不依赖独立页面、无鉴权新标签页、跨 origin 跳转（duet 反例：gear = `href='/duet/'` 无 token 新标签页，mobile host 401 / relay 404，远程客户端永远打不开设置，§17-7）；② **权限自检显式报错**——采集面功能启动前自检 secure context（HTTPS/localhost）、iframe `allow` 权限策略、设备枚举，任一不满足即按钮置灰 + 具体原因（红线 7），禁止万能兜底文案；③ **跨设备零隐式依赖**——设备 ID、浏览器 localStorage 等 per-client 状态绝不跨客户端传播或作为约束下发；④ **播放面与采集面分治**——TTS 出声走 Web Audio，无权限、无 secure context 依赖，远程天然可用；远程形态的全部权限风险集中在采集面（麦克风），设计与验收以它为准。
 
@@ -278,6 +281,15 @@ agent preset     pet-chat（陪伴）      ← 决定人设与工具表
 - **可选扩展（默认关，标 deferred）**：档级 preset/工具白名单——"工作档"配 bash/fs 等工作工具；依赖 §9.1 白名单机制，M1 只做数据模型占位。
 - **与角色卡的关系**：同档内 `/角色` 轻切换 = 只换说话方式（记忆不动）；`/档位` = 入口换绑另一档（人格+记忆整体换）。
 - **防污染正交**：§10 来源规则按**消息**判定（弹幕/他人消息不进 L2/L3），与命名空间无关——共享档同样不被群消息污染。
+
+#### 9.2.1 设置页档卡编辑（M1.5 第二刀，D64）
+
+设置页「鲸鱼娘 → 档与入口」页签从只读总览变**可编辑**（§4 与 D44 的「只读总览」口径自本节起修订）：
+
+- **可编辑范围**：① **档**——新建 / 删除（确认码）/ 改名（出厂档可改名，不可删）/ 主卡改绑 / 聊天模型绑定（含推理等级，可清除回链首）/ TTS 绑定（渠道 + 音色，可清除回链首；**接执行面**——`synthesize({slotId})` 消费档绑定：绑定环提到尝试序列首位 + `voiceIds[0]` 覆盖音色，环缺失/失败回退原链，无绑定档行为零变化）/ 能力开关（D22 四项 stt/tts/imagegen/videogen 的 enabled + 冷却秒 + 每日上限）；② **卡库**——新建 / 全字段编辑（personaPrompt/style/taboos/examples，version+1 版本化）/ 删除（确认码；被入口引用的卡服务端拒绝）；③ **入口绑定**——换绑档（粘性）+ 切当前卡（存档语义）+ 临时换档恢复。**不做解绑入口**（会让入口回到 D22 未配置态，误触成本高；命令行 `/pet 档位 删除` 保留同名能力）。
+- **高危二次确认**：删档/删卡复用命令同款确认码机制（6 位码、60 秒 TTL、一次性）；HTTP 侧两段式——无码请求返回 `confirm-required + confirmCode` → UI 显码确认 → 带码重发执行。命令与设置页共用同一码空间（同一 action key）。
+- **写入口**：`POST /pet/v1/admin/slots | cards | bindings`（op 路由）；`GET /pet/v1/admin/overview` 增 `ttsChannels`（TTS 链环列表，渠道下拉数据源）。全部走既有 admin 鉴权与审计（SlotManager 每次变更写 `store.audit`）。
+- **并发语义**：命令与设置页并发写靠 store 事务 + 审计可追溯；设置页每次保存成功后重拉 overview。
 
 ### 9.3 管理员
 

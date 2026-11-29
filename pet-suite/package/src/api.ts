@@ -53,6 +53,8 @@ import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
 import { getTtsService } from './tts.js'
+import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin.js'
+import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getQqService } from './qq.js'
 import { PET_ENTRIES } from './model.js'
 
@@ -135,11 +137,37 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
     }
     return known
   })()
+  const cards = Object.values(data.cards ?? {}).map((card) => {
+    const entryRefs = Object.entries(data.bindings ?? {}).filter(([, b]) => b.cardId === card.id).map(([entry]) => entry)
+    const mainCardRefs = Object.values(data.slots ?? {}).filter((s) => s.mainCardId === card.id).map((s) => s.id)
+    return {
+      id: card.id,
+      name: card.name,
+      version: card.version,
+      updatedAt: card.updatedAt,
+      personaPromptChars: (card.personaPrompt ?? '').length,
+      styleChars: (card.style ?? '').length,
+      taboosChars: (card.taboos ?? '').length,
+      examplesChars: (card.examples ?? '').length,
+      entryRefs,
+      mainCardRefs,
+    }
+  })
+  // D64：TTS 渠道列表（档级绑定下拉数据源；tts 组件未启用/无链 = 空数组）
+  const ttsChannels = (() => {
+    try {
+      return getTtsService()?.channels() ?? []
+    } catch {
+      return []
+    }
+  })()
   return {
     slots,
+    cards,
     components,
     bindings: data.bindings,
     knownEntries: [...PET_ENTRIES, 'qq-private'],
+    ttsChannels,
     counts: {
       slots: Object.keys(data.slots).length,
       cards: Object.keys(data.cards).length,
@@ -346,6 +374,27 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     if (req.method === 'GET' && normalized === '/pet/v1/admin/models') {
       const catalog = await buildModels(ctx)
       return sendJson(res, 200, { ...catalog, time: Date.now() })
+    }
+
+    // ── D64 档/卡编辑器写面（M1.5 第二刀，§9.2.1）：op 路由 + 确认码两段式 ──
+    if (req.method === 'POST' && (normalized === '/pet/v1/admin/slots' || normalized === '/pet/v1/admin/cards' || normalized === '/pet/v1/admin/bindings')) {
+      let body: unknown
+      try {
+        body = JSON.parse((await readBody(req, 1_000_000)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const opDeps = {
+        slots: deps.slots,
+        issueConfirm: issueConfirmCode,
+        takeConfirm: takeConfirmCode,
+      }
+      const result = normalized === '/pet/v1/admin/slots'
+        ? handleAdminSlots(opDeps, body)
+        : normalized === '/pet/v1/admin/cards'
+          ? handleAdminCards(opDeps, body)
+          : handleAdminBindings(opDeps, body)
+      return sendJson(res, result.ok ? 200 : (result.status ?? 409), { ...result, time: Date.now() }, echo)
     }
 
     // POST /pet/v1/sessions —— (入口,档) 映射；D22：未绑定档显式不可用

@@ -1299,4 +1299,24 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 - 设置页：六页签渲染（蒸馏页签开关/时刻/条数/文案全在位）→ 保存往返 → profile patch 落 `distill.enabled: true` → **health.revision 0→4**（volatile 热更新）→ 关回 false 复原出厂语义。
 - 真蒸馏落盘（摘要/事实条数增长）待账户充值额度恢复（§17-35 同口径）；管线其余环节（喂料/日窗/会话/收集/留痕/注入）已全链实测或单测锁定。
 
+## D64（2026-11-29，插件侧）：M1.5 第二刀——档/卡编辑器（设置页「档与入口」从只读变可编辑 + TTS 绑定接执行面）
+
+**范围**（D63 裁定「蒸馏先行」拆出的另一半；用户裁定增量 = TTS 绑定接执行面 + 能力开关编辑 + 卡全字段编辑 + 不做解绑入口）：设计权威 = 设计稿 **§9.2.1**（本刀先补写）。
+
+**改动面（插件 `pet-suite/package`）**：
+
+- **`src/confirm.ts`（新）**：`issueConfirmCode` / `takeConfirmCode` / `findPendingAction` 从 commands.ts 抽出为共享模块（6 位码、60s TTL、一次性、同 action 重复发码覆盖旧码）——命令与设置页 admin API 共用同一码空间（action key：`slot.delete:<id>` / `card.delete:<id>` / `memory.clear:<id>`），避免两套时效语义。commands.ts 改 import，行为零变化。
+- **`src/slots.ts`**：补 `renameSlot`（重名拒绝/空名拒绝/同名 no-op；factory 档可改名不可删——兑现 deleteSlot 文案承诺；审计 `slot.rename` 旧→新）、`setMainCard`（findCardByName 校验 name/id 双形态、同卡 no-op；审计 `slot.main-card`）、`updateCard`（全文本字段 patch、version+1+updatedAt、重名/空名拒绝；审计 `card.update` v1→v2）；`deleteSlot` **内聚记忆清理**（deps 加 `memory?: { clear(slotId) }`，成功路径清 L2/L3、失败不阻塞删档；命令层不再外调）；`setTtsBinding` 补 note 留痕文本。
+- **`src/admin.ts`（新）**：`POST /pet/v1/admin/slots | cards | bindings` 的 op 处理器（纯函数，HTTP 壳薄）。slots ops = create / rename / set-main-card / set-chat-model / set-tts-binding / set-capability / delete；cards ops = create / update / delete；bindings ops = rebind / switch-card / temp-rebind / restore。校验错 400（缺字段/未知 op/chatModel·ttsBinding·policy 形状/capability 白名单）、业务冲突 409（重名、restoredFrom 拒绝、usedBy 拒绝、factory 删档）；**高危删除两段式**：无码 → `{ok:false, code:'confirm-required', confirmCode}` → UI 显码确认 → 带码重发执行（同码重放拒绝 = 一次性语义实测）。
+- **`src/api.ts`**：admin 路由区挂三端点（复用 authorized()/sendJson/D44 client-id echo）；`buildOverview` 增 `cards[]`（id/name/version/updatedAt/四字段字数/entryRefs/mainCardRefs）与 `ttsChannels[]`（`getTtsService()?.channels()`，tts 组件未启用 = 空数组显式降级）。
+- **`src/tts.ts`**：`TtsRingConfig` 加 `channelId`（schema + normalize；档级绑定引用的稳定渠道 id，多环同协议时必配）；纯函数 `applyTtsBinding`（channelId 匹配 `ring.channelId || ring.id`、命中环提尝试序列首位、`voiceIds[0]` 音色、`req.voice` 优先、环缺失 = 原链 + 显式 warn）+ `ttsChannelLabel`（admin 下拉展示名）；`TtsServiceImpl.synthesize` 接执行面——slotId → `store.slot(slotId).ttsBinding` → **缓存键计算前**应用绑定（effective request），无绑定档行为零变化（qq 语音链与 `/pet/v1/tts` 同走 synthesize 自动获益）。
+- **`src/core.ts`**：SlotManager deps 传 `memory: { clear: slotId => memory.clear(slotId) }`。
+- **`client/voice.mjs`**：只读 `SlotsOverview` 退役，换 **SlotsEditor**（顶部「＋ 新建档」（name + 主卡下拉可空 = 继承 default 主卡）；每档卡 = 头行（factory 徽标 + 删档按钮 factory 禁用）+ 可展开编辑区：基本信息（档名/主卡）、模型绑定（`/pet/v1/admin/models` 目录下拉 + 手填降级 + 推理等级 + 清除）、TTS 绑定（`overview.ttsChannels` 渠道下拉 + voiceIds 逗号手填 + 清除；组件未启用 = 手填降级）、能力开关四行（enabled checkbox + 冷却/每日上限，D22 成功才计数口径写进文案）、入口绑定（当前卡下拉 switch-card + 换绑下拉 rebind + 临时态恢复按钮 restore））+ **卡库区**（CardRow：▶ 被引用标记（入口 + 档:主卡）、四 textarea 全字段编辑 + version 展示、删卡确认码）+ **ConfirmPanel**（role=alertdialog 显码 + 60 秒文案 + 确认/取消）。纪律：select 全走 selectInput（#48）、列表从数据派生（#53）、保存成功重拉 overview、服务端拒绝显式回显（红线 7）。顺手修 TtsFields 绑定行字段名 bug（`voiceId/channel` → `channelId/voiceIds`，旧代码恒落「已绑定」）。
+
+**单测**：`node --test pet-suite/test/` **261/261**（D63 基线 243 + 18：slots 4（rename 四态/setMainCard 含 id 形态与 no-op/updateCard 局部 patch 与 version 链/deleteSlot 内清记忆 + 清理失败不阻塞）；admin-api 5（create 与缺字段/重命名 409/三 setter 校验 400 面/删除确认码三态 + 与命令同码空间实证/出厂档 409；cards 全流程 + usedBy 守卫；bindings 四 op + 非临时 restore 409）；tts 4（提首 + voice 双优先级/渠道缺失回退 warn/无绑定零变化/label）；client-ui 4（组件与页签接线 + SlotsOverview 退役/三端点 + 数据源 + selectInput 护栏/确认码两段式文案 + factory 禁删/TtsFields 字段名修复））。
+
+**活宿主 E2E（whale 宿主真浏览器全流程）**：新建档（继承主卡）→ 改名（note「记忆/绑定不动」+ 审计 `slot.rename` 旧→新）→ 能力开关（imagegen off 落盘 + 审计）→ 删档确认码两段式（alertdialog 出码 946310 → 确认执行 → 档消失 + 审计 `slot.delete`）→ 卡编辑（personaPrompt 保存 note「v1→v2；下一轮对话生效」+ UI 实时 v2）→ 删卡 usedBy 守卫（冥月被 6 入口引用 → 显式回显「正被 6 个入口使用，先 /角色 切走再删」）→ 模型绑定（供应商目录下拉联动模型下拉 → 保存「deepseek-account/deepseek-flash」+ 卡头实时更新 → 清除回链首）；TTS 绑定 UI 降级形态（组件未启用 = 手填 + 按钮禁用）渲染正确。客户端 `setReload` 未改名残留被**页面显式报错**当场抓到（`新建失败：setReload is not defined`——红线 7 首功），修复后 client 文件磁盘直服务无需重启。
+
+**待额度/待实机**：TTS 执行面真机出声（绑定环优先 + voiceIds 音色）待账户额度 + ttsChain 配置（§17-35 同口径）；QQ 群入口的换绑/切卡真机走一遍待 NotRainMeow 部署（§17-35）。
+
 ### （待续）

@@ -127,6 +127,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     now: () => Date.now(),
     audit: (actor, entry, action, result, detail) =>
       store.audit(auditOf(actor, entry, action, result, detail)),
+    // D64：删档级联清 L2/L3 记忆文件（内聚进 deleteSlot；命令层不再外调）
+    memory: {
+      clear: (slotId) => memory.clear(slotId),
+    },
     // M2.3：删档级联的 DSH 会话清理（归档 + 停回合）；失败显式日志，不阻塞删档
     archiveSession: async (sessionId) => {
       try {

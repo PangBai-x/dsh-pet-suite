@@ -9,11 +9,13 @@ import assert from 'node:assert/strict'
 import {
   MAX_TTS_CHARS,
   TtsChain,
+  applyTtsBinding,
   cleanTtsSpeed,
   cleanTtsText,
   normalizeTtsConfig,
   synthesizeRing,
   ttsCacheKey,
+  ttsChannelLabel,
 } from '../package/dist/tts.js'
 
 function ring(patch = {}) {
@@ -147,4 +149,47 @@ test('配置归一化：支持 volatile { get() } 引用并丢弃非法环', () 
   assert.equal(cfg.ttsChain[0].baseUrl, 'https://a.example/v1')
   assert.equal(cfg.ttsChain[0].speed, 2)
   assert.equal(normalizeTtsConfig({}).ttsChain.length, 0)
+})
+
+/* ---------------------------------------------------------------- D64 档级 TTS 绑定执行面 */
+
+test('applyTtsBinding：绑定环提首 + voiceIds[0] 生效（req.voice 优先，D64）', () => {
+  const rings = [
+    ring({ baseUrl: 'https://a.example/v1' }),
+    ring({ baseUrl: 'https://b.example/v1', channelId: 'mimo-main' }),
+    ring({ baseUrl: 'https://c.example/v1', channelId: 'third' }),
+  ]
+  const r = applyTtsBinding(rings, { channelId: 'mimo-main', voiceIds: ['wanwan', 'echo'] }, undefined)
+  assert.equal(r.order.length, 3, '链长不变（提首，不摘环）')
+  assert.equal(r.order[0].baseUrl, 'https://b.example/v1', '命中环提到尝试序列首位')
+  assert.equal(r.order[1].baseUrl, 'https://a.example/v1', '原链首顺延')
+  assert.equal(r.voice, 'wanwan', '档绑定的第一个音色生效')
+  const r2 = applyTtsBinding(rings, { channelId: 'mimo-main', voiceIds: ['wanwan'] }, 'req-voice')
+  assert.equal(r2.voice, 'req-voice', '请求显式 voice 优先于档绑定')
+  // channelId 空 = 回退协议 id 匹配（单环惯例）
+  const r3 = applyTtsBinding(rings, { channelId: 'openai-speech', voiceIds: [] }, undefined)
+  assert.equal(r3.order[0].baseUrl, 'https://a.example/v1')
+  assert.equal(r3.voice, undefined, 'voiceIds 空且无 req.voice = 不覆盖环默认音色')
+})
+
+test('applyTtsBinding：渠道不在链中 = 原链 + 显式 warn（红线 7）', () => {
+  const rings = [ring(), ring({ baseUrl: 'https://two.example/v1' })]
+  const r = applyTtsBinding(rings, { channelId: 'ghost', voiceIds: ['v'] }, undefined)
+  assert.deepEqual(r.order, rings, '顺序零变化')
+  assert.match(r.warn, /ghost/)
+  assert.match(r.warn, /回退链首/)
+  assert.equal(r.voice, undefined)
+})
+
+test('applyTtsBinding：无绑定 / 空链 / 空 channelId = 原链零变化', () => {
+  const rings = [ring(), ring({ baseUrl: 'https://two.example/v1' })]
+  assert.deepEqual(applyTtsBinding(rings, undefined, 'alloy').order, rings)
+  assert.deepEqual(applyTtsBinding(rings, { channelId: '', voiceIds: ['v'] }, undefined).order, rings)
+  assert.deepEqual(applyTtsBinding([], { channelId: 'x', voiceIds: [] }, undefined).order, [])
+})
+
+test('ttsChannelLabel：渠道 id · 模型 · 主机（admin 下拉数据源）', () => {
+  assert.equal(ttsChannelLabel(ring({ channelId: 'mimo-main' }), 0), 'mimo-main · tts-1 · tts.example.com')
+  assert.equal(ttsChannelLabel(ring(), 0), 'openai-speech · tts-1 · tts.example.com', 'channelId 空 = 协议 id')
+  assert.equal(ttsChannelLabel({ id: '', baseUrl: 'not-a-url', model: '' }, 2), '环3 · 默认模型 · not-a-url', '解析失败也给出可读标签')
 })

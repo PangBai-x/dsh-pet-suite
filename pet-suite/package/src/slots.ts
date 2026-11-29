@@ -40,6 +40,8 @@ export interface SlotManagerDeps {
   /** M2.3：DSH 会话清理（删档级联）——archiveSession({sessionId, stopActivity:true})。
    *  异步尽力而为：失败由实现方显式日志（红线 7），不阻塞删档本身。 */
   archiveSession?(sessionId: string): Promise<void>
+  /** D64：删档级联清 L2/L3 记忆文件（原由命令层调用方做，内聚进 deleteSlot）。 */
+  memory?: { clear(slotId: string): void }
 }
 
 export class SlotManager {
@@ -200,6 +202,36 @@ export class SlotManager {
     return { ok: true, value: slot, note: `已新建档「${trimmed}」（空白人生，不继承任何记忆）` }
   }
 
+  /** 改名（D64）：出厂档可改名不可删（deleteSlot 承诺）；重名拒绝；审计 slot.rename。 */
+  renameSlot(slotId: string, name: string, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const trimmed = name.trim()
+    if (!trimmed) return { ok: false, error: '档名不能为空' }
+    if (trimmed === slot.name) return { ok: true, note: `档名未变化（${trimmed}）` }
+    const clash = this.findSlotByName(trimmed)
+    if (clash && clash.id !== slotId) return { ok: false, error: `档「${trimmed}」已存在` }
+    this.store.mutate((d) => {
+      d.slots[slotId]!.name = trimmed
+    })
+    this.deps.audit(actor, 'global', 'slot.rename', 'ok', `${slotId}: ${slot.name} → ${trimmed}`)
+    return { ok: true, note: `档「${slot.name}」已改名「${trimmed}」（记忆/绑定不动）` }
+  }
+
+  /** 主卡改绑（D64）：档绑主卡 = 新入口绑入时的起步人格（§9.2 两层卡绑定）。 */
+  setMainCard(slotId: string, cardNameOrId: string, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const card = this.findCardByName(cardNameOrId)
+    if (!card) return { ok: false, error: `卡不存在：${cardNameOrId}` }
+    if (slot.mainCardId === card.id) return { ok: true, note: `档「${slot.name}」主卡已是「${card.name}」` }
+    this.store.mutate((d) => {
+      d.slots[slotId]!.mainCardId = card.id
+    })
+    this.deps.audit(actor, 'global', 'slot.main-card', 'ok', `${slotId}: ${slot.mainCardId || '空'} → ${card.id}`)
+    return { ok: true, note: `档「${slot.name}」主卡切换为「${card.name}」（只影响新入口的起步人格；各入口当前卡不动）` }
+  }
+
   /**
    * 删档：高危二次确认（confirmCode 60 秒内有效由调用方生成/校验）。
    * 删除 = 档 + 该档全部会话映射 + 频次计数 + 解绑所有绑定该档的入口（解绑后不可用）。
@@ -238,6 +270,12 @@ export class SlotManager {
         .then(() => this.deps.archiveSession?.(sessionId))
         .catch(() => {})
     }
+    // L2/L3 记忆文件随档清理（D64 内聚；映射/频次/绑定在上面的事务里级联）
+    try {
+      this.deps.memory?.clear(slotId)
+    } catch {
+      /* 清理失败不阻塞删档（文件残留可手工删，红线 7 由实现方日志兜） */
+    }
     this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条）`)
     return { ok: true, note: `档「${slot.name}」已删除（档记忆随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条，失败见审计日志）` }
   }
@@ -255,6 +293,35 @@ export class SlotManager {
     })
     this.deps.audit(actor, 'global', 'card.create', 'ok', card.id)
     return { ok: true, value: card, note: `已新建卡「${trimmed}」（提示词为空，编辑后再 /角色 切换生效）` }
+  }
+
+  /** 卡编辑（D64，§9.2「设置页编辑、版本化发布」）：全文本字段，version+1。 */
+  updateCard(
+    cardId: string,
+    patch: { name?: string; personaPrompt?: string; style?: string; taboos?: string; examples?: string },
+    actor = 'admin',
+  ): MutationOutcome<Card> {
+    const card = this.store.card(cardId)
+    if (!card) return { ok: false, error: `卡不存在：${cardId}` }
+    const name = patch.name !== undefined ? patch.name.trim() : card.name
+    if (!name) return { ok: false, error: '卡名不能为空' }
+    const clash = this.findCardByName(name)
+    if (clash && clash.id !== cardId) return { ok: false, error: `卡「${name}」已存在` }
+    const next: Card = {
+      ...card,
+      name,
+      personaPrompt: patch.personaPrompt ?? card.personaPrompt,
+      style: patch.style ?? card.style,
+      taboos: patch.taboos ?? card.taboos,
+      examples: patch.examples ?? card.examples,
+      version: card.version + 1,
+      updatedAt: this.deps.now(),
+    }
+    this.store.mutate((d) => {
+      d.cards[cardId] = next
+    })
+    this.deps.audit(actor, 'global', 'card.update', 'ok', `${cardId} v${card.version}→v${next.version}（字段: ${Object.keys(patch).join(',') || '无'}）`)
+    return { ok: true, value: next, note: `卡「${name}」已更新（v${card.version}→v${next.version}；下一轮对话生效）` }
   }
 
   deleteCard(cardId: string, confirmCode: string | undefined, expectedCode: string, actor = 'admin'): MutationOutcome {
@@ -299,8 +366,13 @@ export class SlotManager {
       if (binding) target.ttsBinding = binding
       else delete target.ttsBinding
     })
-    this.deps.audit(actor, 'global', 'slot.tts-binding', 'ok', binding?.channelId ?? '(清除)')
-    return { ok: true }
+    this.deps.audit(actor, 'global', 'slot.tts-binding', 'ok', binding ? `${binding.channelId}（音色 ${binding.voiceIds.join('/') || '空'}）` : '(清除)')
+    return {
+      ok: true,
+      note: binding
+        ? `档「${slot.name}」TTS 绑定：${binding.channelId}（音色 ${binding.voiceIds.join('/') || '链默认'}）`
+        : `档「${slot.name}」TTS 绑定已清除（回到链首）`,
+    }
   }
 
   setCapability(slotId: string, capability: Capability, policy: CapabilityPolicy, actor = 'admin'): MutationOutcome {

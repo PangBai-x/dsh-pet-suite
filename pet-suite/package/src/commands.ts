@@ -86,21 +86,9 @@ const PET_USAGE = [
   '（ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status /pet-search /pet-reasoning）',
 ].join('\n')
 
-/** 高危二次确认码：60 秒内有效（§9.3）。 */
-const confirmCodes = new Map<string, { code: string; at: number }>()
-function issueConfirmCode(action: string): string {
-  const code = String(Math.floor(100000 + Math.random() * 900000))
-  confirmCodes.set(action, { code, at: Date.now() })
-  return code
-}
-function takeConfirmCode(action: string, input: string | undefined): string | undefined {
-  const entry = confirmCodes.get(action)
-  if (!entry) return undefined
-  confirmCodes.delete(action)
-  if (Date.now() - entry.at > 60_000) return undefined
-  if (input !== undefined && input !== entry.code) return undefined
-  return entry.code
-}
+// 高危二次确认码（§9.3）：D64 起抽到 src/confirm.ts 共享模块——设置页 admin API
+// 的删档/删卡与命令共用同一码空间（同 action key 同时效）。
+import { issueConfirmCode, takeConfirmCode, findPendingAction } from './confirm.js'
 
 function text(result: { ok: boolean; note?: string; error?: string; extra?: string }): CommandResultLike {
   if (!result.ok) return { kind: 'error', text: result.error ?? '操作失败' }
@@ -171,14 +159,13 @@ function handleSlot(deps: PetDeps, agent: PetAgentLike, input: string): CommandR
   }
   const confirmMatch = /^(?:确认)\s+(\d{6})$/.exec(input)
   if (confirmMatch?.[1]) {
-    const pending = [...confirmCodes.entries()].find(([k]) => k.startsWith('slot.delete:'))
+    const pending = findPendingAction('slot.delete:')
     if (!pending) return { kind: 'error', text: '没有待确认的删档操作' }
-    const slotId = pending[0].slice('slot.delete:'.length)
-    const code = takeConfirmCode(pending[0], confirmMatch[1])
+    const slotId = pending.slice('slot.delete:'.length)
+    const code = takeConfirmCode(pending, confirmMatch[1])
     if (!code) return { kind: 'error', text: '确认码无效或已超时（60 秒）' }
-    const outcome = deps.slots.deleteSlot(slotId, code, code)
-    if (outcome.ok) deps.memory.clear(slotId) // L2/L3 记忆文件随档清理（映射/频次/绑定在 slots 内级联）
-    return text(outcome)
+    // L2/L3 记忆清理已内聚进 deleteSlot（D64：deps.memory；映射/频次/绑定在 slots 内级联）
+    return text(deps.slots.deleteSlot(slotId, code, code))
   }
   const createMatch = /^(?:新建)\s+(\S+)(?:\s+(\S+))?$/.exec(input)
   if (createMatch?.[1]) {

@@ -1,0 +1,254 @@
+/**
+ * 档/卡编辑器写面（M1.5 第二刀 / D64，设计稿 §9.2.1）：`POST /pet/v1/admin/slots |
+ * cards | bindings` 的 op 处理器（纯函数，HTTP 壳薄）。
+ *
+ * - 高危二次确认（删档/删卡）复用命令同款码空间（src/confirm.ts，60 秒 TTL 一次性）：
+ *   无码请求返回 `{ok:false, code:'confirm-required', confirmCode}` → UI 显码确认 →
+ *   带码重发执行（命令「发码→确认」流程的 UI 同构）。
+ * - 每次变更走 SlotManager（审计 + 留痕 note 全在 slots.ts 内）；错误映射：
+ *   校验类 400 / 业务冲突 409（重名、restoredFrom 拒绝、usedBy 拒绝等）。
+ */
+
+import { CAPABILITIES, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
+import type { SlotManager } from './slots.js'
+import type { issueConfirmCode, takeConfirmCode } from './confirm.js'
+
+export interface AdminOpDeps {
+  slots: SlotManager
+  issueConfirm(action: string): string
+  takeConfirm(action: string, code: string | undefined): string | undefined
+}
+
+export interface AdminOpResult {
+  ok: boolean
+  /** confirm-required = 高危操作第一段（confirmCode 已发，等带码重发）。 */
+  code?: 'confirm-required'
+  confirmCode?: string
+  error?: string
+  note?: string
+  /** HTTP 状态（ok=true → 200；缺省错误 = 409 业务冲突，校验类显式 400）。 */
+  status?: number
+  value?: unknown
+}
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v : v == null ? '' : String(v)
+}
+
+function readBody(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' ? (v as Record<string, unknown>) : {}
+}
+
+function need(body: Record<string, unknown>, field: string): string | undefined {
+  const value = str(body[field]).trim()
+  return value ? undefined : `缺少字段：${field}`
+}
+
+// ── 校验（400 面） ─────────────────────────────────────────────────────────
+
+function validateChatModel(raw: unknown): ModelBinding | undefined | 'invalid' {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  if (typeof raw !== 'object') return 'invalid'
+  const obj = readBody(raw)
+  const provider = str(obj.provider).trim()
+  const model = str(obj.model).trim()
+  if (!provider || !model) return 'invalid'
+  const effortRaw = str(obj.reasoningEffort).trim()
+  const reasoningEffort = ['default', 'low', 'medium', 'high'].includes(effortRaw)
+    ? (effortRaw as ModelBinding['reasoningEffort'])
+    : undefined
+  return { provider, model, ...(reasoningEffort && reasoningEffort !== 'default' ? { reasoningEffort } : {}) }
+}
+
+function validateTtsBinding(raw: unknown): TtsBinding | undefined | 'invalid' {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  if (typeof raw !== 'object') return 'invalid'
+  const obj = readBody(raw)
+  const channelId = str(obj.channelId).trim()
+  if (!channelId) return 'invalid'
+  const voiceIds = Array.isArray(obj.voiceIds)
+    ? obj.voiceIds.map((v) => str(v).trim()).filter(Boolean)
+    : str(obj.voiceIds)
+      .split(',')
+      .map((s) => s.trim())
+      .filter(Boolean)
+  return { channelId, voiceIds }
+}
+
+function validateCapabilityPolicy(raw: unknown): CapabilityPolicy | 'invalid' {
+  if (typeof raw !== 'object') return 'invalid'
+  const obj = readBody(raw)
+  const cooldownSec = Number(obj.cooldownSec)
+  const dailyLimit = Number(obj.dailyLimit)
+  if (!Number.isFinite(cooldownSec) || cooldownSec < 0 || !Number.isFinite(dailyLimit) || dailyLimit < 0) return 'invalid'
+  return { enabled: obj.enabled === true, cooldownSec: Math.floor(cooldownSec), dailyLimit: Math.floor(dailyLimit) }
+}
+
+// ── 高危确认两段式 ─────────────────────────────────────────────────────────
+
+function confirmGuard(
+  deps: AdminOpDeps,
+  action: string,
+  confirmCode: unknown,
+): { code?: string; result?: AdminOpResult } {
+  const provided = str(confirmCode).trim()
+  if (!provided) {
+    return { result: { ok: false, code: 'confirm-required', confirmCode: deps.issueConfirm(action), error: '高危操作需要二次确认（60 秒内带码重发）' } }
+  }
+  const taken = deps.takeConfirm(action, provided)
+  if (!taken) {
+    return { result: { ok: false, error: '确认码无效或已超时（60 秒），请重新发起', status: 400 } }
+  }
+  return { code: taken }
+}
+
+// ── /pet/v1/admin/slots ────────────────────────────────────────────────────
+
+const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-capability', 'delete'] as const
+
+export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
+  const body = readBody(rawBody)
+  const op = str(body.op).trim()
+  if (!SLOT_OPS.includes(op as never)) {
+    return { ok: false, error: `未知 op：${op || '（空）'}（可用：${SLOT_OPS.join(' / ')}）`, status: 400 }
+  }
+  switch (op) {
+    case 'create': {
+      const missing = need(body, 'name')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.createSlot(str(body.name).trim(), str(body.mainCardName).trim() || undefined)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
+    }
+    case 'rename': {
+      const missing = need(body, 'slotId') ?? need(body, 'name')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.renameSlot(str(body.slotId).trim(), str(body.name))
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-main-card': {
+      const missing = need(body, 'slotId') ?? need(body, 'card')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.setMainCard(str(body.slotId).trim(), str(body.card).trim())
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-chat-model': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const binding = validateChatModel(body.chatModel)
+      if (binding === 'invalid') return { ok: false, error: 'chatModel 需要 {provider, model}（或 null 清除）', status: 400 }
+      const outcome = deps.slots.setChatModel(str(body.slotId).trim(), binding)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-tts-binding': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const binding = validateTtsBinding(body.ttsBinding)
+      if (binding === 'invalid') return { ok: false, error: 'ttsBinding 需要 {channelId, voiceIds[]}（或 null 清除）', status: 400 }
+      const outcome = deps.slots.setTtsBinding(str(body.slotId).trim(), binding)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-capability': {
+      const missing = need(body, 'slotId') ?? need(body, 'capability')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const capability = str(body.capability).trim() as Capability
+      if (!CAPABILITIES.includes(capability)) {
+        return { ok: false, error: `capability 只能是 ${CAPABILITIES.join(' / ')}`, status: 400 }
+      }
+      const policy = validateCapabilityPolicy(body.policy)
+      if (policy === 'invalid') return { ok: false, error: 'policy 需要 {enabled, cooldownSec≥0, dailyLimit≥0}', status: 400 }
+      const outcome = deps.slots.setCapability(str(body.slotId).trim(), capability, policy)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'delete': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const slotId = str(body.slotId).trim()
+      const guard = confirmGuard(deps, `slot.delete:${slotId}`, body.confirmCode)
+      if (guard.result) return guard.result
+      const outcome = deps.slots.deleteSlot(slotId, guard.code, guard.code!)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+  }
+  return { ok: false, error: `未知 op：${op}`, status: 400 }
+}
+
+// ── /pet/v1/admin/cards ────────────────────────────────────────────────────
+
+const CARD_OPS = ['create', 'update', 'delete'] as const
+
+export function handleAdminCards(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
+  const body = readBody(rawBody)
+  const op = str(body.op).trim()
+  if (!CARD_OPS.includes(op as never)) {
+    return { ok: false, error: `未知 op：${op || '（空）'}（可用：${CARD_OPS.join(' / ')}）`, status: 400 }
+  }
+  switch (op) {
+    case 'create': {
+      const missing = need(body, 'name')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.createCard(str(body.name).trim(), str(body.personaPrompt))
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
+    }
+    case 'update': {
+      const missing = need(body, 'cardId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const patch = readBody(body.patch)
+      const clean: { name?: string; personaPrompt?: string; style?: string; taboos?: string; examples?: string } = {}
+      for (const field of ['name', 'personaPrompt', 'style', 'taboos', 'examples'] as const) {
+        if (patch[field] !== undefined) clean[field] = str(patch[field])
+      }
+      if (Object.keys(clean).length === 0) return { ok: false, error: 'patch 至少给一个字段（name/personaPrompt/style/taboos/examples）', status: 400 }
+      const outcome = deps.slots.updateCard(str(body.cardId).trim(), clean)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
+    }
+    case 'delete': {
+      const missing = need(body, 'cardId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const cardId = str(body.cardId).trim()
+      const guard = confirmGuard(deps, `card.delete:${cardId}`, body.confirmCode)
+      if (guard.result) return guard.result
+      const outcome = deps.slots.deleteCard(cardId, guard.code, guard.code!)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+  }
+  return { ok: false, error: `未知 op：${op}`, status: 400 }
+}
+
+// ── /pet/v1/admin/bindings ─────────────────────────────────────────────────
+
+const BINDING_OPS = ['rebind', 'switch-card', 'temp-rebind', 'restore'] as const
+
+export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
+  const body = readBody(rawBody)
+  const op = str(body.op).trim()
+  if (!BINDING_OPS.includes(op as never)) {
+    return { ok: false, error: `未知 op：${op || '（空）'}（可用：${BINDING_OPS.join(' / ')}）`, status: 400 }
+  }
+  switch (op) {
+    case 'rebind': {
+      const missing = need(body, 'entry') ?? need(body, 'slotName')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.rebindSlot(str(body.entry).trim() as EntryId, str(body.slotName).trim())
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'switch-card': {
+      const missing = need(body, 'entry') ?? need(body, 'cardName')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.switchCard(str(body.entry).trim() as EntryId, str(body.cardName).trim())
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'temp-rebind': {
+      const missing = need(body, 'entry') ?? need(body, 'slotName')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.temporaryRebind(str(body.entry).trim() as EntryId, str(body.slotName).trim())
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'restore': {
+      const missing = need(body, 'entry')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.restoreBinding(str(body.entry).trim() as EntryId)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+  }
+  return { ok: false, error: `未知 op：${op}`, status: 400 }
+}

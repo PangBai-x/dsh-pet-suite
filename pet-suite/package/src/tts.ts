@@ -41,6 +41,9 @@ export const TTS_CACHE_MAX_FILES = 400
 export interface TtsRingConfig {
   /** 协议 id：见 TTS_PROTOCOLS。 */
   id: string
+  /** 渠道 id（D64）：档级 ttsBinding.channelId 引用这里的值；空 = 回退用协议 id 匹配
+   *  （单协议现状下多环都叫 openai-speech，配了多环就应该显式给每环渠道 id）。 */
+  channelId?: string
   baseUrl: string
   apiKey: string
   /** 凭据走宿主环境变量 / DSH 凭据文件（与 STT 同一解析链）：apiKey 为空时生效。 */
@@ -98,6 +101,39 @@ export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
     cleanTtsText(req.text),
   ].join('\u0000')
   return crypto.createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32)
+}
+
+/** 档级 TTS 绑定的生效环（D64，纯函数可测）：channelId 匹配（环 channelId 优先、
+ *  回退协议 id）；命中环提到尝试序列首位，voiceIds[0] 作为音色（req.voice 优先）。
+ *  无绑定 / 渠道不在链中 = 原链原音色（带 warn 说明，不静默——红线 7）。 */
+export function applyTtsBinding(
+  rings: readonly TtsRingConfig[],
+  binding: { channelId: string; voiceIds: readonly string[] } | undefined,
+  reqVoice: string | undefined,
+): { order: TtsRingConfig[]; voice?: string; warn?: string } {
+  const channelId = String(binding?.channelId ?? '').trim()
+  const voiceIds = binding?.voiceIds ?? []
+  if (!rings.length || !channelId) return { order: [...rings] }
+  const idx = rings.findIndex((r) => (String(r.channelId ?? '').trim() || r.id) === channelId)
+  if (idx < 0) {
+    return { order: [...rings], warn: `档绑定的 TTS 渠道「${channelId}」不在合成链里，回退链首` }
+  }
+  const head = rings[idx]!
+  const order = [head, ...rings.filter((_, i) => i !== idx)]
+  const voice = reqVoice || String(voiceIds[0] ?? '').trim() || undefined
+  return { order, ...(voice ? { voice } : {}) }
+}
+
+/** 渠道展示名（admin UI 下拉用）：渠道 id · 模型 · 主机。 */
+export function ttsChannelLabel(ring: TtsRingConfig, index: number): string {
+  const id = String(ring.channelId ?? '').trim() || ring.id || `环${index + 1}`
+  let host = ''
+  try {
+    host = new URL(ring.baseUrl).host
+  } catch {
+    host = String(ring.baseUrl || '').trim()
+  }
+  return `${id} · ${ring.model || '默认模型'}${host ? ` · ${host}` : ''}`
 }
 
 export function ttsCacheDir(): string {
@@ -194,6 +230,8 @@ export interface TtsService {
   /** 缓存音频；键非法或不存在返回 undefined。 */
   cached(key: string): Uint8Array | undefined
   status(): { rings: number; cacheDir: string; cacheFiles: number }
+  /** 合成渠道列表（D64：档级绑定下拉数据源；id = 渠道 id 或协议 id）。 */
+  channels(): Array<{ id: string; name: string; voice: string }>
   revision(): number
 }
 
@@ -203,6 +241,9 @@ class TtsServiceImpl implements TtsService {
     private readonly cfg: () => TtsRingConfig[],
     private readonly gate?: (slotId: string) => { allowed: boolean; reason?: string },
     private readonly commit?: (slotId: string) => void,
+    /** D64：档 → TTS 绑定（执行面数据源；缺省 = 无档绑定，行为同 M4）。 */
+    private readonly bindingOf?: (slotId: string) => { channelId: string; voiceIds: readonly string[] } | undefined,
+    private readonly warn?: (message: string) => void,
   ) {}
 
   revision(): number {
@@ -211,6 +252,14 @@ class TtsServiceImpl implements TtsService {
 
   bump(): void {
     this.rev += 1
+  }
+
+  channels(): Array<{ id: string; name: string; voice: string }> {
+    return this.cfg().map((ring, i) => ({
+      id: String(ring.channelId ?? '').trim() || ring.id || `ring-${i + 1}`,
+      name: ttsChannelLabel(ring, i),
+      voice: ring.voice,
+    }))
   }
 
   status(): { rings: number; cacheDir: string; cacheFiles: number } {
@@ -246,12 +295,18 @@ class TtsServiceImpl implements TtsService {
       const gate = this.gate?.(req.slotId)
       if (gate && !gate.allowed) throw new Error(gate.reason ?? '当前档未开放语音合成（D22）')
     }
-    // 缓存键按链首算：链首换了音频就不同；命中即返回，不再走后面的环。
-    const head = rings[0]!
-    const key = ttsCacheKey(head, { ...req, text })
+    // 档级绑定（D64/D20）：绑定环提到尝试序列首位 + voiceIds[0] 覆盖音色；
+    // 无绑定/渠道不在链中 = 原链原音色（渠道缺失显式 warn，不静默）。
+    const applied = applyTtsBinding(rings, req.slotId ? this.bindingOf?.(req.slotId) : undefined, req.voice)
+    if (applied.warn) this.warn?.(`[pet-suite:tts] ${applied.warn}（slot=${req.slotId}）`)
+    const order = applied.order
+    const effective: TtsRequest = { ...req, text, ...(applied.voice ? { voice: applied.voice } : {}) }
+    // 缓存键按生效链首算：链首换了音频就不同；命中即返回，不再走后面的环。
+    const head = order[0]!
+    const key = ttsCacheKey(head, effective)
     const hit = this.cached(key)
     if (hit) return { bytes: hit, key, cached: true, ms: Date.now() - started, ring: head.id || 'tts' }
-    const { bytes, ring } = await new TtsChain(rings).synthesize({ ...req, text })
+    const { bytes, ring } = await new TtsChain(order).synthesize(effective)
     try {
       const dir = ttsCacheDir()
       fs.mkdirSync(dir, { recursive: true })
@@ -286,6 +341,7 @@ export const Config = z.object({
     .array(
       z.object({
         id: z.string().default('openai-speech').description(`合成协议：${TTS_FORM_HINT}`),
+        channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
         apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
         apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据文件 / 环境变量）'),
@@ -320,6 +376,7 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
       const row = item as Record<string, unknown>
       ttsChain.push({
         id: String(row.id ?? 'openai-speech').trim() || 'openai-speech',
+        channelId: String(row.channelId ?? '').trim(),
         baseUrl: String(row.baseUrl ?? '').trim(),
         apiKey: String(row.apiKey ?? '').trim(),
         apiKeyEnv: String(row.apiKeyEnv ?? '').trim(),
@@ -346,6 +403,9 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     () => cfg.ttsChain,
     (slotId) => core.checkSlotFrequency(slotId, 'tts'),
     (slotId) => core.commitSlotFrequency(slotId, 'tts'),
+    // D64：档级绑定执行面（D20）——绑定环提尝试序列首位 + voiceIds[0] 覆盖音色
+    (slotId) => core.store.slot(slotId)?.ttsBinding,
+    (message) => ctx.logger?.warn?.(message),
   )
   setTtsService(impl)
   // volatile 字段热更新：配置 revision 供设置页/健康检查观测，不重挂 fiber。
