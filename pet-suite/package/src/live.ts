@@ -21,7 +21,7 @@
 
 import z from '@deepseek-ai/schemastery'
 
-import { BiliDanmakuClient, type BiliEvent, type BiliState } from './bilibili.js'
+import { BiliDanmakuClient, normalizeDanmuInfoData, type BiliEvent, type BiliHost, type BiliState } from './bilibili.js'
 import { ChatHub, requestIdOf, TurnCollector, type CollectorResult } from './chat.js'
 import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
@@ -148,6 +148,9 @@ export interface LiveService {
   danmakuWindow(): string
   /** volatile 热更新（live.ts apply 内部调）。 */
   reconfigure(cfg: LiveConfig): void
+  /** D76 浏览器接力：接收直播间页面（同站）取得的 danmu.info，转交 ws 客户端。
+   *  返回错误串（非空 = 拒绝原因）；客户端未运行/未配置房间 = 显式拒绝。 */
+  bridgeDanmuInfo(input: { roomId?: unknown; token?: unknown; host_list?: unknown; hosts?: unknown }): string | null
   stop(): void
 }
 
@@ -167,6 +170,10 @@ export interface LiveStatus {
     patrolling: boolean
     /** 下一次连接尝试时间戳（0 = 无在途等待）。 */
     nextRetryAt: number
+    /** D76 浏览器接力：当前持有接力 key（页面同源 getDanmuInfo 喂入）。 */
+    bridgeActive: boolean
+    /** 最近一次接力 key 喂入时间戳（0 = 从未喂过）。 */
+    bridgeAt: number
   }
   /** 桌宠在线门（§13：clients(30) 空 = 暂停全部生成）。 */
   online: boolean
@@ -291,6 +298,25 @@ export class LiveServiceImpl {
     this.client = null
   }
 
+  /** D76：接力材料形状校验（显式拒绝原因，红线 7）→ 转交客户端。房号只做
+   *  正整数校验；页面房间与配置房号的比对在客户端 connect 时做（短号→真实号
+   *  只在那边解析一次）。 */
+  bridgeDanmuInfo(input: { roomId?: unknown; token?: unknown; host_list?: unknown; hosts?: unknown }): string | null {
+    if (!this.client) return '直播组件未运行（未启用或未配置房间号）'
+    const roomId = Number(input.roomId)
+    if (!Number.isSafeInteger(roomId) || roomId <= 0) return 'roomId 必须是正整数'
+    if (typeof input.token !== 'string' || !input.token) return 'token 必须是非空字符串'
+    let info: { token: string; hosts: BiliHost[] }
+    try {
+      info = normalizeDanmuInfoData({ token: input.token, host_list: input.host_list, hosts: input.hosts })
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error)
+    }
+    this.client.bridge({ roomId, token: info.token, hosts: info.hosts })
+    this.log(`收到浏览器接力 key（页面房间 ${roomId}，${info.hosts.length} 个 host）`)
+    return null
+  }
+
   status(): LiveStatus {
     const c = this.client
     return {
@@ -307,6 +333,8 @@ export class LiveServiceImpl {
         authenticated: c?.authenticated ?? false,
         patrolling: c?.patrolling ?? false,
         nextRetryAt: c?.nextRetryAt ?? 0,
+        bridgeActive: c?.bridgeActive ?? false,
+        bridgeAt: c?.bridgeAt ?? 0,
       },
       online: this.petOnline(),
       speak: this.config.speak,

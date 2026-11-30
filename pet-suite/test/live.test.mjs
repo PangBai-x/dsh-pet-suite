@@ -22,6 +22,7 @@ import { PetStore } from '../package/dist/store.js'
 import { SlotManager } from '../package/dist/slots.js'
 import { SlotNotConfiguredError } from '../package/dist/sessionmap.js'
 import { LiveServiceImpl, normalizeLiveConfig } from '../package/dist/live.js'
+import { BiliDanmakuClient } from '../package/dist/bilibili.js'
 
 const T0 = Date.parse('2026-11-29T10:00:00+08:00')
 
@@ -299,8 +300,8 @@ test('status：连接/在线门/计数/窗口/最近回复全字段', async (t) 
   assert.deepEqual(st.connection, {
     state: 'disconnected', roomid: 0, lastError: '', reconnects: 0,
     popularity: 0, lastHeartbeatAt: 0, authenticated: false,
-    patrolling: false, nextRetryAt: 0,
-  }, 'ws 客户端未启动（单测直接驱动 handleEvent；D75 守候字段默认关）')
+    patrolling: false, nextRetryAt: 0, bridgeActive: false, bridgeAt: 0,
+  }, 'ws 客户端未启动（单测直接驱动 handleEvent；D75 守候/D76 接力字段默认关）')
   assert.equal(typeof st.online, 'boolean')
   assert.equal(typeof st.speak, 'boolean', 'D67：speak 元数据随状态面回传')
   assert.deepEqual(st.presentation, {
@@ -310,6 +311,98 @@ test('status：连接/在线门/计数/窗口/最近回复全字段', async (t) 
   assert.deepEqual(Object.keys(st.counters).sort(), [
     'dropped', 'failed', 'generated', 'received', 'sampled', 'unavailable', 'unbound',
   ])
+})
+
+/* ── D76 浏览器接力：service 拒绝面 + 转交 + status 投影 ───────────────────── */
+
+class FakeBridgeWs {
+  static instances = []
+  constructor(url) {
+    this.url = url
+    this.handlers = {}
+    this.sent = []
+    FakeBridgeWs.instances.push(this)
+  }
+  addEventListener(type, cb) {
+    ;(this.handlers[type] ??= []).push(cb)
+  }
+  send(data) {
+    this.sent.push(data)
+  }
+  close(code, reason) {
+    if (this.closed) return
+    this.closed = { code, reason }
+    for (const cb of this.handlers.close ?? []) cb({ code, reason })
+  }
+}
+
+/** 带 BiliDanmakuClient（假 fetch 恒 -352 + 假 ws）的 harness：getDanmuInfo 永不放行，
+ *  只能靠接力 key 连上。 */
+async function makeBridgeHarness() {
+  const h = await makeHarness()
+  const fetchImpl = async (url) => {
+    if (url.includes('room_init')) return { ok: true, status: 200, json: async () => ({ code: 0, data: { room_id: 1234 } }) }
+    if (url.includes('web-interface/nav')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }) }
+    }
+    return { ok: true, status: 200, json: async () => ({ code: -352, message: '-352' }) }
+  }
+  FakeBridgeWs.instances = []
+  // 直接造客户端并注入 impl（绕过 clientFactory=null 的 harness 设定）
+  const client = new BiliDanmakuClient({
+    roomId: 1234,
+    onEvent: (e) => {
+      h.impl.handleEvent(e).catch(() => {})
+    },
+    log: () => {},
+    fetchImpl,
+    WebSocketImpl: FakeBridgeWs,
+    riskBackoffMs: [60_000, 120_000],
+  })
+  h.impl.client = client
+  client.start()
+  for (let i = 0; i < 50 && !client.patrolling; i++) await new Promise((r) => setImmediate(r))
+  return { ...h, client }
+}
+
+test('D76 bridgeDanmuInfo：形状校验显式拒绝（无 token / 坏房号 / 无 host / 未运行）', async (t) => {
+  const h = await makeHarness()
+  t.after(h.cleanup)
+  // harness 默认 client=null（未运行）
+  assert.equal(typeof h.impl.bridgeDanmuInfo({ roomId: 1234, token: 't', host_list: [{ host: 'a', wss_port: 443 }] }), 'string', '未运行 = 显式拒绝')
+
+  const b = await makeBridgeHarness()
+  t.after(() => {
+    b.client.stop()
+    b.cleanup()
+  })
+  const good = { host: 'bridge.host', wss_port: 443 }
+  assert.match(b.impl.bridgeDanmuInfo({ roomId: 1234, token: '', host_list: [good] }), /token/, '空 token')
+  assert.match(b.impl.bridgeDanmuInfo({ roomId: 1234, token: 't' }), /host/, '无 host')
+  assert.match(b.impl.bridgeDanmuInfo({ roomId: 0, token: 't', host_list: [good] }), /roomId/, '房号 0')
+  assert.match(b.impl.bridgeDanmuInfo({ roomId: 'abc', token: 't', host_list: [good] }), /roomId/, '房号非数字')
+  assert.equal(b.client.bridgeActive, false, '全部拒绝后未持有 key')
+  const st = b.impl.status()
+  assert.equal(st.connection.bridgeActive, false)
+  assert.equal(st.connection.bridgeAt, 0)
+})
+
+test('D76 bridgeDanmuInfo：合法材料 → 转交客户端 → status 投影 bridgeActive/bridgeAt', async (t) => {
+  const b = await makeBridgeHarness()
+  t.after(() => {
+    b.client.stop()
+    b.cleanup()
+  })
+  assert.equal(b.client.patrolling, true, '前置：守候中')
+  const rejected = b.impl.bridgeDanmuInfo({ roomId: 1234, token: 'bridged-tk', host_list: [{ host: 'bridge.host', wss_port: 443 }] })
+  assert.equal(rejected, null, '接受')
+  for (let i = 0; i < 50 && FakeBridgeWs.instances.length === 0; i++) await new Promise((r) => setImmediate(r))
+  assert.equal(FakeBridgeWs.instances.length, 1, 'ws 建立')
+  const st = b.impl.status()
+  assert.equal(st.connection.bridgeActive, true, 'status 投影：持有接力 key')
+  assert.ok(st.connection.bridgeAt > 0, 'status 投影：喂入时间戳')
+  assert.ok(b.logs.some((l) => l.includes('收到浏览器接力 key')), '留痕')
+  b.client.stop()
 })
 
 /* ── D69 呈现面（合并窗 + 分源配色）───────────────────────────────────── */

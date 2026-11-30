@@ -21,6 +21,7 @@ import {
   getDanmuInfo,
   makePacket,
   mixinKeyOf,
+  normalizeDanmuInfoData,
   normalizeEvent,
   parsePackets,
   resetWbiCache,
@@ -476,4 +477,126 @@ test('守候模式：风险档位封顶（连续 -352 不超过最后一档 15 �
   assert.ok(last && last.includes('900s'), `封顶 15 分钟（实际：${last}）`)
   assert.ok(logs.filter((l) => l.includes('风控守候')).length >= 4, '风险分账持续递增')
   client.stop()
+})
+
+/* ── D76 浏览器接力：bridge key 覆盖 → 立即连 → auth 失败即弃 ───────────────── */
+
+/** 守候中的客户端（getDanmuInfo 恒 -352），造好后停首档 60s 等待。
+ *  room_init 按请求里的 id 回不同真实房号（短号→真实号映射可注入），供房号匹配用例。 */
+async function makePatrollingClient(extra = {}, roomMap = { 123: 987654 }) {
+  resetWbiCache()
+  let danmuCalls = 0
+  const fetchImpl = async (url) => {
+    if (url.includes('room_init')) {
+      const id = Number(new URL(url).searchParams.get('id'))
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { room_id: roomMap[id] ?? id } }) }
+    }
+    if (url.includes('web-interface/nav')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }) }
+    }
+    if (url.includes('getDanmuInfo')) {
+      danmuCalls += 1
+      return { ok: true, status: 200, json: async () => ({ code: -352, message: '-352' }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+  const made = await makeClient({ fetchImpl, riskBackoffMs: [60_000, 120_000], ...extra })
+  return { ...made, danmuCalls: () => danmuCalls }
+}
+
+test('D76 接力：守候中喂 key → 取消在途重连立即连 → 跳过 getDanmuInfo → auth 成功退出守候', async () => {
+  FakeBiliWs.instances = []
+  const { client, logs, danmuCalls } = await makePatrollingClient()
+  assert.equal(client.patrolling, true, '前置：守候中')
+  assert.equal(FakeBiliWs.instances.length, 0, '前置：无 ws')
+  assert.equal(client.bridgeActive, false)
+  assert.equal(client.bridgeAt, 0, '从未喂过')
+  const wsCountBefore = FakeBiliWs.instances.length
+
+  client.bridge({ roomId: 123, token: 'bridged-tk', hosts: [{ host: 'bridge.host', wssPort: 443 }] })
+  assert.equal(client.bridgeActive, true, '持有接力 key')
+  assert.ok(client.bridgeAt > 0, '喂入时间戳在位')
+  assert.equal(client.nextRetryAt, 0, '在途守候定时器已取消')
+  for (let i = 0; i < 50 && FakeBiliWs.instances.length === wsCountBefore; i++) await flush()
+  const ws = FakeBiliWs.instances.at(-1)
+  assert.ok(ws, '立即建立 ws（不等守候档到点）')
+  assert.equal(ws.url, 'wss://bridge.host:443/sub', '按接力 host 连接（不是 getDanmuInfo 的 a.b）')
+  // -352 时 getDanmuInfo 内部清缓存重试一次 = 每次 connect 两次调用；bridge 连接零调用
+  const callsAtBridge = danmuCalls()
+  await flush()
+  assert.equal(danmuCalls(), callsAtBridge, '本次连接未再调 getDanmuInfo（bridge 的全部意义）')
+  assert.ok(callsAtBridge >= 2, `前置确实走过常规链（实际 ${callsAtBridge} 次）`)
+
+  ws.open()
+  const auth = ws.lastPacket()
+  assert.equal(JSON.parse(new TextDecoder().decode(auth.body)).key, 'bridged-tk', 'auth 包用接力 key')
+  ws.recv(authReply())
+  assert.equal(client.state, 'connected')
+  assert.equal(client.patrolling, false, 'auth 成功退出守候')
+  assert.equal(client.bridgeActive, true, '认证成功：key 保留供断线重连优先')
+  assert.ok(logs.some((l) => l.includes('收到浏览器接力 key')), '留痕')
+  client.stop()
+  assert.equal(client.bridgeActive, false, 'stop 清 key')
+})
+
+test('D76 接力：房号不匹配（页面房间 ≠ 配置房间）→ 弃 key 回退常规链（显式留痕）', async () => {
+  FakeBiliWs.instances = []
+  // 页面房间 777 → 真实房号 111111；配置房间 123 → 987654：两者不同 = 不匹配
+  const { client, logs, danmuCalls } = await makePatrollingClient({}, { 123: 987654, 777: 111111 })
+  const callsBefore = danmuCalls()
+  client.bridge({ roomId: 777, token: 'other-room-tk', hosts: [{ host: 'bridge.host', wssPort: 443 }] })
+  // 等 connect 跑完：两次 room_init + 回退常规链的 getDanmuInfo（-352 内部重试 = 2 次）
+  for (let i = 0; i < 50 && danmuCalls() < callsBefore + 2; i++) await flush()
+  assert.equal(FakeBiliWs.instances.length, 0, '房号不匹配不开 ws')
+  assert.equal(client.bridgeActive, false, 'key 已弃用')
+  assert.ok(logs.some((l) => l.includes('房号不匹配') && l.includes('111111') && l.includes('987654')), '显式留痕（带两个房号）')
+  assert.equal(danmuCalls(), callsBefore + 2, '回退常规链（又调了一次 getDanmuInfo，-352 内部重试 = 2 次）')
+  assert.equal(client.patrolling, true, '守候照旧')
+  client.stop()
+})
+
+test('D76 接力：auth 未通过即断 → 弃 key；认证成功后断线 → 保留 key 重连优先用', async () => {
+  FakeBiliWs.instances = []
+  const { client } = await makePatrollingClient({ backoffMs: [10, 20] })
+  // ① 未认证即关（key 无效形态）
+  client.bridge({ roomId: 123, token: 'bad-tk', hosts: [{ host: 'bridge.host', wssPort: 443 }] })
+  for (let i = 0; i < 50 && FakeBiliWs.instances.length === 0; i++) await flush()
+  const ws1 = FakeBiliWs.instances.at(-1)
+  ws1.open()
+  ws1.close(1006, 'auth-rejected')
+  assert.equal(client.bridgeActive, false, '未认证即断：key 弃用')
+  assert.ok(client.lastError.includes('ws 关闭'), `回退常规重连（实际：${client.lastError}）`)
+  // 弃 key 后的 10ms 退避定时器在途：让它到点跑常规链（-352 → 守候 60s），再喂好 key
+  await new Promise((r) => setTimeout(r, 40))
+
+  // ② 认证成功后断线：key 保留，重连直接用接力 key
+  const wsCount = FakeBiliWs.instances.length
+  client.bridge({ roomId: 123, token: 'good-tk', hosts: [{ host: 'bridge.host', wssPort: 443 }] })
+  for (let i = 0; i < 50 && FakeBiliWs.instances.length === wsCount; i++) await flush()
+  const ws2 = FakeBiliWs.instances.at(-1)
+  ws2.open()
+  ws2.recv(authReply())
+  assert.equal(client.authenticated, true)
+  assert.equal(client.bridgeActive, true)
+  ws2.close(1006, 'dropped')
+  assert.equal(client.bridgeActive, true, '认证成功后断线：key 保留')
+  // 退避是真定时器（10ms 档）：flush 不等 setTimeout，要真等
+  const wsCount2 = FakeBiliWs.instances.length
+  for (let i = 0; i < 40 && FakeBiliWs.instances.length === wsCount2; i++) await new Promise((r) => setTimeout(r, 5))
+  const ws3 = FakeBiliWs.instances.at(-1)
+  assert.ok(FakeBiliWs.instances.length > wsCount2, '退避后重连（10ms 档）')
+  ws3.open()
+  assert.equal(JSON.parse(new TextDecoder().decode(ws3.lastPacket().body)).key, 'good-tk', '重连用接力 key（不经 getDanmuInfo）')
+  ws3.recv(authReply())
+  client.stop()
+})
+
+test('D76 接力：normalizeDanmuInfoData 双形（host_list/hosts）+ 缺 token/缺 host 显式抛', () => {
+  const a = normalizeDanmuInfoData({ token: 't', host_list: [{ host: 'a', wss_port: 443 }, { host: 'b', wss_port: 2243 }] })
+  assert.deepEqual(a, { token: 't', hosts: [{ host: 'a', wssPort: 443 }, { host: 'b', wssPort: 2243 }] })
+  const b = normalizeDanmuInfoData({ token: 't', hosts: [{ host: 'c', wss_port: 443 }] })
+  assert.deepEqual(b.hosts, [{ host: 'c', wssPort: 443 }], 'hosts 别名形态')
+  assert.throws(() => normalizeDanmuInfoData(null), /未返回 token/)
+  assert.throws(() => normalizeDanmuInfoData({ token: '', host_list: [] }), /未返回 token/)
+  assert.throws(() => normalizeDanmuInfoData({ token: 't', host_list: [{ host: 1 }] }), /未返回可用 host/)
 })

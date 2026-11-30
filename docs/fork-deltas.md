@@ -1510,4 +1510,23 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 **实做两抓**：① 连排调度泄漏定时器（见防重入加固）；② auth 成功不清废弃重连定时器（生产面有守卫的空转，测试面吊住事件循环 60s）——两处都是守候模式新路径才暴露的清理缺口。
 **活宿主实证**：重启后 `live/status` → `patrolling:true`、`nextRetryAt` 为真实 +1min 时刻——守候态在真风控环境直接生效。
 
+## D76（2026-11-30，插件侧）：B 站浏览器接力 bridge（§17-36 判决④ 落地）
+
+**背景**：D75 守候模式已落地，但守候是被动等窗口；D66/D74 的判决链已把「唯一指纹关卡」钉死 = `getDanmuInfo` 单调用。该调用在用户浏览器直播间页面是同站请求，天然不受指纹风控——于是做 **借浏览器喂 key** 的接力面：浏览器只负责取 key，弹幕 ws 仍由 Node 直连，解析/闸门/生成/落会话全链零改动。
+
+**实现裁定**（四条，对齐设计稿 §13.1 D76 小节）：① 接力形态 = 喂 key 不做代理；② bridge key 属于页面房间 → 解析真实房号与配置房号比对，不匹配显式拒绝（红线 7）+ 回退常规链；③ auth 失败即弃 key（回退 getDanmuInfo/守候），认证成功后断线保留 key 供重连优先用；④ 安全口径 = `/pet/v1/live/bridge` 与本机 API 同鉴权（local-open），只收 B 站弹幕 auth 材料、不承载 DSH/LLM 凭据；脚本按宿主 origin 生成（LAN 需手改 + https 升级限制注明）。
+
+**改动**：
+- **`package/src/bilibili.ts`**：抽出 `normalizeDanmuInfoData`（token + host_list/hosts 双形归一，供 getDanmuInfo 与 bridge 共用）；`BiliDanmakuClient` 新增 `bridgeInfo/bridgeAt/bridgeActive` + `bridge()`（记录 key；未连接则取消在途重连立即 `connect()`）；`connect()` 优先用 bridge key（页面房间真实号解析一次后与配置房号比对，不匹配弃 key 回退）；`close` 监听里若带 bridge 且未 authenticated → 弃 key；`stop()` 清 bridge。
+- **`package/src/live.ts`**：`LiveService.bridgeDanmuInfo(input)` 形状校验（roomId 正整数/token 非空/host 归一失败显式拒绝串）→ `client.bridge(...)`；`LiveStatus.connection` 增 `bridgeActive/bridgeAt` 投影。
+- **`package/src/api.ts`**：`POST /pet/v1/live/bridge`（64KB body；live 组件未启用 404、形状/语义拒绝 400 `bridge-rejected`、成功 200 回 connection 快照）。
+- **`package/client/voice.mjs`**：新增 `buildLiveBridgeScript(origin, roomId)` 纯函数（控制台脚本：同站 fetch getDanmuInfo 带 cookie → `mode:'no-cors'` POST `/pet/v1/live/bridge`，60s `setInterval` 续喂 + `window.__whaleBridgeTimer` 防重复）；`LiveBridgeCard`（脚本 textarea + 复制 + 诚实口径：no-cors 读不到宿主响应，以状态卡 bridge 行为准；LAN/https 升级限制注明）；`LiveStatusCard` 显示 `接力 key 在用（HH:MM 喂入）`。
+- **设计稿**：§13.1 D76 小节（四条裁定）+ §17-36 判决追加 ④（守候/接力共存）+ 决策表 D76 行。
+
+**测试**：`bilibili.test.mjs` +4（守候中喂 key→取消守候立即连→跳过 getDanmuInfo→auth 成功退出守候且 key 保留；房号不匹配弃 key 回退常规链显式留痕；auth 未通过即弃、认证成功后断线保留 key 重连优先；normalizeDanmuInfoData 双形+缺字段抛）；`live.test.mjs` +2（bridgeDanmuInfo 形状校验拒绝面 + 合法转交后 status 投影 bridgeActive/bridgeAt）；`client-ui.test.mjs` +1（纯函数/端点/no-cors/credentials/60s 续喂/卡片挂载/状态卡 bridge 行/复制/https 升级口径）。插件 **345/345** 绿（基线 338）。
+
+**活宿主实证（127.0.0.1:3080，重启装新 dist）**：① `GET /pet/v1/live/status` 见 `bridgeActive:false, bridgeAt:0`（新字段上线）；② 四类拒绝显式正确：空 token→`bridge-rejected "token 必须是非空字符串"`、坏房号→`"roomId 必须是正整数"`、无 host→`"弹幕连接信息未返回可用 host"`、非法 JSON→`bad-request`；③ 合法形状假 key（房号匹配 21452505）注入瞬间回 `ok:true, bridgeActive:true, bridgeAt=<ts>, nextRetryAt:0`（立即连，不等守候档）；④ 6s 后 `bridgeActive:false`、`patrolling:true`、`nextRetryAt` 新档位、`lastError` 回 -352——假 key 认证未通过 → 弃 key → 回退常规链 → 守候，**整条回退链按设计跑通**（真 key 端到端需用户在直播间页面贴脚本 + LLM 额度恢复）。
+
+**仍待外部条件**：真端到端弹幕→回复→桌宠气泡（用户开播/贴脚本 + DeepSeek 额度恢复）；QQ 官方成功回复落 QQ（额度）；TTS 出声（配供应商）。
+
 ### （待续）

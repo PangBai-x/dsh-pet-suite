@@ -262,6 +262,21 @@ test('直播状态卡（D66）：5s 轮询 /pet/v1/live/status + 在线门显式
   assert.match(source, /桌宠离线（暂停生成）/, '桌宠在线门（§13 唯一投递面）必须显式可见')
 })
 
+/* ---------------------------------------------------------------- D76 浏览器接力 */
+
+test('浏览器接力卡（D76）：脚本生成纯函数 + 接力卡 + 状态卡接力行', () => {
+  assert.match(source, /function buildLiveBridgeScript\(origin, roomId\)/, '脚本生成必须是纯函数（可单测）')
+  assert.match(source, /\/pet\/v1\/live\/bridge/, '脚本必须 POST 到 bridge 端点')
+  assert.match(source, /mode: "no-cors"/, '跨源环回直发必须 no-cors（B 站页面无 CORS 许可）')
+  assert.match(source, /credentials: "include"/, 'getDanmuInfo 必须带页面 cookie（同站调用）')
+  assert.match(source, /setInterval\(feed, 60000\)/, '60s 续喂（key 会轮换）')
+  assert.match(source, /function LiveBridgeCard/, '接力卡组件必须存在')
+  assert.match(source, /h\(LiveBridgeCard, \{ roomId: base\.roomId \}\)/, '接力卡必须挂进配置页并带当前房间号')
+  assert.match(source, /conn\.bridgeActive/, '状态卡必须显示接力 key 在用')
+  assert.match(source, /复制脚本/, '必须有一键复制')
+  assert.match(source, /升级 http 请求|强制升级/, '跨机部署的 https 升级限制必须注明（诚实口径）')
+})
+
 test('直播保存面（D66）：全字段落 patch + sensitiveWords 数组化', () => {
   assert.match(source, /\{ op: 'set', path: \['roomId'\], value: roomId \}/, 'roomId 落配置')
   assert.match(source, /\{ op: 'set', path: \['ownerUid'\]/, 'ownerUid 落配置')

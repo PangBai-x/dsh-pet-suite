@@ -393,7 +393,12 @@ export async function getDanmuInfo(realRoomId: number, opts: BiliApiOpts = {}): 
     throw new Error(`弹幕连接信息 API code=${payload.code}${payload.message ? `（${payload.message}）` : ''}${hint}`)
   }
   const data = payload.data
-  if (!data || typeof data.token !== 'string' || !data.token) throw new Error('弹幕连接信息 API 未返回 token')
+  return normalizeDanmuInfoData(data)
+}
+
+/** danmu.info data 归一（token + host_list/hosts 双形），getDanmuInfo 与 D76 bridge 共用。 */
+export function normalizeDanmuInfoData(data: { token?: unknown; host_list?: unknown; hosts?: unknown } | null | undefined): { token: string; hosts: BiliHost[] } {
+  if (!data || typeof data.token !== 'string' || !data.token) throw new Error('弹幕连接信息未返回 token')
   const list = Array.isArray(data.host_list) ? data.host_list : Array.isArray(data.hosts) ? data.hosts : []
   const hosts: BiliHost[] = []
   for (const item of list) {
@@ -403,7 +408,7 @@ export async function getDanmuInfo(realRoomId: number, opts: BiliApiOpts = {}): 
       hosts.push({ host: h.host, wssPort: h.wss_port })
     }
   }
-  if (hosts.length === 0) throw new Error('弹幕连接信息 API 未返回可用 host')
+  if (hosts.length === 0) throw new Error('弹幕连接信息未返回可用 host')
   return { token: data.token, hosts }
 }
 
@@ -432,8 +437,40 @@ export class BiliDanmakuClient {
   private riskIndex = 0
   /** 下一次连接尝试时间戳（clock 口径；0 = 无在途等待）。 */
   nextRetryAt = 0
+  /** D76 浏览器接力：浏览器直播间页面（同站）取得的 danmu.info，喂进来绕开
+   *  服务端 getDanmuInfo 指纹风控。roomIdReal=0 表示页面房号还没解析过（首连
+   *  时解析一次并与配置房号比对）。auth 失败即弃（回退常规链），认证成功保留
+   *  供断线重连优先使用。 */
+  private bridgeInfo: { roomId: number; roomIdReal: number; token: string; hosts: BiliHost[] } | null = null
+  /** 最近一次 bridge 喂入时间戳（clock 口径；0 = 从未喂过）。 */
+  bridgeAt = 0
 
   constructor(private readonly opts: BiliClientOptions) {}
+
+  /** 有无在用/待用的接力 key（status 投影）。 */
+  get bridgeActive(): boolean {
+    return this.bridgeInfo !== null
+  }
+
+  /** D76：记录接力 key 并尽快用上（未连接时取消在途重连立即连）。形状/房号校验在
+   *  service 层（live.ts bridgeDanmuInfo），这里只接已归一的材料。 */
+  bridge(input: { roomId: number; token: string; hosts: BiliHost[] }): void {
+    this.bridgeInfo = { roomId: input.roomId, roomIdReal: 0, token: input.token, hosts: input.hosts }
+    this.bridgeAt = (this.opts.clock ?? Date.now)()
+    if (this.stopped) return
+    if (this.ws) {
+      this.opts.log?.('[pet-suite:live] 接力 key 已记录（当前已连接，留作断线重连优先使用）')
+      return
+    }
+    if (this.reconnectTimer !== null) {
+      const clearT = this.opts.clearTimeoutImpl ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
+      clearT(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.nextRetryAt = 0
+    this.opts.log?.('[pet-suite:live] 收到浏览器接力 key，立即尝试连接')
+    void this.connect()
+  }
 
   private wsFactory(): (new (url: string) => BiliWsLike) | null {
     if (this.opts.WebSocketImpl !== undefined) return this.opts.WebSocketImpl ?? null
@@ -464,6 +501,7 @@ export class BiliDanmakuClient {
     this.ws = null
     this.patrolling = false
     this.nextRetryAt = 0
+    this.bridgeInfo = null
     this.setState('disconnected')
   }
 
@@ -484,7 +522,21 @@ export class BiliDanmakuClient {
     let info: { token: string; hosts: BiliHost[] }
     try {
       realRoomId = await resolveRoomId(this.opts.roomId, this.opts)
-      info = await getDanmuInfo(realRoomId, this.opts)
+      // D76：有接力 key 优先用（绕开 getDanmuInfo 指纹风控）；房号不匹配显式弃用。
+      if (this.bridgeInfo) {
+        if (this.bridgeInfo.roomIdReal === 0) {
+          this.bridgeInfo.roomIdReal = await resolveRoomId(this.bridgeInfo.roomId, this.opts)
+        }
+        if (this.bridgeInfo.roomIdReal !== realRoomId) {
+          this.opts.log?.(
+            `[pet-suite:live] 接力 key 房号不匹配（页面房间 ${this.bridgeInfo.roomIdReal} ≠ 配置房间 ${realRoomId}），弃用并回退常规链`,
+          )
+          this.bridgeInfo = null
+        }
+      }
+      info = this.bridgeInfo
+        ? { token: this.bridgeInfo.token, hosts: this.bridgeInfo.hosts }
+        : await getDanmuInfo(realRoomId, this.opts)
     } catch (error) {
       this.scheduleReconnect(`B 站 API 失败：${msg(error)}`)
       return
@@ -543,8 +595,15 @@ export class BiliDanmakuClient {
     ws.addEventListener('close', (ev) => {
       if (this.ws !== ws) return
       this.ws = null
+      const wasAuthenticated = this.authenticated
       this.authenticated = false
       this.clearTimers()
+      // D76：bridged key 未通过认证（auth 超时 / 未认证即断）= key 无效或过期，
+      // 弃用回退常规链；认证成功后断线 = key 大概率仍有效，保留供重连优先。
+      if (this.bridgeInfo && !wasAuthenticated) {
+        this.opts.log?.('[pet-suite:live] 接力 key 认证未通过，弃用并回退常规链（getDanmuInfo/守候照旧）')
+        this.bridgeInfo = null
+      }
       if (this.stopped) {
         this.setState('disconnected', ev.reason ? String(ev.reason) : '')
         return

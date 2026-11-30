@@ -575,6 +575,22 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 live）')
       return sendJson(res, 200, { ok: true, ...live.status() }, echo)
     }
+    // POST /pet/v1/live/bridge —— D76 浏览器接力：直播间页面（同站，不受指纹风控）
+    // 取得的 danmu.info {roomId, token, host_list} 喂给直播客户端，绕开服务端
+    // getDanmuInfo -352。形状/房号校验在 service（拒绝原因显式回 400）。
+    if (req.method === 'POST' && normalized === '/pet/v1/live/bridge') {
+      const live = getLiveService()
+      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 live）')
+      let body: { roomId?: unknown; token?: unknown; host_list?: unknown; hosts?: unknown }
+      try {
+        body = JSON.parse((await readBody(req, 64_000)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const rejected = live.bridgeDanmuInfo(body)
+      if (rejected) return sendError(res, 400, 'bridge-rejected', rejected)
+      return sendJson(res, 200, { ok: true, ...live.status().connection }, echo)
+    }
 
     // GET /pet/v1/stt/local —— 本地 FunASR 模型状态（2026-11-26，D46）：
     // installed / bytes / missing / downloading{进度}。未装不算错误：链会降级到云端环。

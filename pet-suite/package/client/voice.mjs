@@ -1167,6 +1167,35 @@ window.__ModuleLoader__.load({
         }
       }
 
+      /** D76 浏览器接力：生成在直播间页面控制台执行的脚本（每 60s 把页面同源
+       *  getDanmuInfo 的 token+host 喂给宿主，绕开服务端 -352 指纹风控）。
+       *  纯函数（origin/roomId 入参）便于单测；no-cors 直发、不读响应。 */
+      function buildLiveBridgeScript(origin, roomId) {
+        const base = String(origin || '').replace(/\/+$/, '')
+        const rid = String(roomId || '').trim() || '0'
+        return [
+          '// 鲸鱼娘 · B 站弹幕接力（D76）——在直播间页面 F12 控制台粘贴执行，每 60s 自动续喂',
+          '(function () {',
+          '  const HOST = ' + JSON.stringify(base) + ';',
+          '  const ROOM = ' + JSON.stringify(rid) + ';',
+          '  const feed = async () => {',
+          '    try {',
+          '      const r = await fetch("/xlive/web-room/v1/index/getDanmuInfo?id=" + ROOM + "&type=0&web_location=444.8", { credentials: "include" });',
+          '      const j = await r.json();',
+          '      if (!j || j.code !== 0 || !j.data || !j.data.token) { console.warn("[鲸鱼娘] 接力取 key 失败", j && j.code); return; }',
+          '      await fetch(HOST + "/pet/v1/live/bridge", { method: "POST", mode: "no-cors", headers: { "Content-Type": "text/plain" }, body: JSON.stringify({ roomId: ROOM, token: j.data.token, host_list: j.data.host_list }) });',
+          '      // no-cors 读不到宿主响应：是否被接受以宿主「直播状态卡」的接力行显示为准',
+          '      console.log("[鲸鱼娘] 接力 key 已发送", new Date().toLocaleTimeString());',
+          '    } catch (e) { console.warn("[鲸鱼娘] 接力异常", e); }',
+          '  };',
+          '  feed();',
+          '  clearInterval(window.__whaleBridgeTimer);',
+          '  window.__whaleBridgeTimer = setInterval(feed, 60000);',
+          '  console.log("[鲸鱼娘] 接力已启动（每 60s 续喂；关闭页面即停止）");',
+          '})();',
+        ].join('\n')
+      }
+
       /** 连接状态卡：5s 轮询 /pet/v1/live/status（弹幕节奏快，比 QQ 的 10s 密）。 */
       function LiveStatusCard() {
         const [state, setState] = useState({ status: 'loading' })
@@ -1218,6 +1247,10 @@ window.__ModuleLoader__.load({
             conn.patrolling
               ? `守候中（下次尝试 ${conn.nextRetryAt ? new Date(conn.nextRetryAt).toLocaleTimeString() : '—'}）`
               : QQ_STATE_LABELS[conn.state] || conn.state || '未知'),
+          conn.bridgeActive
+            ? h('span', { style: { fontSize: 11.5, color: '#2e9e5b', fontWeight: 600 } },
+              `接力 key 在用（${conn.bridgeAt ? new Date(conn.bridgeAt).toLocaleTimeString() : '—'} 喂入）`)
+            : null,
           h('span', { style: { fontSize: 12, color: data.online ? '#2e9e5b' : '#c07f00', fontWeight: 600 } }, data.online ? '桌宠在线' : '桌宠离线（暂停生成）'),
           h('span', { style: { flex: 1 } }),
           h('span', { style: { fontSize: 11, opacity: 0.6 } },
@@ -1240,6 +1273,51 @@ window.__ModuleLoader__.load({
           ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
             `最近回复：\n${replies.slice(-3).join('\n')}`)
           : null)
+      }
+
+      /** D76 接力卡：B 站对非浏览器客户端的 getDanmuInfo 有指纹风控（-352）。本卡
+       *  生成一段脚本，在直播间页面控制台执行（同站调用天然放行），把 key 喂给宿主。
+       *  守候模式继续兜底；两者共存。 */
+      function LiveBridgeCard({ roomId }) {
+        const [copied, setCopied] = useState('')
+        const origin = typeof location !== 'undefined' ? location.origin : ''
+        const script = buildLiveBridgeScript(origin, roomId)
+        const copy = async () => {
+          try {
+            if (navigator.clipboard) await navigator.clipboard.writeText(script)
+            setCopied('已复制，去直播间页面 F12 控制台粘贴执行')
+          } catch {
+            setCopied('复制失败：请手动全选下方脚本复制')
+          }
+        }
+        return h('div', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 10, padding: 12,
+            display: 'flex', flexDirection: 'column', gap: 8,
+          },
+        },
+        h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
+          h('strong', { style: { fontSize: 13 } }, '浏览器接力（可选，绕开 -352 风控）'),
+          h('span', { style: { flex: 1 } }),
+          h('button', { type: 'button', style: buttonStyle, onClick: copy }, '复制脚本')),
+        h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.75, lineHeight: 1.7 } },
+          'B 站对服务端直连的弹幕连接信息接口有指纹级风控（-352）。在你自己浏览器的直播间页面（F12 控制台）'
+          + '粘贴执行下面脚本，它会每 60s 把页面同源取得的 key 喂给宿主，弹幕链立即可用；关闭页面即停止。'
+          + '不执行也没关系——守候模式会在风控放行时自动连回。'),
+        h('textarea', {
+          readOnly: true, value: script, spellCheck: false,
+          style: {
+            ...inputStyle, minHeight: 150, fontFamily: 'ui-monospace, Consolas, monospace', fontSize: 11,
+            whiteSpace: 'pre', overflow: 'auto', resize: 'vertical',
+          },
+        }),
+        h('p', { style: { margin: 0, fontSize: 11, opacity: 0.6, lineHeight: 1.6 } },
+          roomId
+            ? '提示：脚本里的房间号取当前表单值，改房间号后请重新复制。'
+            : '提示：先在下方填房间号并保存，脚本才能带对房间号。',
+          ' 本机部署直接可用；跨机（LAN/WinServer）需把脚本里的宿主地址改成实际 IP，'
+          + '且浏览器 https 页面会强制升级 http 请求——此时请给宿主配 https 反代或用 SSH 隧道。'),
+        copied ? h('p', { role: 'status', style: { margin: 0, fontSize: 11.5, opacity: 0.8 } }, copied) : null)
       }
 
       function LiveConfigPage({ view, form }) {
@@ -1321,6 +1399,7 @@ window.__ModuleLoader__.load({
             + '三窗出厂不绑档（D22 零自动建档）——到「档与入口」给 live 入口绑档后才会生成。'
             + '桌宠离线时暂停全部生成（桌宠是唯一投递面）；回复直接落会话，桌宠半负责气泡/朗读。'),
           h(LiveStatusCard),
+          h(LiveBridgeCard, { roomId: base.roomId }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.enabled, disabled: !writable, onChange: (e) => patch({ enabled: e.target.checked }) }),
