@@ -1530,3 +1530,50 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 **仍待外部条件**：真端到端弹幕→回复→桌宠气泡（用户开播/贴脚本 + DeepSeek 额度恢复）；QQ 官方成功回复落 QQ（额度）；TTS 出声（配供应商）。
 
 ### （待续）
+
+## D77（2026-11-30，插件侧）：配置入口唯一化——插件页组件行零配置入口，设置 → 鲸鱼娘 为唯一编辑面
+
+**背景（用户口径）**：「插件-dsh-pet-suite-各个组件不需要设置入口了。只需要设置-鲸鱼娘这一个设置入口即可」。
+D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行仍挂着 `plugins.row.config` 配置按钮，
+与设置 → 鲸鱼娘 八页签指向**同一份 volatile config**——两处入口容易让人以为改的是不同东西。
+
+**机制探查（宿主源码，`@deepseek-ai/dsh-client-ui-plugin-manager` / `dsh-client-ui-settings`）**：
+- `config-ledger.ts`：`configLedgerSource` 只把 `plugins.item` / `plugins.bundle.config` / `plugins.row.config`
+  三个槽位的 **key 集合**投影成 `ConfigLedger`，`PackageDetail` 用 `configure.has(row)`（= `ledger.rows.has(rowConfigKey(pkg, rowId))`）
+  决定是否画「配置」按钮 ⇒ **删槽位注册 = 按钮消失，仅此而已**。
+- `config-form.ts`：`ConfigForms.get(entryId)` 按宿主插件 entry id 从 describe mirror 新建/复用 `ConfigFormController`，
+  **与槽位完全无关**（`whileServed` 只跟随 namespace 是否被宿主服务）⇒ 设置段的
+  `ctx.configForms.get('pet-suite-core' | 'pet-suite-qq' | 'pet-suite-bilibili')` 不受影响。
+
+**改动（`package/client/voice.mjs`，纯客户端）**：
+- 删三处 `ctx.slots.inject('plugins.row.config', ...)` 注册：`dsh-pet-suite#pet-suite-core` / `#pet-suite-qq` / `#pet-suite-bilibili`。
+- 删 `CoreRowConfigPage`（其「全局配置三件套」职责已由设置 → 模型配置三子页签承担；留着即死代码）。
+- 注释与页面文案收敛：STT 段、QQ 段、BiliBili 段头注释改指设置入口；「模型配置」页签 desc 改为
+  「桌面 / Web / QQ / 直播共用，D77 起唯一编辑面」；设置段总述补 TTS 随 core 常驻。
+- 保留：`TtsConfigPage` / `QqConfigPage` / `LiveConfigPage` / `SttConfigPage` 组件本体（设置段直接挂载）。
+
+**测试（`test/client-ui.test.mjs`）**：
+- 两条旧断言（「QQ/bilibili 配置页注册在 plugins.row.config」）改语义：`doesNotMatch` 槽位注册 + 断言由设置段挂载
+  （`h(QqConfigPage, { view: 'page', form: { state: qqSnapshot` / `h(LiveConfigPage, ... liveSnapshot`）。
+- 新增「配置入口收敛（D77）」：槽位零注册 + 行配置 key 形状零残留 + `CoreRowConfigPage` 零残留 + 设置段四个挂载点齐全
+  （CoreFields / ChatModelFields / SttConfigPage / TtsConfigPage）且 `configForms?.get?.('pet-suite-core')` 在位。
+- 插件 **346/346** 绿（基线 345 + 1）。
+
+**包 README 漂移修正**：`package/README.md` 三处旧口径（「配置页 = Plugins → dsh-pet-suite → pet-suite-tts」、
+「`GET /pet/v1/qq/status` + 行配置页（`dsh-pet-suite#pet-suite-qq`）」、「Plugins 行配置页拿到 `form` 的前提」、
+「STT 配置页：Plugins → `pet-suite-core` → 配置」）全部改指 设置 → 鲸鱼娘；并补宿主机制口径
+（form 按 entry id 派生、槽位只管按钮）。包详情页「详细介绍」直接渲染本 README，故真浏览器看到的旧文案随之消失。
+
+**活宿主真浏览器验收（127.0.0.1:3080，重启装新 client）**：
+1. 插件页 → dsh-pet-suite 包详情 →「包含的组件」：`pet-suite-core` / `pet-suite-pet` / `pet-suite-qq` /
+   `pet-suite-bilibili` 四行**只有**模块名 + 「运行中」+ 启用开关，**零配置按钮**（删前 core/qq/bilibili 各有一个）。
+2. 账号菜单 → 设置 → 左侧「鲸鱼娘」：八页签齐全（必备配置 / 记忆蒸馏 / 模型配置 / 聊天软件 · QQ / 直播 · BiliBili /
+   档与入口 / 可选组件 / 桌宠连接）。
+3. 模型配置页签：聊天模型（供应商链 combobox + 通道默认五通道矩阵 + 保存）、STT、TTS 三子页签均在；
+   QQ 页签：OneBot 状态卡（连接中/最近错误/计数）+ 官方 Bot 状态卡（已连接/AppID/token 剩余/最近 openid）+ 双传输全字段；
+   BiliBili 页签：守候态状态卡（`守候中（下次尝试 …）` + 口径说明）+ D76 接力卡（脚本原文 + 复制按钮）+ 全字段。
+4. `GET /pet/v1/health` → `coreReady:true`、`rows:["core"]`（服务面零变化）。
+
+**纪律记录**：删「配置入口」不等于删「配置面」——DSH 的 `settings.section` 与 `plugins.row.config` 是两条独立通道，
+前者是项目自己的页面（可任意挂组件、直接用 `configForms`），后者只是宿主插件页的按钮位。本项目裁定把用户面
+统一到前者，后者永不再注册。

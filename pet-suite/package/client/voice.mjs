@@ -310,10 +310,10 @@ window.__ModuleLoader__.load({
         name: 'conversation.input.activity',
       }, VoiceInputButton))
 
-      // ── 插件配置页：语音识别（STT）─────────────────────────────────────
+      // ── 语音识别（STT）配置面──────────────────────────────────────────
       // 2026-11-25 用户口径：API 地址用输入框，协议用下拉（OpenAI / DashScope /
-      // Whisper），不再把供应商写死。页面注册到 Plugins 页的行配置槽
-      // `plugins.row.config`，键 = <包名>#<row id>。
+      // Whisper），不再把供应商写死。D77 起只在 设置 → 鲸鱼娘 → 模型配置 · STT
+      // 挂载（SttConfigPage），插件页行不再有配置入口。
       // Qwen 的 OpenAI 兼容面不单列协议——选「OpenAI 兼容」+ compatible-mode 地址即可
       // （请求形状完全相同，用户 2026-11-25 裁定删除冗余项）。
       const PROTOCOLS = [
@@ -584,34 +584,9 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      /** dsh-pet-suite 组件行配置页（D74）：全局配置三件套 = 聊天模型 / STT / TTS，
-       *  与设置 → 鲸鱼娘 → 模型配置三子页签读写同一份 core config（volatile 互通）。 */
-      function CoreRowConfigPage({ view, form }) {
-        if (view === 'summary') {
-          return h('span', null, '全局配置三件套：聊天模型 / STT / TTS（桌面、Web、QQ、直播共用同一份）')
-        }
-        const snapshot = form?.state
-        const mutate = (ops, rev) => form?.mutate(ops, rev)
-        const sectionTitle = (label, desc) => h('div', { style: { display: 'flex', flexDirection: 'column', gap: 2, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
-          h('strong', { style: { fontSize: 13.5 } }, label),
-          desc ? h('span', { style: { fontSize: 11.5, opacity: 0.6 } }, desc) : null)
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.6 } },
-            '三项为**全局配置**：桌面 / Web / QQ / 直播共用同一份，修改即热更新（与 设置 → 鲸鱼娘 → 模型配置 是同一份数据的两处编辑面）。'),
-          sectionTitle('聊天模型', '供应商链（链首 = 档未绑定时回退）+ 各通道联网/推理默认'),
-          h(ChatModelFields, { snapshot, mutate }),
-          sectionTitle('语音识别（STT）', 'API 地址 + 协议 + 模型 + 凭据；主备链可增删、上下移'),
-          h(SttConfigPage, { view: 'page', form }),
-          sectionTitle('语音合成（TTS）', '供应商链（OpenAI 兼容 /audio/speech），链首优先失败顺延'),
-          h(TtsConfigPage, { view: 'page', form }))
-      }
-
-      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-        name: 'plugins.row.config',
-        // keyed 槽位用 `key`（不是 id）：<包名>#<row id>
-        key: 'dsh-pet-suite#pet-suite-core',
-      }, CoreRowConfigPage))
-      // ── 插件配置页：语音合成（TTS，M4 / D53）─────────────────────────────
+      // ── 语音合成（TTS，M4 / D53）────────────────────────────────────────
+      // D77：dsh-pet-suite 各行不再挂 `plugins.row.config`（插件页无配置入口），
+      // 全部编辑面收敛到 设置 → 鲸鱼娘（configForms 按行 entry id 取，与槽位无关）。
       // 用户口径（2026-11-27）：「语音设置项里为什么还有 tts 的配置」→ TTS 的
       // 供应商/凭据/音色配置搬到 DSH 这里（红线 8）；桌宠只保留本地兜底。
       const TTS_PROTOCOLS = [
@@ -761,11 +736,11 @@ window.__ModuleLoader__.load({
             ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。')
             : null)
       }
-      // D74：TtsConfigPage 不再注册独立行配置页（tts row 退役）——由 CoreRowConfigPage
-      // 与设置 → 鲸鱼娘 → 模型配置 TTS 子页签复用同一组件。
+      // D74：TtsConfigPage 不注册独立配置页（tts row 退役）；D77 起所有行配置页
+      // 退役——TtsConfigPage 只由 设置 → 鲸鱼娘 → 模型配置 TTS 子页签（TtsFields）复用。
 
-      // ── 插件配置页：QQ OneBot 传输（M5 第一刀 / D60 + D61 语音链）─────────
-      // 照 TtsConfigPage 同构：Plugins 页行配置槽，键 = <包名>#<row id>。
+      // ── QQ OneBot 传输配置面（M5 第一刀 / D60 + D61 语音链）──────────────
+      // D77：QqConfigPage 只在 设置 → 鲸鱼娘 → 聊天软件 · QQ 页签挂载，插件页无入口。
       // 顶部连接状态卡 10s 轮询 /pet/v1/qq/status（qq row QqServiceImpl.status：
       // 连接态 / 重连计数 / 收·回·丢·未绑档·失败计数 / 忙线与群窗口快照）；
       // 表单 = ws 地址、token（凭据名或明文）、管理员 QQ（owner 判定，§9.3）、
@@ -1128,10 +1103,8 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-        name: 'plugins.row.config',
-        key: 'dsh-pet-suite#pet-suite-qq',
-      }, QqConfigPage))
+      // D77：QQ 行不再挂 plugins.row.config——QqConfigPage 只在 设置 → 鲸鱼娘 →
+      // 聊天软件 · QQ 页签挂载（configForms.get('pet-suite-qq')，与槽位无关）。
 
       // ── 直播（BiliBili / B 站弹幕）配置页（M6 前置 / D66；D74 组件改名 bilibili）──
       // 三窗管线 + 敏感词/抽样/冷却节流 + 桌宠在线门；回复落会话（桌宠半消费）。
@@ -1447,10 +1420,8 @@ window.__ModuleLoader__.load({
             : null)
       }
 
-      ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
-        name: 'plugins.row.config',
-        key: 'dsh-pet-suite#pet-suite-bilibili',
-      }, LiveConfigPage))
+      // D77：BiliBili 行不再挂 plugins.row.config——LiveConfigPage 只在
+      // 设置 → 鲸鱼娘 → 直播 · BiliBili 页签挂载（configForms.get('pet-suite-bilibili')）。
 
 
       // ── 设置 → 鲸鱼娘（D44）────────────────────────────────────────────
@@ -2363,7 +2334,7 @@ window.__ModuleLoader__.load({
           {
             id: 'model',
             title: '模型配置',
-            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）——三段全局配置（Plugins core 行配置页同面）',
+            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）——三段全局配置（桌面 / Web / QQ / 直播共用，D77 起唯一编辑面）',
           },
           {
             id: 'qq',

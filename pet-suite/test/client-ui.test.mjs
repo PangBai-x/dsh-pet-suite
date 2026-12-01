@@ -103,8 +103,9 @@ test('package.json 必须注入 dsh-client-ui-chat（assistant-actions 插槽的
 
 /* ---------------------------------------------------------------- D60 QQ 配置页 */
 
-test('QQ 配置页：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-qq（D60）', () => {
-  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-qq'/, 'QQ 行配置页必须注册到 plugins.row.config 槽')
+test('QQ 配置页：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.config（D77 收敛）', () => {
+  assert.doesNotMatch(source, /ctx\.slots\.inject\('plugins\.row\.config'/, 'D77：各行不再挂插件页行配置槽（唯一入口 = 设置 → 鲸鱼娘）')
+  assert.match(source, /h\(QqConfigPage, \{ view: 'page', form: \{ state: qqSnapshot/, 'QqConfigPage 必须由设置 → 鲸鱼娘 QQ 页签挂载')
   assert.match(source, /function QqConfigPage/, 'QqConfigPage 必须存在')
   assert.match(source, /function QqStatusCard/, '连接状态卡必须存在')
   // 表单面字段齐全（红线 8：QQ 的 AI 相关配置全在 DSH 插件设置）
@@ -239,8 +240,9 @@ test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名�
 
 /* ---------------------------------------------------------------- D66 直播配置页 */
 
-test('直播配置页（D74 改名 BiliBili）：注册在 plugins.row.config，键 = dsh-pet-suite#pet-suite-bilibili', () => {
-  assert.match(source, /key:\s*'dsh-pet-suite#pet-suite-bilibili'/, 'bilibili 行配置页必须注册到 plugins.row.config 槽（D74 由 live 改名）')
+test('直播配置页（D74 改名 BiliBili）：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.config（D77 收敛）', () => {
+  assert.doesNotMatch(source, /ctx\.slots\.inject\('plugins\.row\.config'/, 'D77：bilibili 行不再挂插件页行配置槽')
+  assert.match(source, /h\(LiveConfigPage, \{ view: 'page', form: \{ state: liveSnapshot/, 'LiveConfigPage 必须由设置 → 鲸鱼娘 直播页签挂载')
   assert.match(source, /function LiveConfigPage/, 'LiveConfigPage 必须存在')
   assert.match(source, /function LiveStatusCard/, '连接状态卡必须存在')
   assert.match(source, /function normalizeLiveDraft/, '草稿归一（字段白名单）必须存在')
@@ -304,4 +306,22 @@ test('直播页面文案（D66）：三窗 + D22 + 在线门口径写进页面',
   assert.match(source, /「直播·主人」窗/, '主人窗口径')
   assert.match(source, /三窗出厂不绑档（D22 零自动建档）/, 'D22 口径')
   assert.match(source, /桌宠离线时暂停全部生成（桌宠是唯一投递面）/, '在线门口径')
+})
+
+/* ---------------------------------------------------------------- D77 配置入口收敛 */
+
+test('配置入口收敛（D77）：插件页零行配置槽，唯一入口 = 设置 → 鲸鱼娘', () => {
+  // 三处槽位注册全退役（core/qq/bilibili）；残留 = 字符串或注释也不允许出现在
+  // 注册形状里（ctx.slots.inject('plugins.row.config'）
+  assert.doesNotMatch(source, /ctx\.slots\.inject\('plugins\.row\.config'/, '三处 plugins.row.config 注册必须全删')
+  assert.doesNotMatch(source, /dsh-pet-suite#pet-suite-(core|qq|bilibili)'/, '行配置槽 key 形状不得残留')
+  // CoreRowConfigPage 死代码删除（其职责由设置段 model 页签承担）
+  assert.doesNotMatch(source, /function CoreRowConfigPage/, 'CoreRowConfigPage 死代码必须删除')
+  // 设置段照常自给自足：core/model/qq/live 各页签直接挂组件
+  assert.match(source, /function PetSuiteSettings/, '设置 → 鲸鱼娘段必须存在')
+  assert.match(source, /ctx\.configForms\?\.get\?\.\('pet-suite-core'\)/, '设置段从 configForms 取 core 表单（与槽位无关）')
+  assert.match(source, /h\(CoreFields, \{ snapshot, mutate \}\)/, '必备配置页签挂 CoreFields')
+  assert.match(source, /h\(ChatModelFields, \{ snapshot, mutate \}\)/, '模型配置页签挂 ChatModelFields')
+  assert.match(source, /h\(SttConfigPage, \{ view: 'page', form: \{ state: snapshot, mutate \} \}\)/, 'STT 页签挂 SttConfigPage')
+  assert.match(source, /h\(TtsConfigPage, \{ view: 'page', form: \{ state: snapshot, mutate \} \}\)/, 'TTS 页签挂 TtsConfigPage（TtsFields 内）')
 })

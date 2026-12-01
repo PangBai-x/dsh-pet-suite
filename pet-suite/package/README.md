@@ -3,7 +3,10 @@
 鲸鱼娘 × DSH 多通道组合包。本包 M1 交付 **core row**（根行）：会话映射、人格档（D22）、
 档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
 `openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
-内容哈希缓存、档级 D22 闸门；配置页 = Plugins → dsh-pet-suite → pet-suite-tts。
+内容哈希缓存、档级 D22 闸门。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（八个页签：
+必备配置 / 记忆蒸馏 / 模型配置〔聊天模型·STT·TTS〕/ 聊天软件·QQ / 直播·BiliBili /
+档与入口 / 可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
+槽位全部退役。
 **§9.4 通道旋钮已接线（D62）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
 每轮注入先搜后答指令；reasoning = 档级显式 effort > 通道默认 > 出厂矩阵（走
@@ -11,8 +14,8 @@
 命令名，故挂 /pet 子命令 + /pet-search /pet-reasoning ASCII 别名）。
 **qq 子行已落地第一刀（M5 / D60）：OneBot 11 文本闭环**——正向 ws 客户端连 NotRainMeow 类
 协议端、D23 群闸门（@ 触发 / 冷却 / 单群窗口 / 忙线 owner 待办）、D22 未绑档静默丢、
-群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 行配置页
-（`dsh-pet-suite#pet-suite-qq`）。
+群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 配置面
+（设置 → 鲸鱼娘 → 聊天软件 · QQ）。
 **第二刀（M5 / D61）：QQ 语音链（silk）**——silk-wasm 双向（24k 惯例→16k 重采样）+
 ffmpeg 管道（`ffmpegPath` 显式→PATH，零系统安装可用 .venv 内嵌 imageio-ffmpeg）；
 语音输入 = record 段（base64:// / file:/// / http(s)://）→ silk→16k WAV → 复用 core
@@ -56,10 +59,12 @@ live row 已落地（D66 插件半 + D67/D69 桌宠半表达侧与呈现面收�
 `channelDefaults`（§9.4 矩阵，M5 消费）、`localToken`（D14 token 门，空 = 同机开放）。
 
 **全部字段 `.volatile()`（2026-11-25）**：DSH 设置面只把 volatile 字段暴露成可写表单，也是
-Plugins 行配置页拿到 `form` 的前提；保存写 profile patch 的 user 段，经 `loader/volatile-update`
-热更新（不重挂 fiber、不重启），`/pet/v1/health.revision` 可观察 +1。
+`ctx.configForms.get(<row id>)` 拿到 `form` 的前提（D77：表单按宿主插件 entry id 派生，与
+`plugins.row.config` 槽位无关——槽位只管插件页是否画「配置」按钮，本项目已全部摘除）；保存写
+profile patch 的 user 段，经 `loader/volatile-update` 热更新（不重挂 fiber、不重启），
+`/pet/v1/health.revision` 可观察 +1。
 
-**STT 配置页（2026-11-25，D43）**：Plugins → dsh-pet-suite → `pet-suite-core` → 配置，每个环 =
+**STT 配置（2026-11-25，D43；D77 起唯一入口 = 设置 → 鲸鱼娘 → 模型配置 → 语音识别）**：每个环 =
 **API 地址输入框 + 协议下拉** + 模型 id + 凭据名（或明文 Key），链可增删/上下移。协议：
 `openai-chat`（OpenAI 兼容 `/chat/completions`；Qwen 兼容面也用这一项 + compatible-mode 地址）、
 `dashscope-multimodal`（DashScope `/services/aigc/multimodal-generation/generation`，
