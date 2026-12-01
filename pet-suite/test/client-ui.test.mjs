@@ -187,10 +187,10 @@ test('QQ 语音链配置面（D61）：群语音转写上限 + ffmpeg 路径 + �
   assert.match(source, /voiceGroups\.length > 0 \? `群语音窗口：/, '状态卡展示群语音窗口（D21）')
 })
 
-test('记忆蒸馏页签（M1.5）：独立页签 + 开关/时刻/条数字段 + 保存落 distill 路径', () => {
-  assert.match(source, /id: 'distill',/, '蒸馏页签必须在顶部导航里')
+test('记忆蒸馏（M1.5/D79）：聊天配置子页签 + 开关/时刻/条数字段 + 保存落 distill 路径', () => {
+  assert.match(source, /id: 'distill',/, '蒸馏子页签必须在聊天配置里')
   assert.match(source, /function DistillFields/, 'DistillFields 组件必须存在')
-  assert.match(source, /active === 'distill'/, '页签切换必须接上 DistillFields')
+  assert.match(source, /modelTab === 'distill'\) return h\(DistillFields, \{ snapshot, mutate \}\)/, '子页签切换必须接上 DistillFields')
   assert.match(source, /自动蒸馏（每日定时 \/ 攒够条数）/, '自动触发开关字段（出厂关，用户裁定）')
   assert.match(source, /每日触发时刻（HH:MM）/, 'dailyAt 字段')
   assert.match(source, /攒够条数（提前触发）/, 'everyMessages 字段')
@@ -200,13 +200,13 @@ test('记忆蒸馏页签（M1.5）：独立页签 + 开关/时刻/条数字段 +
 
 /* ---------------------------------------------------------------- D64 档卡编辑器 */
 
-test('档卡编辑器（D64）：SlotsEditor/SlotCard/CardRow 组件与页签接线', () => {
+test('档卡编辑器（D64/D79）：SlotsEditor/SlotCard/CardRow 组件与聊天配置子页签接线', () => {
   assert.match(source, /function SlotsEditor/, 'SlotsEditor 必须存在')
   assert.match(source, /function SlotCard/, '单档编辑卡必须存在')
   assert.match(source, /function CardRow/, '卡库行编辑器必须存在')
-  assert.match(source, /h\(SlotsEditor\)/, '「档与入口」页签渲染位必须接上 SlotsEditor')
+  assert.match(source, /h\(SlotsEditor\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
   assert.doesNotMatch(source, /SlotsOverview/, '旧只读 SlotsOverview 已退役（不留死代码）')
-  assert.match(source, /本页可编辑档\/卡\/模型与 TTS 绑定\/能力开关\/入口绑定/, '页签 desc 必须声明可编辑')
+  assert.match(source, /可编辑档\/卡\/模型与 TTS 绑定\/能力开关\/入口绑定/, '子页签 desc 必须声明可编辑')
   assert.match(source, /卡库（全局角色卡，任意档可引用）/, '卡库区必须存在')
 })
 
@@ -324,4 +324,29 @@ test('配置入口收敛（D77）：插件页零行配置槽，唯一入口 = �
   assert.match(source, /h\(ChatModelFields, \{ snapshot, mutate \}\)/, '模型配置页签挂 ChatModelFields')
   assert.match(source, /h\(SttConfigPage, \{ view: 'page', form: \{ state: snapshot, mutate \} \}\)/, 'STT 页签挂 SttConfigPage')
   assert.match(source, /h\(TtsConfigPage, \{ view: 'page', form: \{ state: snapshot, mutate \} \}\)/, 'TTS 页签挂 TtsConfigPage（TtsFields 内）')
+})
+
+/* ---------------------------------------------------------------- D79 聊天配置归拢 */
+
+test('聊天配置（D79）：记忆蒸馏 / 档与入口 并入，顶部导航不再单列', () => {
+  // 顶层 = 聊天配置（内含五个子页签）
+  assert.match(source, /id: 'chat',\s*\n\s*title: '聊天配置'/, '顶部页签必须为「聊天配置」')
+  assert.match(source, /'aria-label': '聊天配置'/, '子页签 tablist 语义名')
+  // 五个子页签齐全
+  assert.match(source, /id: 'chat',\s*\n\s*title: '聊天模型'/, '子页签：聊天模型')
+  assert.match(source, /id: 'stt',\s*\n\s*title: '语音识别（STT）'/, '子页签：STT')
+  assert.match(source, /id: 'tts',\s*\n\s*title: '语音合成（TTS）'/, '子页签：TTS')
+  assert.match(source, /id: 'distill',\s*\n\s*title: '记忆蒸馏'/, '子页签：记忆蒸馏')
+  assert.match(source, /id: 'slots',\s*\n\s*title: '档与入口'/, '子页签：档与入口')
+  // 子页签渲染分支
+  assert.match(source, /modelTab === 'slots'/, '档与入口子页签渲染分支')
+  assert.match(source, /modelTab === 'distill'/, '记忆蒸馏子页签渲染分支')
+  // 顶层旧分支与旧 id 已退役（不留双入口）
+  assert.doesNotMatch(source, /active === 'distill'/, '顶层蒸馏页签分支必须删除')
+  assert.doesNotMatch(source, /active === 'slots'/, '顶层档与入口页签分支必须删除')
+  assert.doesNotMatch(source, /id: 'model',/, '旧「模型配置」页签 id 必须退役')
+  // 顶层导航只剩六项
+  const top = source.slice(source.indexOf('const sections = ['), source.indexOf('const modelTabs = ['))
+  const ids = [...top.matchAll(/id: '([a-z]+)',/g)].map((m) => m[1])
+  assert.deepEqual(ids, ['core', 'chat', 'qq', 'live', 'components', 'pet'], `顶层页签实际 = ${ids.join(',')}`)
 })

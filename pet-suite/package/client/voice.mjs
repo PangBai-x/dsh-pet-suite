@@ -312,7 +312,7 @@ window.__ModuleLoader__.load({
 
       // ── 语音识别（STT）配置面──────────────────────────────────────────
       // 2026-11-25 用户口径：API 地址用输入框，协议用下拉（OpenAI / DashScope /
-      // Whisper），不再把供应商写死。D77 起只在 设置 → 鲸鱼娘 → 模型配置 · STT
+      // Whisper），不再把供应商写死。D77 起只在 设置 → 鲸鱼娘 → 聊天配置 · STT
       // 挂载（SttConfigPage），插件页行不再有配置入口。
       // Qwen 的 OpenAI 兼容面不单列协议——选「OpenAI 兼容」+ compatible-mode 地址即可
       // （请求形状完全相同，用户 2026-11-25 裁定删除冗余项）。
@@ -737,7 +737,7 @@ window.__ModuleLoader__.load({
             : null)
       }
       // D74：TtsConfigPage 不注册独立配置页（tts row 退役）；D77 起所有行配置页
-      // 退役——TtsConfigPage 只由 设置 → 鲸鱼娘 → 模型配置 TTS 子页签（TtsFields）复用。
+      // 退役——TtsConfigPage 只由 设置 → 鲸鱼娘 → 聊天配置 TTS 子页签（TtsFields）复用。
 
       // ── QQ OneBot 传输配置面（M5 第一刀 / D60 + D61 语音链）──────────────
       // D77：QqConfigPage 只在 设置 → 鲸鱼娘 → 聊天软件 · QQ 页签挂载，插件页无入口。
@@ -2315,7 +2315,7 @@ window.__ModuleLoader__.load({
         }, [])
         // 顶部按钮导航 + 下方内容（2026-11-26 用户口径）：默认展开「必备配置」，
         // 点其它按钮切换下面显示哪一块，不再把五块全挤在一页。
-        // 模型相关的三块（聊天模型 / STT / TTS）收进「模型配置」一个页签，进去后再分三个按钮。
+        // 聊天相关配置收进「聊天配置」一个页签（D79）：聊天模型 / STT / TTS / 记忆蒸馏 / 档与入口。
         const [active, setActive] = useState('core')
         const [modelTab, setModelTab] = useState('chat')
         const mutate = (ops, rev) => form.mutate(ops, rev)
@@ -2327,14 +2327,9 @@ window.__ModuleLoader__.load({
             desc: 'workspace、agent preset、工具白名单、管理口令',
           },
           {
-            id: 'distill',
-            title: '记忆蒸馏',
-            desc: 'L2 日摘要 / L3 长期事实的定时提炼（自动触发默认关；手动 /pet 记忆 提炼）',
-          },
-          {
-            id: 'model',
-            title: '模型配置',
-            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）——三段全局配置（桌面 / Web / QQ / 直播共用，D77 起唯一编辑面）',
+            id: 'chat',
+            title: '聊天配置',
+            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）/ 记忆蒸馏 / 档与入口——聊天相关配置（桌面 / Web / QQ / 直播共用）',
           },
           {
             id: 'qq',
@@ -2345,11 +2340,6 @@ window.__ModuleLoader__.load({
             id: 'live',
             title: '直播 · BiliBili',
             desc: 'B 站弹幕三窗管线、弹幕气泡合并、分源样式（组件自 live 改名 bilibili，D74）',
-          },
-          {
-            id: 'slots',
-            title: '档与入口',
-            desc: '档 = 项目 = 记忆单位；本页可编辑档/卡/模型与 TTS 绑定/能力开关/入口绑定（高危操作走确认码）',
           },
           {
             id: 'components',
@@ -2378,6 +2368,16 @@ window.__ModuleLoader__.load({
             title: '语音合成（TTS）',
             desc: '供应商链（添加/删除/上下移）+ 各档语音绑定（D74 起为本页权威编辑面；tts row 已退役）',
           },
+          {
+            id: 'distill',
+            title: '记忆蒸馏',
+            desc: 'L2 日摘要 / L3 长期事实的定时提炼（自动触发默认关；手动 /pet 记忆 提炼）',
+          },
+          {
+            id: 'slots',
+            title: '档与入口',
+            desc: '档 = 项目 = 记忆单位；可编辑档/卡/模型与 TTS 绑定/能力开关/入口绑定（高危操作走确认码）',
+          },
         ]
         const tabButton = (item, isActive, onPick) => h('button', {
           key: item.id,
@@ -2398,14 +2398,20 @@ window.__ModuleLoader__.load({
         const modelPanel = (() => {
           if (modelTab === 'chat') return h(ChatModelFields, { snapshot, mutate })
           if (modelTab === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
+          if (modelTab === 'distill') return h(DistillFields, { snapshot, mutate })
+          if (modelTab === 'slots') {
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+              h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+                '一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）；全部变更写审计与留痕，/pet 档位 命令仍可用。'),
+              h(SlotsEditor))
+          }
           return h(TtsFields, { overview: overviewOf(), snapshot, mutate })
         })()
         const panel = (() => {
           if (active === 'core') return h(CoreFields, { snapshot, mutate })
-          if (active === 'distill') return h(DistillFields, { snapshot, mutate })
-          if (active === 'model') {
+          if (active === 'chat') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-              h('div', { role: 'tablist', 'aria-label': '模型配置', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              h('div', { role: 'tablist', 'aria-label': '聊天配置', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
                 modelTabs.map((tab) => tabButton(tab, tab.id === modelTab, () => setModelTab(tab.id)))),
               h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.6 } },
                 modelTabs.find((tab) => tab.id === modelTab)?.desc || ''),
@@ -2416,12 +2422,6 @@ window.__ModuleLoader__.load({
           }
           if (active === 'live') {
             return h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) } })
-          }
-          if (active === 'slots') {
-            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
-              h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-                '一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）；全部变更写审计与留痕，/pet 档位 命令仍可用。'),
-              h(SlotsEditor))
           }
           if (active === 'components') return h(ComponentsOverview, { data: overviewOf() })
           return h(PetConnection, { enabled: petEnabled })

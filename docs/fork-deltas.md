@@ -1577,3 +1577,83 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 **纪律记录**：删「配置入口」不等于删「配置面」——DSH 的 `settings.section` 与 `plugins.row.config` 是两条独立通道，
 前者是项目自己的页面（可任意挂组件、直接用 `configForms`），后者只是宿主插件页的按钮位。本项目裁定把用户面
 统一到前者，后者永不再注册。
+
+## D78（2026-12-01，vendor `v4.4.0-whale.22`）：默认端口 3080→3001 + 托盘「打开 DSH 界面」——打开桌宠连接的地址，不再拉起本机服务
+
+**背景（用户口径）**：「1、咱们这个项目默认端口改为3001。2、桌宠系统托盘右键-启动dsh web界面，把理应改为
+打开桌宠所连接的dsh地址，而不是启动本机的web服务」。
+触发事件 = 桌宠聊天窗「DSH 未连接，历史不可用」实测归因：whale 宿主没起，而 `127.0.0.1:3080`（当时的项目默认
+/ 桌宠 base_url）被 **DSH 桌面端** 抢占——桌宠 `GET /pet/v1/sessions` 吃 HTTP 405（桌面端没有 pet-suite），
+连接静默落到错误宿主。
+
+**端口 3001（D78 ①）**：
+- `pet/chat/models.py`：`DEFAULT_DSH_BASE_URL` 3080→**3001**；新增 `LEGACY_DSH_BASE_URL='http://127.0.0.1:3080'`，
+  `DshSettings.from_dict` 对旧默认值做**一次性精确迁移**（只认 `http://127.0.0.1:3080` 这一个值，尾斜杠归一后
+  比较；显式改过的 host/端口原样保留）。
+- `pet/config.py`：`_default_chat_data()['dsh']['base_url']` 同步 3001（出厂默认 / 重置设置基准）。
+- `pet/harness_launcher.py`：`DEFAULT_PORT` 3080→3001（`DSH_PORT` 覆盖不变）；`_candidate_ports` 改为**只探测
+  配置端口**——不再探测上游原生默认 3080：那里有监听（桌面端/其他服务）不等于「我们的 dsh web 在跑」，
+  误认会把「复用并打开浏览器」指到别人的服务上（D78 实测 405）。`launch_harness` / `find_harness_process`
+  同步只认配置端口。
+- `pet/agent_link/dsh_state.py`：联动在线判定候选 `{19387, 3080, 38080}` → **`{19387, 3001, 3080, 38080}`**
+  （3001 项目默认；3080/38080 保留存量兼容——联动只读探测，看见任何 DSH 在线都算在线）。
+- 启动脚本 `scripts/start-whale.cmd` / `.sh`：`--port 3080` → `--port 3001`（注释同步；.cmd 维持 ASCII + CRLF）；
+  `docs/服务器部署教程.md` §2.2/§4/§5 端口口径同步 3001。
+
+**托盘「打开 DSH 界面」（D78 ②）**：
+- `pet/context_menus/shared.py`：新增 `open_connected_dsh(pet)`（取 `pet.cfg` 的 `chat.dsh`——窗口路径优先
+  `Config.chat_settings()`，与聊天服务同一条读取链）：连接未启用 → 气泡「DSH 连接未启用（设置 → DSH 连接）。」；
+  地址缺失 / 浏览器打不开 → 显式提示（红线 7）；地址无 scheme 自动补 `http://`。QDesktopServices 打开抽成
+  `_open_external_url`（测试替换点）。
+- 右键 Harness 子菜单：「启动 dsh web 界面」→ **「打开 DSH 界面」**，动作改走 `open_connected_dsh`
+  （**不再调用 `launch_harness_gui` 拉起/复用本机实例**）；「重启服务 / 停止服务」保持本机服务生命周期语义。
+- 托盘菜单（`pet/app.py`）：同名项同步改「打开 DSH 界面」→ `open_connected_dsh(win)`；移除 `launch_harness_gui`
+  导入（不再有 UI 调用点；重启/停止仍在本机服务面）。
+- 语义依据：D14 拓扑 = 桌宠瘦客户端、DSH 可能在 WinServer / 非默认端口——托盘项的语义是「打开连接目标」，
+  不是「启动本机服务」。
+
+**测试**：
+- `test_chat_dsh_backend.py`：默认 3001 + 新增旧默认迁移四断言（含尾斜杠、外主机/旧端口不迁移）。
+- `test_harness_launcher.py`：默认端口复用用例改 3001；新增「3080 监听者不算我们的实例」用例（只探默认端口、
+  不 spawn、不开浏览器）。
+- `test_harness_lifecycle.py`：`find_harness_process` 用例改 `DEFAULT_PORT`；子菜单接线用例改为
+  「打开 DSH 界面 → open_connected_dsh；重启/停止 → launch_harness_gui」。
+- `test_dsh_state.py` / `test_agent_link_subtraction.py` / `test_agent_settings_hot_reload.py`：候选集与源码
+  字面量同步 `{19387, 3001, 3080, 38080}`。
+- `test_menu_layout.py` / `test_desktop_pet_features.py` / `test_harness_ownership.py`：菜单文案与口径同步。
+- 新增 `tests/test_dsh_open_menu.py` 6 条：按配置地址打开 / 旧默认 3080 迁移为 3001 / 无 scheme 补 http /
+  未启用显式提示 / 浏览器打不开显式提示 / 窗口路径优先 `chat_settings()`。
+
+**版本**：`pet/__init__.py` → `4.4.0-whale.22`。
+
+## D79（2026-12-01，插件侧）：设置导航归拢——记忆蒸馏 / 档与入口 并入「聊天配置」
+
+**背景（用户口径）**：「把档与入口、记忆蒸馏放进聊天配置」。D74 起的八段导航里，聊天模型/STT/TTS 在「模型配置」，
+记忆蒸馏与档/卡/入口绑定各自占一个顶层页签——三者本是同一件事（档决定记忆与模型，蒸馏决定记忆怎么写回），
+来回跳页签的心智负担不必要。
+
+**改动（`package/client/voice.mjs`，纯客户端）**：
+- 顶层 `sections`：八段 → **六段**（必备配置 / 聊天配置 / 聊天软件 · QQ / 直播 · BiliBili / 可选组件 / 桌宠连接）；
+  删顶层 `distill` / `slots` 两项，`model` 改名 `chat`（title「聊天配置」）。
+- `modelTabs`：三子页签 → **五子页签**（聊天模型 / 语音识别（STT）/ 语音合成（TTS）/ **记忆蒸馏** / **档与入口**）；
+  `aria-label` 同步改「聊天配置」。
+- 渲染分支：`active === 'distill'` / `active === 'slots'` 两个顶层分支删除；`modelTab === 'distill'` → `DistillFields`、
+  `modelTab === 'slots'` → SlotsEditor（原顶层那段说明文案随之内移）。
+- 注释与引用同步（STT / TTS 段头注释「模型配置」→「聊天配置」）。
+
+**测试（`test/client-ui.test.mjs`）**：
+- 「记忆蒸馏页签」断言改语义：`id: 'distill'` 在位 + `modelTab === 'distill'` 分支（原 `active === 'distill'`）；
+- 「档卡编辑器」断言改语义：`h(SlotsEditor)` 在位 + desc 文案改「可编辑档/卡/…」（去掉「本页」）；
+- 新增「聊天配置（D79）」：顶层标题、子页签 tablist 语义名、五个子页签全在、两个子页签渲染分支、
+  **旧顶层分支与旧 id 零残留**（`active === 'distill'` / `active === 'slots'` / `id: 'model',` 均 doesNotMatch）、
+  以及顶层 id 序列 `deepEqual(['core','chat','qq','live','components','pet'])`。
+- 插件 **347/347** 绿（基线 346 + 1）。
+
+**活宿主真浏览器验收（127.0.0.1:3001，重启装新 client）**：
+1. 设置 → 鲸鱼娘：顶层六项 = 必备配置 / 聊天配置 / 聊天软件 · QQ / 直播 · BiliBili / 可选组件 / 桌宠连接。
+2. 「聊天配置」→ 五个子页签齐全；聊天模型（供应商链 combobox：milionseek/deepseek-v4.1-flash-free + 五通道矩阵）、
+   记忆蒸馏（自动蒸馏 checkbox / 04:00 / 40 条 / 保存）、档与入口（新建档表单 + default 档卡 + 卡库冥月 v2）全渲染。
+3. `/pet/v1/health` → `coreReady:true`（服务面零变化）。
+
+**纪律记录**：导航分层按「做什么」而非「哪个模块」——聊天（含记忆与档）一个入口，接渠道（QQ/BiliBili）各自一个，
+能力开关（可选组件）一个。新页签再进聊天配置前先问：它是「怎么聊天」还是「接哪个渠道」。

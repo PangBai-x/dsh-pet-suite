@@ -3,9 +3,9 @@
 鲸鱼娘 × DSH 多通道组合包。本包 M1 交付 **core row**（根行）：会话映射、人格档（D22）、
 档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
 `openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
-内容哈希缓存、档级 D22 闸门。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（八个页签：
-必备配置 / 记忆蒸馏 / 模型配置〔聊天模型·STT·TTS〕/ 聊天软件·QQ / 直播·BiliBili /
-档与入口 / 可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
+内容哈希缓存、档级 D22 闸门。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（D79 起六个页签：
+必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·档与入口〕/ 聊天软件·QQ / 直播·BiliBili /
+可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
 **§9.4 通道旋钮已接线（D62）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
