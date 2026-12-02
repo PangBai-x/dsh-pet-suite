@@ -152,6 +152,12 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     workspaceController: ctx.workspaceController,
     workspacePath: () => cfgRef().workspacePath,
     agentPreset: () => cfgRef().agentPreset,
+    // D81：会话级模型在创建/首次解析时落（档绑定 > 链首默认）——否则第一轮
+    // 走宿主部署默认路由（未配密钥 = MISSING_CREDENTIAL，用户看到「发送失败」）。
+    modelDefault: () => cfgRef().chatChain[0],
+    // D83：视觉入口（截图提问/看看屏幕）优先落设置页的视觉模型
+    visionModel: () => cfgRef().visionModel,
+    log: (level, message) => logger?.[level]?.(message),
     now: () => Date.now(),
   })
 
@@ -222,6 +228,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     revision,
     toolWhitelist: () => cfgRef().toolWhitelist,
     chainDefault: () => cfgRef().chatChain[0],
+    // D83：视觉入口（pet-shot / pet-screen）优先用设置页的视觉模型
+    visionModel: () => cfgRef().visionModel,
     // §9.4 通道旋钮默认矩阵（D62）：agentbind 按入口解析（scope 覆盖存 store.knobs）
     channelDefaults: () => cfgRef().channelDefaults,
     // M1.5 记忆注入面（§10.1）：persona 区【记忆】段

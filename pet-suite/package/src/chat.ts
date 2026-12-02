@@ -254,7 +254,20 @@ export class TurnGate {
       if (turnOf(data) !== this.gateTurn) return []
       this.gateState = 'settled'
       this.attempts.clear()
-      return [{ event: 'done', data: { reason: reasonKindOf(data), turn: this.gateTurn } }]
+      const reason = reasonKindOf(data)
+      if (reason === 'error') {
+        // 红线 7：回合失败必须把宿主 failure 的 message/code 带给客户端——
+        // 只回 done{reason:'error'} 会让桌宠侧显示「空回复」，真实原因丢失。
+        const failure = (data as {
+          reason?: { error?: { message?: unknown; code?: unknown } }
+        }).reason?.error
+        const message = typeof failure?.message === 'string' && failure.message
+          ? failure.message
+          : '回合失败（宿主未给出原因）'
+        const code = typeof failure?.code === 'string' && failure.code ? failure.code : 'turn-error'
+        return [{ event: 'error', data: { code, message } }]
+      }
+      return [{ event: 'done', data: { reason, turn: this.gateTurn } }]
     }
     return []
   }
@@ -436,7 +449,7 @@ export class ChatSubscriber {
         continue
       }
       this.safeWrite(sseFrame(e.event, e.data))
-      if (e.event === 'done') {
+      if (e.event === 'done' || e.event === 'error') {
         this.finish()
         return
       }
@@ -523,6 +536,17 @@ export class TurnCollector implements ChatSink {
           text: this.text,
           code: reason === 'completed' ? '' : 'turn-error',
           message: reason === 'completed' ? '' : `回合结束（reason=${reason}）`,
+        })
+        return
+      } else if (emit.event === 'error') {
+        // D81：回合失败现在走显式 error 帧（带宿主 message/code）——收集器同样
+        // 收尾，失败原因原样透传给 QQ/直播/蒸馏调用方（红线 7）。
+        const d = emit.data as { code?: unknown; message?: unknown }
+        this.settle({
+          ok: false,
+          text: this.text,
+          code: typeof d?.code === 'string' && d.code ? d.code : 'turn-error',
+          message: typeof d?.message === 'string' && d.message ? d.message : '回合失败',
         })
         return
       }

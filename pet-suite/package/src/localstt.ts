@@ -310,7 +310,7 @@ export class LocalStt {
 
   /** 一句（整段）PCM16 → 文本。 */
   async transcribePcm(pcm: Int16Array, sampleRate: number, language?: string): Promise<{ text: string }> {
-    if (!this.installed()) throw new Error('本地识别模型未安装（设置 → 鲸鱼娘 → 模型配置 → 语音识别 里下载）')
+    if (!this.installed()) throw new Error('本地识别模型未安装（设置 → 鲸鱼娘 → 聊天配置 → 语音识别 里下载）')
     if (sampleRate !== SAMPLE_RATE) throw new Error(`本地识别只接受 16kHz 音频（收到 ${sampleRate}Hz）`)
     const rec = await this.ensure(languageOf(language))
     const samples = new Float32Array(pcm.length)

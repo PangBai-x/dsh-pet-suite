@@ -1440,7 +1440,7 @@ pet/ 已零 importer（`tools/ext_ws_probe.py` 属开发探针，不在打包面
 **留 §17-37（真机联调，待用户填凭据）**：q.qq.com 真实 appid+secret → 配置页填入 → 状态卡 token 有效期与网关连接态 → 沙箱群 @ 机器人 → 回复落群；`/pet 状态` 命令；ownerOpenids 从状态卡「最近 openid」复制；intents 若 identify 被关需在开放平台事件订阅处确认群/单聊事件已开通；频控 30–60 qpm、单群日 1000 条。
 
 **§17-37 真机联调第一轮实录（2026-11-30，用户填真实凭据后）——除 LLM 生成外全链真平台验证通过**：
-- **token/网关/Identify 全通**：配置页填入真实 appId+secret（顺手修正用户误把 secret 贴进 secretEnv 字段——该字段应留空）→ 热重连 → `official.state="connected"`、tokenExpiresAt ≈7200s、零错误；identify 直接过（intents `1<<25` 平台侧已具备，无需额外申请——真机钉住 §9 #37 的待验证点①）；心跳 op1→op11 回执导常；期间一次 `code=4009` 会话关闭被退避表自动恢复（官方会话过期语义，重连即续）。
+- **token/网关/Identify 全通**：配置页填入真实 appId+secret（顺手修正用户误把 secret 贴进 secretEnv 字段——该字段应留空）→ 热重连 → `official.state="connected"`、tokenExpiresAt ≈7200s、零错误；identify 直接过（intents `1<<25` 平台侧已具备，无需额外申请——真机钉住 §9 #68 的待验证点①）；心跳 op1→op11 回执导常；期间一次 `code=4009` 会话关闭被退避表自动恢复（官方会话过期语义，重连即续）。
 - **首条真实消息全链**：用户 QQ 私聊「哈喽」→ `lastOpenids` 捕获用户 openid → `received=1, unbound=1`（`dm:<openid>` 未绑档 D22 静默丢，零自动建档——**接收侧全链实证**）；openid 填入 ownerOpenids → 二条「在吗」→ owner 命中 → `qq-private`（出厂绑 default）→ prompt 落 DSH 会话（`03:38:51 [user] 在吗`）→ LLM 生成撞已知外部条件（额度/key，与 Web 会话同因）→ **「生成失败：…」显式错误文本以 HTTP 200 发回用户 QQ**（pendingReplies=1；failed=1 非嵌套即发送成功）——**传输层端到端闭环实证**，生成侧等额度即可复验成功路径。
 - **剩余真机项**：LLM 额度恢复后成功回复落 QQ；群 @ 全链（群入口绑档后）；`/pet 状态` 命令直达（owner c2c，mock E2E 已验）。
 
@@ -1657,3 +1657,198 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 
 **纪律记录**：导航分层按「做什么」而非「哪个模块」——聊天（含记忆与档）一个入口，接渠道（QQ/BiliBili）各自一个，
 能力开关（可选组件）一个。新页签再进聊天配置前先问：它是「怎么聊天」还是「接哪个渠道」。
+
+## D80（2026-12-01，vendor `v4.4.0-whale.23` + 插件）：AI 聊天窗会话名与 DSH 一致
+
+**背景（用户口径）**：「ai对话里的会话名应当和dsh连接中的一致」。桌宠聊天窗头部/侧栏此前用本地派生名
+（`custom_title` 为空时取首条 user 消息 24 字，再退「新会话 · HH:MM」），而 DSH 侧会话标题是创建时写入的
+`鲸鱼娘｜<档名>｜<入口名>`（会话日志实证 `鲸鱼娘｜default｜桌宠·对话`）——同一个会话在两个界面显示两个名字。
+
+**插件侧（`dsh-pet-suite`）**：
+- `model.ts`：`SessionMapRecord` 新增 `title?`（创建时写入的规范标题或最近一次已知值；旧记录缺省）。
+- `sessionmap.ts`：新增 `sessionTitleFor(entry, slotName)`（规范标题唯一生成点，`titleSession` 复用）；
+  `resolve()` 回传 `title`（映射记录值，旧记录按规范标题现算并回写）；新增 `liveTitle(sessionId)`——
+  读 `sessionController.list()` 摘要行的 `projections.values.title`（DSH 实时投影，含用户改名），
+  宿主无 list / 投影缺失 / 读失败 → `undefined`（回退规范标题，非致命）。高频 `resolve()`（QQ/直播）
+  **不**额外打宿主 list，实时投影只在 API 层按需读取；方法调用绑定 `this`（拆引用会丢上下文，单测抓到）。
+- `api.ts`：`POST /pet/v1/sessions` 增 `title`（`liveTitle() ?? resolve().title`）；
+  `GET /pet/v1/sessions` 每行增 `title`（记录值，旧记录按档名现算）。
+
+**桌宠侧（vendor）**：
+- `pet/chat/dsh_backend.py`：`DshProvider` 新增 `_session_title`；`resolve_session()` 解析响应 `title`
+  （只覆盖非空值：旧插件不返回时保留上次已知）；新增 `session_title()` 读取（加锁）。
+- `pet/chat/widgets.py`：`_refresh_history_from_dsh()` 拉历史后消费 `provider.session_title()`，写进本地
+  只读缓存的 `custom_title` 并落缓存（标题缺失/历史失败且标题未变时不写，保留原缓存）；初始化顺序改为
+  **先拉 DSH 再 `_refresh_sessions()`**——头部/侧栏首帧即 DSH 名。红线 6：本地只读缓存、绝不回写 DSH；
+  任务栏窗口名保持「AI 对话」（会话名不抢窗口名）。
+
+**测试**：
+- 插件新增 `test/session-title.test.mjs` 7 条：新建规范标题落映射 + rename 同一串 / 旧记录回退并回写 /
+  已知标题保留 / `liveTitle` 实时投影优先 / 缺投影空白非字符串 → undefined / list 抛错 → undefined /
+  宿主无 list → undefined。插件全量 **354/354** 绿。
+- 桌宠 `test_chat_dsh_backend.py`：fake server 增 `session_title` 字段，新增 3 条（解析 / 缓存命中不刷新、
+  force 刷新 / 旧插件缺字段保留上次值）。
+- 桌宠新增 `test_chat_dsh_session_title.py` 2 条（窗口级）：头部 `title_label` + 侧栏行 = DSH 名、
+  `windowTitle()` 仍「AI 对话」；标题缺失保留上次缓存不伪造。
+
+**验证**：插件 tsc 构建 + 全量 **354/354**；桌宠 ruff 净、全量 pytest **7120 passed / 16 skipped**（= 7115 基线 + 5 条新增，0 failed 0 error 零原生崩溃）。
+
+## D81（2026-12-01，vendor `v4.4.0-whale.24` + 插件）：截图提问 / 看看屏幕切 DSH 视觉 + 首轮模型落点
+
+**背景（用户实测）**：「截图提问-问问肥鱼为什么会发送失败，看看屏幕也提示看不清」。桌宠日志实锤
+`pet.vision.VisionError: Authentication Fails (governor)` + `HTTP Error 401`——两条视觉管线仍走**本地**
+provider（`openai-main` → `https://api.deepseek.com`），而 whale.8/D45 已删本地 LLM 配置，本地 API Key
+长度为 0。设计稿 D28 写明「文件识别/截图提问/看看屏幕仍走本地 provider（图片上 DSH 随 M3 附件通道）」，
+文件识别 D32 已迁完，**这两条漏了**。
+
+排查中另抓到两个同链路问题：
+- **新会话第一轮必失败**：`pet-shot` 会话首轮 `request/header` 用的是宿主部署默认模型 `deepseek-official`
+  （无密钥 → `MISSING_CREDENTIAL`）；`agent.model.select`（agentbind pre-step）只对**下一轮**生效。
+- **回合错误被吞**：插件把 `turn/end {reason:{kind:'error', error:{message,code}}}` 只映射成
+  `done{reason:'error'}`，桌宠侧表现为「空回复」/「生成失败：回合结束（reason=error）」，宿主真实原因丢失。
+
+**插件侧（`dsh-pet-suite`）**：
+- `hostservices.ts`：`SessionControllerLike` 增 `selectModel?`（宿主 `session/selectModel`：会话级模型，
+  第一条 prompt 之前生效）。
+- `model.ts`：`SessionMapRecord` 增 `modelApplied?`（D81 前的老记录缺省 = 未落）。
+- `sessionmap.ts`：`SessionMapDeps` 增 `modelDefault?`（链首默认）与 `log?`；新增 `ensureModel()`——
+  新会话创建后、老会话首次解析时按「档绑定 `slot.chatModel` > 链首默认」调 `selectModel`，成功回写
+  `modelApplied`；失败/宿主无此 API 显式 warn 且**不阻塞会话**（红线 7）。
+- `core.ts`：接线 `modelDefault: () => cfgRef().chatChain[0]` + `log`。
+- `chat.ts`：`TurnGate` 对 `turn/end{reason.kind==='error'}` 改产 **`error` 帧**（携带宿主
+  `reason.error.message/code`，缺省兜底「回合失败（宿主未给出原因）」）；`emitAll` 遇 `error` 帧同样收尾；
+  `TurnCollector` 同步消费 `error` 帧（QQ/直播/蒸馏的失败原因原样透传）。
+
+**桌宠侧（vendor）**：
+- `pet/vision.py`：抽出 `build_look_user_text()`（看屏话术，本地/DSH 共用同一串）；新增
+  `dsh_vision_settings()`（`chat.dsh.enabled` 才返回连接）、`post_messages_via_dsh()`、
+  `ask_via_dsh()`、`ask_about_screen_via_dsh()`——整条 messages 交给 `DshProvider.stream`（图片走
+  data-URL → 附件协议），失败转 `VisionError` 显式报错。
+- `pet/window.py`（看看屏幕主窗）/ `pet/overlay_shell.py`（多 sprite 壳）：主线程判定 DSH 是否可用，
+  可用则 worker 走 `ask_about_screen_via_dsh(entry='pet-screen')`，否则维持本地视觉（快照 provider 逻辑不变）。
+- `pet/screen_capture/vision_bridge.py`：`ChatVisionChannel` 与 `VisionConversation` 同样在 DSH 可用时改走
+  DSH（`entry='pet-shot'`）；多轮会话首轮带图+OCR 参考文字、第二句起纯文本（历史在 DSH 会话里）。
+
+**测试**：
+- 插件新增 `test/session-model.test.mjs` 6 条（新建即落链首 / 档绑定优先 / 老会话补一次且不重复 /
+  已落不重复调 / 失败留痕且不置位 / 宿主无 API 显式 warn）；`test/chat.test.mjs` 增 1 条（turn/end error →
+  显式 error 帧，含缺省兜底）；`test/qq.test.mjs` 错误文案钉桩同步。插件全量 **361/361** 绿。
+- 桌宠新增 `tests/test_vision_dsh.py` 6 条（DSH 开关判定 / 看屏话术 / 图片附件上传与回复 / 看屏 entry
+  口径 / 失败显式报错 / 多轮首轮带图后续纯文本）；`tests/test_vision.py` 的 look-worker 用例同步四参签名。
+
+**活宿主实测（3001）**：
+1. `POST /pet/v1/sessions {channel:pet-screen}` → 会话日志出现 `model/selection milionseek/deepseek-v4.1-flash-free`，
+   且首轮 `request/header` 直接就是该模型（不再撞 `deepseek-official`）。
+2. 真实截图走 `ask_about_screen_via_dsh`：首轮撞供应商 502/`PI_AI_ERROR` 时**显式报错**（不再「空回复」），
+   重试一次即成功——模型答出「屏幕上白白的一片，中间只孤零零落下一个"42"…」。
+3. 修复前同一调用返回 `DSH 视觉模型没说话（空回复）`，正是用户看到的「看不清」。
+
+**主动识屏（D82 续，2026-12-01 用户口径「主动识屏也做」）**：`pet/proactive/__init__.py` 接同一缝——
+`_dsh_vision_config()` 读 `chat.dsh` 是否启用；`_worker_request_vision` 在 DSH 连接时先
+`limiter.consume_budget()`（主动识屏每日额度是本地护栏，换后端不改语义）、再走
+`vision.ask_about_screen_via_dsh(..., entry='pet-screen')`，本地 provider 不再解析/使用；未连接时维持原
+`_post_vision_request` 兜底。冒泡/代次隔离/陪伴记忆/回复同步/熔断全部沿用原管线。台账 D82 小节。
+
+**验证**：插件 tsc + **361/361**；桌宠 ruff 净、全量 pytest 见 DEVELOPMENT §0 快照。
+
+## D82（2026-12-01，vendor `v4.4.0-whale.25` + 测试）：主动识屏切 DSH 视觉 + 联动探活有界短窗
+
+**背景（两笔一起交付）**：
+1. **用户口径「主动识屏也做」**——D81 已把截图提问/看看屏幕切到 DSH，主动识屏
+   （`pet/proactive/`）刻意留作遗留项；它与前两者同一病根：whale.8 删本地 LLM 配置后
+   本地视觉密钥长度为 0（实测 401 Authentication Fails），`proactive_screen.enabled`
+   一出厂可用就会失败。
+2. **D81 全量 pytest 4 条失败根因**：`test_agent_link*` 四条「worker 退出超时」不是 flake。
+   D78 把联动探活候选从 3 个加到 4 个（19387/3001/3080/38080），而本机 Windows 回环对
+   没人听的端口不回 RST 而是丢包，`harness_launcher.is_running` 固定
+   `create_connection(timeout=0.5)` ⇒ 单轮探活 4×0.5 = **2.0s**，正好等于
+   `BaseAgentMonitor._STOP_JOIN_TIMEOUT_S=2.0`：worker 在探活中途被要求停止时，
+   join 必然超时；「关→开」用例还会被 `start()` 的「旧 worker 未退出，拒绝重启」挡住。
+
+**改动**：
+- `pet/proactive/__init__.py`：新增 `_dsh_vision_config()`（`vision.dsh_vision_settings(
+  self.cfg.chat_settings())`，读失败 warn 回退本地）；触发路径在 DSH 连接时不再解析本地
+  provider；`_worker_request_vision(..., dsh=None)` 在 `dsh` 非空时先
+  `self.limiter.consume_budget()`（额度耗尽抛 `VisionError("今日主动识屏额度已用完")` 走原
+  `record_failure` 分支），再 `vision.ask_about_screen_via_dsh(jpeg_bytes, app_str, dsh,
+  pet_name=..., memory_context=..., entry='pet-screen')`；本地 `_post_vision_request` 路径
+  一字未改。冒泡时长缩放、代次隔离、`limiter.record_success/failure`、陪伴记忆、
+  `reply_synced` 同步进 AI 对话全部沿用。
+- `pet/harness_launcher.py`：`is_running` 重写为**非阻塞 connect + select 有界短窗**
+  （`_KO_PROBE_TIMEOUT_S=0.1`）：`connect_ex` 立得 RST 立即 False；仍握手中则
+  `select([], [sock], [sock], 0.1)`，可写/异常命中后以 `SO_ERROR==0` 判在线，超时 = 未监听
+  （与旧实现「超时即未监听」同口径）。实测开放端口 0.3ms、四个关闭端口合计 **0.404s**
+  （原 2.0s+）。注意 Windows 陷阱：握手未完成时 `getpeername()` 也会返回目标地址、
+  `SO_ERROR` 恒 0，不能用作判定（实做时踩过，已写进注释）。
+- `pet/agent_link/__init__.py::_probe_online`：`any(generator)` 改显式循环（语义等价，
+  便于将来在候选间做早退）；文档串更新为 D82 口径。不做停止判断——它是 worker 与测试
+  共同直调的纯探测，停止语义由 join 截止保证（首版在函数内查 `_worker_stop` 导致直调用例
+  拿到陈旧 `_online`，当场被既有用例抓出）。
+
+**测试**：
+- 新增 `tests/test_harness_launcher.py::test_closed_port_probe_is_bounded`：关闭端口单次
+  探测必须 < `_KO_PROBE_TIMEOUT_S*3`（锁住「不许吃满 500ms」）。
+- 新增 `tests/test_proactive.py::TestProactiveDshVision` 5 条：DSH 关 → 本地 provider；DSH 开
+  → 连接可取；worker 走 `ask_about_screen_via_dsh` 且 entry=`pet-screen`、额度先扣、冒泡+
+  sync 落地；DSH 失败按原熔断记一次且不冒泡；额度耗尽**零请求**。
+- 既有 428 条 harness/agent_link/dsh_state 切片全绿（含先前 4 条失败用例）。
+
+**验证**：ruff 净；全量 pytest **7132 passed / 16 skipped**（= D81 基线 7126 + D82 新增 6 条，零失败零崩，此前 4 条 `test_agent_link*` 失败随之消失）；插件未改动，回归 **361/361** 绿。
+
+**活宿主实测（3001）**：`chat.dsh.enabled` + `entry=pet-screen` 下真跑 watcher 管线（合成图 + 真 DSH 会话）：`_dsh_vision_config()` 取到连接；额度 `count` 0→1（每次尝试扣一次）；上游免费供应商当前回 Cloudflare `502 origin_bad_gateway`（`retry_after:60`，外部过载）——桌宠侧表现正是设计口径：**显式留痕**（`主动识屏请求失败: DSH 视觉请求失败：… 502 …`）、不冒泡、不写陪伴记忆、`consecutive_failures` +1。成功路径的「冒泡 + 同步进会话」由 `TestProactiveDshVision` 用注入替身钉住（真机成功答复依赖供应商恢复，与 §17-35 同口径的外部依赖）。
+
+---
+
+**D83（2026-12-01，插件 + vendor `v4.4.0-whale.26`）：视觉模型配置归 DSH 聊天设置，桌宠识图系列跟随**。用户原话「在鲸鱼娘-聊天设置里添加视觉模型的配置，桌宠的识图系列走这条路线，桌宠设置里不需要视觉模型复用聊天的开关」。背景：D81/D82 把 `pet-shot`/`pet-screen` 切到 DSH 视觉后，视觉会话落「档绑定 > 链首」聊天模型，长会话反复贴图撞供应商 `too_many_images（MAX_IMAGES=8）`——用户裁定属供应商侧问题、不做会话轮转，改为独立可配视觉模型（设计稿 D83）。
+
+- **插件**：`config.ts` 新增 volatile `visionModel: {provider, model}`（空 = 跟随聊天链；provider/model 从宿主 `llm` 目录选，地址/协议/密钥仍在 DSH 设置 → 模型）；`normalizeConfig` 丢弃半配置。`sessionmap.ts` 的 `ensureModel`（新会话创建/老会话首次解析，首轮 prompt 之前）与 `agentbind.ts` 的 `applyModelAndTools`（每步重应用）对 `pet-shot`/`pet-screen` 优先落该模型，普通入口零变化；`core.ts` 把 cfg getter 接进两处。设置 → 鲸鱼娘 → 聊天配置 · 聊天模型新增「视觉模型」卡（供应商/模型下拉 + 清空回跟随，异常供应商保存时剔除，与 chatChain 同口径）。
+- **桌宠**：`pet/chat/ai_settings_page.py` 删除「视觉模型复用聊天模型」开关与视觉模型/地址/Key 三行及其保存写入（DSH 连接区说明指向插件侧配置）；`modern_settings_dialog.py` 不再 claim/挂「视觉能力」组；`pet/vision.py` 本地兜底恒用聊天端点 + 聊天凭据，`resolve_vision_model` 忽略 `vision_*` 覆盖；`pet/proactive` 不再改写 `vision_same_as_chat`。`ProviderConfig.vision_*` 字段保留仅为存量配置往返兼容（keyring 迁移/写盘剔除/配置导入导出不变）。**红线 8 收口**：桌宠不再是 AI 配置例外，未连 DSH 的本地兜底也不再读独立端点/密钥。
+- **测试**：插件新增 `session-model` 2 条（视觉入口优先、普通入口不受影响）+ `agentbind` 1 条 + client-ui 2 条（共 **366/366** 绿，基线 D82 的 361 + 5）；桌宠 `test_vision` 改为「旧覆盖字段一律忽略」「本地兜底恒用聊天 key」，更新设置页/功能门/默认标记/设置引导页/proactive 共 10 个文件；受影响切片 **488 passed / 3 skipped**，全量 pytest **7146 条跑到 100% 零失败**（默认临时根下进度无 F；环境 safe-delete 钩子在收尾清理临时目录时截断了汇总行，改独立临时根重跑反而因该钩子的 `.lock` 清理产生成片 setup error，属环境噪声非代码回归）。ruff 对全部改动 Python 文件净。
+- **交付复核补刀（同日，独立复核抓到）**：`proactive_screen.prefer_free_provider`（设置行「识屏用单独的看图模型」）在视觉配置归 DSH 后**失去全部执行面**——`_resolve_vision_provider` 不再读它、DSH 路径根本不走本地 provider，开关拨成什么都无效果，属「死开关」。按 D54 退役纪律（键读取即丢弃、设置行删除）收口：`modern_settings_dialog.py` 删控件/设置行/显隐列表/细调组 claim/保存写入；`config.py` 与 `proactive_limiter.py` 不再出厂该键，`effective_proactive_config` 显式 `pop` 存量残值；`features.py` 配置键清单、`settings_default_marks` 路径表、`settings_search` 旧词别名（「视觉配置」）、copy-lint 的 GLM 豁免同步删除；测试侧 `_PROACTIVE_GROUPS` 15→14 行、`REWRITTEN_ROW_TITLES`/`OLD_WORDS` 去条目，`test_provider_resolution_strategy` 增「残值被丢弃」断言。复跑：ruff 净，设置/识屏切片 **405 passed**，全量 **7130 passed / 16 skipped（合计 7146，零失败）**——与清理前同数（删的是死开关本身，未增减用例）。
+- **活宿主复核（2026-12-02，独立复核）**：真浏览器（DSH 3001）设置 → 鲸鱼娘 → 聊天配置 · 聊天模型 → 视觉模型卡按预期渲染「（跟随聊天模型）」+ 说明文字；选 `foxrouter/deepseek-v4.1-flash` → 保存成功 → profile patch 落 `visionModel: {provider: foxrouter, model: deepseek-v4.1-flash}`，health revision 0→1（热更新）；「清空（跟随聊天模型）」→ 保存 → patch 落 `provider: ""/model: ""`，revision 4——**保存/清空往返与落盘位置符合设计**。`pet-shot`/`pet-screen` 会话解析正常（`modelApplied: true`；历史 `model/selection` 仍为旧模型 = 只对新会话/首步生效的设计口径，与 D81 一致）。⚠️ 关键运维事实：重建 dist 后必须重启宿主才能保存新增配置字段（旧进程 schema 快照拒收），见 §9 #66。
+
+**D84（2026-12-01，插件侧）：DSH TTS 增加 edge-tts 协议**。用户原话「dsh的tts里也添加上edgatts」。设计稿 D12 早已把 edge-tts 列为内置兜底但一直只有 `openai-speech`，兜底名存实亡。
+
+- `tts.ts`：`TTS_PROTOCOLS` 增 `edge-tts`；依赖 MIT 库 `msedge-tts@^2.1.1`（由库维护 WebSocket / Sec-MS-GEC / 403 时钟校正，不自研微软协议），文本先做 SSML XML 转义；环只用 `voice` + `speed`（速度直接作 rate 倍率），`baseUrl`/`model`/`apiKey` 忽略，音色为空或残留 `alloy` 时落 `zh-CN-XiaoxiaoNeural`。`synthesizeRing` 按协议分派，`synthesizeEdgeRing` 暴露合成器接缝供测试注入；`TtsChain` 主备降级、聚合错误、内容哈希缓存（**缓存键加入协议 id**，避免两协议同音色时误命中）、档级 D64 绑定、D22 闸门与 `/pet/v1/tts` 形状完全共用；`normalizeTtsConfig` 把未知 id 归一为 `openai-speech`，`ttsChannelLabel` 对 edge 环显示音色。
+- 设置页：协议下拉两项；edge 环隐藏地址/模型/凭据输入，只留音色与语速，且只填音色即可保存；环提示「免费、无需密钥，适合放链尾」。
+- **测试**：`tts.test.mjs` +6（协议清单与缓存键隔离合一/注入合成器/空音色回退/链降级与聚合/SSML 转义/归一化）；插件 **372/372** 绿（基线 D83 的 366 + 6），tsc --noEmit 与 voice.mjs 语法检查均净。**真网实测**：`synthesizeRing({id:'edge-tts',voice:'zh-CN-XiaoxiaoNeural'})` 合成「你好，鲸鱼娘。」返回 12,096 字节 MP3（头 `fff364c4`），1.21s——edge 兜底出口在本机可用（无需账户额度；与 openai-speech 的额度依赖 §17-34 不同）。桌宠/Web 端到端出声仍待整体链路复验。
+- **活宿主复核（2026-12-02，独立复核）**：重启后的 `dsh web`（3001，DSH_HOME=`~/.dsh-whale`）里真浏览器走完整链路——设置 → 鲸鱼娘 → 聊天配置 · 语音合成（TTS）→ 添加环 → 协议选「Edge TTS（微软在线朗读 · 免费）」→ 地址/模型/凭据字段按预期全部隐藏，只留音色（默认 `zh-CN-XiaoxiaoNeural`）与语速 → 保存成功（`已保存（下一次朗读生效）`），profile patch 落 `ttsChain`（`id: edge-tts`、voice/speed 有效，baseUrl/model/apiKeyEnv/apiKey 全空串），health revision 1→2 热更新；`POST /pet/v1/tts {"text":"你好，我是鲸鱼娘。"}` 返回 `{ok:true, ring:"edge-tts", cached:false, ms:1162}`，下载 7200 字节 MP3（`Content-Type: audio/mpeg`、ETag=内容哈希、24kHz/48kbps 帧头 `fff364c4`），二次请求 `cached:true, ms:0`——**真出网合成 + 缓存键在活宿主成立**。⚠️ 踩坑记录：重建 dist 后**未重启**的宿主仍持旧 config schema，保存 `visionModel`/`ttsChain` 新字段会被拒（「宿主拒绝了这次配置」），重启即好——已作为 §9 #66 平台事实入册。
+
+**D85（2026-12-02，vendor `v4.4.0-whale.27`）：热键/通道反馈气泡补回 legacy 拓扑（用户实测 "按录音/发送热键没气泡"）**。用户原话「按录音、两个发送的热键没有气泡提示，我记得之前是有的，顺便检查下桌宠还有哪些地方与其情况一样」。
+
+- **根因**：用户实际运行的是 legacy 单窗拓扑（`dsh-pet-standalone/config.json` 的 `stream_capture_mode: true`，日志首行实证 `渲染拓扑: legacy(单窗 PetWindow)`）。`_voice_bubble` / `_voice_bubble_hold`（D17/D37 语音提示）与 `_present_live_reply`（D67 live 气泡）都只取 `_hotkey_overlay()` = `_overlay_shell`——该属性只在 overlay 拓扑存在，legacy 恒为 None ⇒ 三处 `show_bubble` 调用全部静默丢弃（无异常、无日志，用户侧就是"按了没反应"）。
+- **修复**：新增 `AppShell._bubble_host()`（拓扑无关访问器）：overlay 壳优先（行为逐位不变），无壳时退回 `self.win`（legacy = 主窗 PetWindow；`_EmptyPetHost` 兜底返回 False 不抛）。三处调用改走该宿主，live 的气泡徽标/分源色、voice 的常驻时长参数原样透传（两宿主 `show_bubble` 同契约）。
+- **同类扫描**：`app.py` 全部 `show_bubble` 调用点逐一核对——其余路径已走 `self.win` 或 `(overlay, instance.win)` 降级（活跃集合/存档降级/天气/更新/抽签等），只有上述三处直接依赖 `_hotkey_overlay()` 且无回退，一并修掉。`_hotkey_open_chat` / `_hotkey_look_screen` / `_hotkey_screen_capture` 已有 legacy 分支，不动。
+- **测试**：新增 `tests/test_hotkey_feedback_bubbles.py` 8 条（宿主优先级 / legacy 回退 / 无窗安全 no-op / voice 普通与常驻时长 / overlay 行为不变 / live 回复 legacy 上屏 / PetWindow accent 契约）；受影响切片（voice_input + live_relay + speech_bubble + alert_queue + quiet_mode）**170 passed**，ruff 净；全量 **7138 passed / 16 skipped**（零失败零崩，= 基线 7130 + 本刀净增 8）。
+- **控制台 `av1_mf` 红字说明（非本刀改动，已核实为正常）**：`[av1_mf] could not find any MFT...` / `could not create MFT` 来自 **QtMultimedia 自带的 FFmpeg 9.0.1 后端**在 `QAudioDecoder`（点击音效转码）初始化时枚举 Windows Media Foundation 硬件编解码能力（同批还会打印 `h264_mf`/`hevc_mf` 的 MFT 名）——本机没装 AV1 视频扩展，所以 av1 那两行是"找不到硬件解码器"的信息性日志，Qt 自动回退软件解码，音频播放不受影响；不是桌宠代码发出的，也不是错误状态。
+
+**D86（2026-12-02，vendor `v4.4.0-whale.28`）：语音输入回答气泡 + 语音总开关 + 功能页去重**。用户口径：「回答没有气泡，修复一下，保证语音播完前气泡不会消失」；以及「功能-生活节日提醒删除，语音-已有节日提醒开关。功能-语音开关删除，语音-使用插件的语音合成开关已有，把他改名为语音，开启时优先走插件，本地兜底，不开时所有不发声。功能-生活-天气开关删除，互动-天气中已有开关。互动-生活-抽签删除，互动-趣味已有开关」。
+
+- **回答气泡（根因 + 修复）**：`VoiceInputController.reply_ready`（D17 预留信号）在 `AppShell` **从未接线**——语音发送后的回复只进 `ChatReplyReader` 朗读（`chat_reply_voice_enabled` 默认关），用户侧没有任何可见反馈。`_voice_input()` 构造控制器时改为 `controller.reply_ready.connect(self._voice_reply_bubble)`；气泡宿主走 D85 的 `_bubble_host()`（overlay / legacy 两拓扑同面），时长按字数给上限（4s + 300ms/字，8s–180s），保证 TTS 播完前不会先消失。
+- **播完才收（新增完成回调）**：`VoiceChimeService` 增 `on_speech_finished(text)`——媒体终止态 / 播放错误后，若通道彻底空闲（无合成在飞、无补播队列）且本次在播的是 `speak()`，回报该段文本；`_play_and_bubble`（报时/普通播放）清空归属，报时念完不会误收回答气泡；`_stop_current_segment`（免打扰切段 / stop）也不回报（被切掉不算念完）。`AppShell._on_voice_speech_finished` 三道安全闸：文本必须与当前回答一致、无 `_alert_current` 占用、当前气泡 `_raw_text` 仍是这条回答才 `hide_bubble`——绝不误关审批/新气泡。
+- **语音总开关（新键 `voice_enabled`，默认开）**：语音页原「使用插件的语音合成」行改名「语音」并升格为总开关。开 = 插件合成优先（DSH 已连接时排链首）、本地 edge/sapi 兜底；关 = 所有 TTS 静音。执行面：模块级 `_voice_master_enabled(config)` 统一读取；`_chime_wanted` 关 → 报时服务与回复朗读订阅一起拆除；`ensure_audio_channel` 关 → 节日/待办/抽签/点击朗读/助手回复朗读全部按 None 降级成文字/气泡；`VoiceChimeService.speak` / `_fire` / `precache` / `_maybe_precache` 四道闸兜住手动触发（关着时 `say_now` 明确冒「语音已关闭」提示，不静默无反应）；`precache_self_talk_voice` 关 → 不发起后台合成。音效（点击/Agent 提示音）不受影响。旧的 D54「关 = 只走本地链」语义退役（`synth_attempts` 不再有 `use_plugin` 分支，连接 DSH 时永远插件优先）。
+- **功能页去重（pinned 模块）**：`FeatureSpec` 新增 `pinned: bool = False`；天气 / 抽签 / 节日提醒 / 语音四张卡标 `pinned=True`——`is_active` 恒 True（不再受模块停用影响）、`settings_features` 只渲染 `toggleable_features()`（功能页 13 → 9 张卡），菜单动作与配置键归属仍保留在 `FEATURES`（一键一主不破）。开关唯一落点：天气→互动·天气、抽签→互动·趣味、节日→语音·节日提醒、语音→语音·语音总开关。`RECOMMENDED_SUITE` 收敛为 `todo + chat`（pinned 日常项已恒开）；功能页 pending 集过滤 pinned，避免隐藏 ID 混入保存。存量 `feature_activation.enabled` 里缺哪张 pinned 卡**不再有门控效果**（这正是「删掉重复开关」的语义）；本项目单用户环境配置为全基线，未做额外数据迁移。
+- **实做坑**：总开关的 `SettingRow` 描述最初枚举了「节日/待办/抽签/回复」「点击音效不受影响」等词，设置搜索（索引 `SettingRow` 标题+描述）命中的是语音页这一行、而不是真正的「互动·抽签」「互动·点击反馈」标签页——`test_settings_interaction_tabs` 两条搜索跳转用例当场红。描述改为不列举其他功能名（只留「所有语音都优先…/关闭后所有语音都不发声」），搜索归属恢复。
+- **测试**：新增 `tests/test_voice_reply_bubble.py` 8 条（气泡时长/空回复/宿主拒收不记账/文本匹配才收/别段不误收/提醒占用不收/新气泡不误关/`reply_ready` 接线回归锁）；`test_voice_chime_service.py` +6（播完回报/通道忙不报/播放错误回报/总开关静音/手动试听提示/缓存命中播完回报）；功能门控与设置页用例按 pinned 语义改写（weather/divination/festival 的「未激活」用例改为「pinned 恒激活」或行为开关关闭，voice 改为 `voice_enabled` 总开关）；`test_settings_features` / `test_settings_interaction_tabs` / `test_desktop_pet_features` / `test_tts_dsh` / `test_voice_chime*` / `test_config_schema` 同步标签与键名。ruff 净；全量 pytest **7147 passed / 16 skipped**（15:24，零失败零崩）。
+
+
+**D87（2026-12-02，vendor `v4.4.0-whale.29`）：设置页任务分页 + 互动收口 + 文件识别归位 + 截图翻译官方 API**。用户四项口径：「互动-鼠标穿透开关删除，桌宠托盘右键已有开关」「把桌宠左侧列表内部的功能都做成像互动里的功能分页，把点击定位功能块也写成分页」「把文件识别移入功能列表中」「功能列表中添加截图提问的翻译配置，之前定好的百度翻译和阿里云翻译，这两家都有多种翻译，选出来适合咱们用的有哪些」（附阿里云机器翻译 API 总览与百度翻译开放平台文档链接）。设计稿先补 D87 行与 §14.6 落地说明。
+
+- **互动·鼠标穿透退役**：设置行与 `mouse_through_check` 控件删除（不再建游离 ToggleSwitch、保存链不再写回），**配置键 `mouse_through` 与平台穿透逻辑原样保留**——唯一开关 = 托盘/右键菜单。原「输入」组随行消失，`SECTION_GUIDE` 的「输入」条目同步删除。
+- **互动·定位页**：`lock_position` 从「桌宠 · 动作与碰撞」移入「互动 · 定位」标签（`_rebuild_domain_navigation` 先 claim 再传给 `build_interaction_domain(position_rows=...)`；独立调用时现场建行，标签页可单测）。互动域标签变为 点击与音效 / 定位 / 自言自语 / 天气 / 趣味 / 快捷键 六页。
+- **侧栏与域内分页**：常规（启动 / 窗口与系统 / 直播捕获）、AI 与对话（连接与通知 / 回复朗读〔语音激活时〕/ 对话窗口）、自动化与联动（待办与免打扰 / 主动识屏 / Agent 联动 / 文案与台词，另加「待分类（开发期）」兜底）、语音（语音报时 / 节日提醒）、功能（功能模块 / 文件识别 / 截图翻译）全部改为 `SettingsTabContainer` 页内标签；「文件识别」独立侧栏域删除，侧栏 10→9 域，`SIDEBAR_ROW_HEIGHT` 31→34（9×34 与 10×31 的默认窗余量相当，间距/行距未动）。`settingsDomain_ai` 仍挂在 AI 标签容器上（既有测试 seam 不变）。
+- **`_CurrentPageStack` / `SettingsTabContainer` 尺寸修复（实做中抓到的真 bug）**：隐藏标签页原先仍以 `QStackedLayout.heightForWidth` 的最大值参与 QScrollArea 定高，切到短标签仍留长页的空白滚动条（实测「功能／文件识别」147px 的页被撑到 1777px）。`_CurrentPageStack` 增 `hasHeightForWidth/heightForWidth`（只问当前页），`SettingsTabContainer` 自己按「标签栏 + 当前页」拼 `sizeHint/heightForWidth`，绕开 QVBoxLayout 对旧 hfw 的缓存。
+- **搜索顺序随布局**：`_search_rows` 从 `findChildren` 创建顺序改为「域页 → 页内标签 → 分区」的布局顺序（`settings_page_guide.rows_in_layout_order`），AI 搜「AI 与对话」重新先落「DSH 连接」，自动化先落「待办提醒」；`AuthorRow` 与未入分区的行照旧兜底收进索引。
+- **文件识别**：两行设置本体（拖文件后询问解读 / 进度汇报间隔）原样进「功能 · 文件识别」标签；控件构造与保存委托 `settings_file_interpret` 一字未改。
+- **截图翻译（官方 API 优先，聊天模型仅未配置时兜底）**：新增 `pet/screen_capture/translate_api.py`（百度通用文本翻译 + 阿里云机器翻译通用版 `TranslateGeneral`）、`translation_secrets.py`（钥匙串，服务名与 chat/TTS 共用）、`translation_settings.py`（功能页标签 UI）；`config.py` 新增嵌套 `translation`（provider / fallback / baidu_appid / aliyun_access_key_id；密钥绝不进 config），`Config.set` 触发、默认值、合并与规范化齐备。`translate.py` 改为官方链优先：**一家都没配置 → 走既有聊天模型；已配置但失败 → 显式报错，绝不静默换聊天模型**。百度按 `md5(appid+q+salt+secret)` 签名、900 字分块（标准版 QPS=1，块间 1.05s）；阿里云按 RPC HMAC-SHA1（POST、RFC3986、`FormatType=text`/`Scene=general`/`SourceLanguage=auto`）、4500 字分块。`fallback` 只控制失败后是否换另一家；主用缺凭据时另一家配置齐全仍可用。截图原图不出本机（只发 OCR 纯文本）。
+- **测试**：新增 `tests/test_translate_api.py` 16 条（百度文档签名向量、阿里云签名固定向量、分块、目标语言归一、两家请求形态与错误码、供应商链/兜底开关/主用缺失/显式语言）；`tests/test_translation_settings.py` 5 条（嵌套配置读写、密钥只进钥匙串、留空不覆盖、清除按钮）；`test_screen_capture_translate.py` +2（官方可用不走聊天、官方失败不回落）；`test_settings_page_guide.py` +1（翻译/百度翻译/文件识别搜索跳标签）。既有设置/导航/默认标记/搜索/文案 lint/功能门控用例同步到新 IA（域 10 个、行高 34、六互动标签、文件识别入功能、自动化/语音分标签、`mouse_through` 行不存在但托盘保留）。ruff 净；全量 pytest **7166 passed / 16 skipped**（基线 D86 7147 + 新增 24 条 − 删 5 条 mouse_through 参数化用例 = 净增 19，零失败零崩；百度/阿里真机调用待用户填两家凭据，离线单测已覆盖签名与请求形态）。执行期两抓：① `_search_rows` 原按 `findChildren` 创建序，AI 域拆标签后搜索落点跑到了「对话窗口」——改按布局序；② `test_voice_chime_service` 的 `os.replace` 进程级打桩在全量跑时被其它后台线程调用推高计数（单跑恒绿、全量偶发 4 次），用例改为只对本用例目标路径计数/注入冲突。。
+
+**D88（2026-12-02，vendor `v4.4.0-whale.30`）：功能页去重 + 自动化收口（待办/主动识屏移入功能、免打扰并入全屏自动隐藏）**。用户三项口径：「删除功能-代办提醒，自动化与联动里已有开关，把自动化与联动里的待办提醒移动到功能里」「删除自动化与联动的免打扰，把全屏时自动隐藏桌宠的功能附加免打扰的功能」「主动识屏移动到功能」。设计稿先补 D88 行与 §14.7 落地说明。
+
+- **待办移入功能 + pinned**：`todo` 标 `pinned=True`（与 D86 天气/抽签/节日/语音同口径）——功能页不再出第二套模块卡、`is_active("todo")` 恒 True，行为开关唯一落点 = 新标签「功能 · 待办提醒」（`todo_reminder_enabled` / `todo_reminder_lead_minutes` / `todo_reminder_speak` 三行原样搬入）。`RECOMMENDED_SUITE` 收敛为 `("chat",)`（日常项全部 pinned 恒开）。执行层 `_todo_wanted` 仍先看模块闸再看行为开关（模块闸现在恒过），语义不变。
+- **主动识屏移入功能**：四组（开关与节奏 / 什么时候看 / 看哪些软件 / 细调（高级））从自动化标签搬进新标签「功能 · 主动识屏」；平台/依赖闸门原样（`sys.platform == "win32" and include_ai`，未激活时四组照常 claim 但不挂标签）。
+- **免打扰退役并并入全屏自动隐藏**：`pet/settings_quiet.py` 整模块删除（设置行、控件、保存全部退役）；`quiet_also_on_fullscreen` 键退役（默认值 / reload 白名单 / `Config.set` 触发表 / normalize 全部移除，读盘不再采纳）；全屏等效免打扰改由 `auto_hide_fullscreen` 担任总闸——`window_alerts.quiet_blocked`、`MultiWindowShared.QuietTicker(also_on_fullscreen=…)` 改读该键，`auto_hide_fullscreen` 行文案写明「同时进入免打扰：普通提醒先攒着，退出全屏后统一汇报；审批/提问/报错不受影响」。`quiet_minutes_default` 保留（右键菜单四档的默认档，无设置行）。自动化与联动只剩「Agent 联动 / 文案与台词」两标签。
+- **搜索与说明**：`ROW_ALIASES["自动化与联动"]` 改指该域仅存的两块（`agent_sound_enabled` + `dialogue_mode`）；`SECTION_GUIDE` 删「免打扰」「生活」两条（组已不存在）；待办/识屏行按行文案命中后自动切到功能域对应标签（搜索落点跟随布局序，D87 机制零改动）。
+- **测试**：`test_settings_page_guide` 改断言自动化两标签 + 功能前三标签（modules/todo/proactive）+ 新用例「全屏自动隐藏行写明免打扰」；`test_quiet_mode` 把设置页两行的落位/往返用例改为「两行已退役 + 退役键不读盘」，全屏开关关掉的抑制用例改读 `auto_hide_fullscreen`；`test_settings_features` / `test_feature_activation` / `test_feature_modules_gating` 按 pinned 语义改写（待办卡不存在、恒激活、面板在提醒开关关着时仍可打开）；`test_voice_chime_service` 两处全屏判据改读 `auto_hide_fullscreen`；`test_config_schema` 快照删退役键。ruff 净；全量 pytest **7165 passed / 16 skipped**（零失败零崩；= D87 基线 7166 净减 1：免打扰两条设置页用例随模块退役——原往返用例改写为「行已退役且退役键不读盘」，另一条子页编辑用例整条删除；其余新用例（全屏开关门控、提醒开关关着仍可开面板等）净额抵平）。
+
+**文档同步补记（2026-12-03，无代码改动）**：vendor README「fork 说明」块补 whale.19–21（D67–D69，live 表达侧 + quick_chat 悬垂引用根治，此前 .22 直接跳过 19–21）与 whale.27–.30（D85–D88）五段，并修正错排的 .25/.26 段序（D83 段原在 D82 段之前）；各段按块内惯例声明「正文中涉及段落在 fork 中不适用」（语音总开关行名 / 功能页 pinned 卡 / 鼠标穿透行 / 文件识别独立页 / 免打扰设置 / 自动化→待办）。vendor commit `6e7d4563`。

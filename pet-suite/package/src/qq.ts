@@ -640,7 +640,7 @@ export class QqServiceImpl {
     const t = this.transports.onebot
     if (!t) throw new Error('OneBot 传输未运行，语音未发送')
     const tts = getTtsService()
-    if (!tts) throw new Error('语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+    if (!tts) throw new Error('语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
     const ffmpeg = resolveFfmpeg(this.config.ffmpegPath)
     if (!ffmpeg) throw new Error('未找到 ffmpeg（语音输出需转码 silk）——配置 qq 行 ffmpegPath 或安装到 PATH')
     const spoken = clampReply(text, this.config.gate.maxReplyChars)
@@ -685,7 +685,7 @@ export class QqServiceImpl {
   private async transcribeVoice(sessionId: string, file: string): Promise<string> {
     const cfg = this.core.config()
     if (cfg.sttChain.length === 0) {
-      throw new Error(`STT 未配置：设置 → 鲸鱼娘 → 模型配置 → 语音识别 里至少加一个供应商（${STT_FORM_HINT}）`)
+      throw new Error(`STT 未配置：设置 → 鲸鱼娘 → 聊天配置 → 语音识别 里至少加一个供应商（${STT_FORM_HINT}）`)
     }
     let gatedSlot: string | null = null
     const entry = entryOfSessionFromStore(sessionId, this.core.store)

@@ -62,12 +62,13 @@ function makeAgent(sessionId) {
   return { agent, captured }
 }
 
-function makeDeps(store, channelDefaults = {}) {
+function makeDeps(store, channelDefaults = {}, visionModel) {
   return {
     store,
     revision: () => store.version,
     toolWhitelist: () => ['memory', 'attachment', 'todo'],
     chainDefault: () => ({ provider: 'deepseek-account', model: 'deepseek-flash' }),
+    visionModel: () => visionModel,
     channelDefaults: () => channelDefaults,
     log: () => {},
   }
@@ -191,5 +192,26 @@ test('记忆注入面（M1.5）：有 L2/L3 记忆 = persona 区尾部【记忆�
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
     fs.rmSync(memoryDir, { recursive: true, force: true })
+  }
+})
+
+test('D83：视觉入口（pet-shot/pet-screen）每步落独立视觉模型，普通入口不受影响', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    const vision = { provider: 'vision-provider', model: 'vision-flash' }
+    store.mutate((d) => {
+      d.bindings['pet-shot'] = { slotId: 'default', cardId: Object.keys(d.cards)[0] }
+      d.sessionMap['pet-shot|default'] = { sessionId: 'sess-shot', createdAt: Date.now(), cardId: Object.keys(d.cards)[0] }
+    })
+    const shot = makeAgent('sess-shot')
+    bindAgent(shot.agent, makeDeps(store, {}, vision))
+    assert.deepEqual(shot.captured.selections.at(-1), { provider: vision.provider, model: vision.model })
+    const chat = makeAgent('sess-p')
+    bindAgent(chat.agent, makeDeps(store, {}, vision))
+    assert.deepEqual(chat.captured.selections.at(-1), { provider: 'deepseek-account', model: 'deepseek-flash' })
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
   }
 })

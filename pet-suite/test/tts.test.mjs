@@ -7,9 +7,13 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
+  DEFAULT_EDGE_VOICE,
   MAX_TTS_CHARS,
+  TTS_PROTOCOLS,
   TtsChain,
   applyTtsBinding,
+  escapeTtsXml,
+  synthesizeEdgeRing,
   cleanTtsSpeed,
   cleanTtsText,
   normalizeTtsConfig,
@@ -192,4 +196,76 @@ test('ttsChannelLabel：渠道 id · 模型 · 主机（admin 下拉数据源）
   assert.equal(ttsChannelLabel(ring({ channelId: 'mimo-main' }), 0), 'mimo-main · tts-1 · tts.example.com')
   assert.equal(ttsChannelLabel(ring(), 0), 'openai-speech · tts-1 · tts.example.com', 'channelId 空 = 协议 id')
   assert.equal(ttsChannelLabel({ id: '', baseUrl: 'not-a-url', model: '' }, 2), '环3 · 默认模型 · not-a-url', '解析失败也给出可读标签')
+})
+
+/* ---------------------------------------------------------------- D84 edge-tts */
+
+test('协议清单含 edge-tts，缓存键区分协议（同地址/音色也不复用音频）', () => {
+  assert.deepEqual([...TTS_PROTOCOLS], ['openai-speech', 'edge-tts'])
+  const openai = ring({ id: 'openai-speech' })
+  const edge = ring({ id: 'edge-tts' })
+  assert.notEqual(ttsCacheKey(openai, { text: '同一句' }), ttsCacheKey(edge, { text: '同一句' }))
+})
+
+test('edge 环只吃 voice + speed：地址/凭据缺失不报错，走注入合成器', async () => {
+  const calls = []
+  const synth = async (voice, text, speed) => {
+    calls.push({ voice, text, speed })
+    return new Uint8Array([7, 8])
+  }
+  const bytes = await synthesizeRing(
+    { id: 'edge-tts', baseUrl: '', apiKey: '', model: '', voice: 'zh-CN-YunxiNeural', speed: 1.2 },
+    { text: '你好呀', speed: 1.5 },
+    undefined,
+    { edge: synth },
+  )
+  assert.deepEqual([...bytes], [7, 8])
+  assert.deepEqual(calls, [{ voice: 'zh-CN-YunxiNeural', text: '你好呀', speed: 1.5 }])
+})
+
+test('edge 空音色/残留 openai 音色落回默认中文音色；空音频显式报错', async () => {
+  const calls = []
+  const synth = async (voice) => {
+    calls.push(voice)
+    return new Uint8Array([])
+  }
+  await assert.rejects(
+    () => synthesizeEdgeRing({ id: 'edge-tts', voice: '' }, { text: '喂' }, synth),
+    /未返回音频/,
+  )
+  await synthesizeEdgeRing({ id: 'edge-tts', voice: 'alloy' }, { text: '喂' }, async () => new Uint8Array([1])).catch(() => {})
+  assert.deepEqual(calls, [DEFAULT_EDGE_VOICE])
+})
+
+test('edge 链与主备链共用：edge 失败顺延 openai，全链失败逐环聚合', async () => {
+  const calls = []
+  const fetchImpl = fakeFetch(() => audioResponse(new Uint8Array([3])))
+  const result = await new TtsChain([
+    ring({ id: 'edge-tts', voice: 'zh-CN-XiaoxiaoNeural' }),
+    ring({ baseUrl: 'https://good.example/v1' }),
+  ]).synthesize(
+    { text: '喂' },
+    fetchImpl,
+    { edge: async () => { calls.push('edge'); throw new Error('edge down') } },
+  )
+  assert.equal(result.ring, 'openai-speech')
+  assert.deepEqual(calls, ['edge'])
+  assert.equal(fetchImpl.calls.length, 1)
+  await assert.rejects(
+    () => new TtsChain([ring({ id: 'edge-tts' })]).synthesize(
+      { text: '喂' }, undefined, { edge: async () => { throw new Error('edge down') } },
+    ),
+    /全部合成供应商失败 → edge-tts：edge down/,
+  )
+})
+
+test('edge SSML 文本转义（用户文本不能注入 SSML）', () => {
+  assert.equal(escapeTtsXml('a & <b> "c" \'d\''), 'a &amp; &lt;b&gt; &quot;c&quot; &apos;d&apos;')
+})
+
+test('归一化：未知协议 id 不静默当 edge 用', () => {
+  const cfg = normalizeTtsConfig({
+    ttsChain: [{ id: 'edge-tts', voice: 'zh-CN-XiaoxiaoNeural' }, { id: 'weird-proto', baseUrl: 'https://a.example' }],
+  })
+  assert.deepEqual(cfg.ttsChain.map((r) => r.id), ['edge-tts', 'openai-speech'])
 })

@@ -27,6 +27,14 @@ export type EntryId =
 /** 出厂即绑档_default 的五个入口（D24：档_default 出厂 5 条对话）。 */
 export const FACTORY_BOUND_ENTRIES: readonly EntryId[] = [...PET_ENTRIES, 'qq-private']
 
+/** D83：视觉入口（截图提问 / 看看屏幕）——会话模型优先落 core config 的
+ *  visionModel；主动识屏复用 pet-screen 会话，同样走这一条。 */
+export const VISION_ENTRIES: readonly PetEntry[] = ['pet-shot', 'pet-screen']
+
+export function isVisionEntry(entry: EntryId | undefined): boolean {
+  return entry === 'pet-shot' || entry === 'pet-screen'
+}
+
 // ── 能力开关与频次（D22） ──────────────────────────────────────────────────
 
 /** D22 四项能力：语音识别 / 生图 / 生视频 / 语音生成（TTS）。 */
@@ -121,6 +129,12 @@ export interface SessionMapRecord {
   createdAt: number
   /** 该入口在该档下最后一次用的卡（存档语义：切回恢复此卡）。 */
   cardId: string
+  /** DSH 会话标题（D80）：创建时写入的规范标题或最近一次读到的实时投影；
+   *  旧记录缺省时 API 按 `鲸鱼娘｜<档名>｜<入口名>` 现算。 */
+  title?: string
+  /** D81：会话级模型是否已落（create 后一次性 selectModel）。缺省 = 尚未落——
+   *  老会话首次解析时补一次，否则第一轮会撞宿主默认路由（无密钥即 MISSING_CREDENTIAL）。 */
+  modelApplied?: boolean
 }
 
 // ── 频次状态（D22：成功触发才计数，冷却自成功时刻起算，跨自然日重置） ─────

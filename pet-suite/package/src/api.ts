@@ -40,7 +40,7 @@ import {
 } from './model.js'
 import { MAX_STT_BYTES, STT_FORM_HINT, SttChain, parseWavHeader } from './stt.js'
 import { LOCAL_STT_PROTOCOL, SENSEVOICE_ID, downloadModel, modelStatus } from './localstt.js'
-import { SlotNotConfiguredError } from './sessionmap.js'
+import { SlotNotConfiguredError, sessionTitleFor } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
 import type { MemoryStore } from './memory.js'
@@ -414,13 +414,17 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
       // 显式 slot 覆盖（临时换档走命令；API 层只读绑定，slot 参数仅限查询用）
       try {
-        const { sessionId, created } = await deps.sessions.resolve(entry)
+        const { sessionId, created, title: knownTitle } = await deps.sessions.resolve(entry)
+        // D80：标题真相在 DSH —— 优先实时投影（用户在 DSH 里改名后桌宠同步），
+        // 读不到回退映射记录/规范标题。
+        const title = (await deps.sessions.liveTitle(sessionId)) ?? knownTitle
         const resolved = resolveEntry(entry, deps.store.get())
         return sendJson(res, created ? 201 : 200, {
           ok: true,
           sessionId,
           created,
           entry,
+          title,
           slot: resolved.ok ? resolved.slot.id : null,
           card: resolved.ok ? { id: resolved.card.id, name: resolved.card.name, version: resolved.card.version } : null,
         }, echo)
@@ -572,7 +576,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     // 计数/弹幕窗口/最近回复。组件未启用 → 显式 404（与 qq 同口径）。
     if (req.method === 'GET' && normalized === '/pet/v1/live/status') {
       const live = getLiveService()
-      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 live）')
+      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 bilibili）')
       return sendJson(res, 200, { ok: true, ...live.status() }, echo)
     }
     // POST /pet/v1/live/bridge —— D76 浏览器接力：直播间页面（同站，不受指纹风控）
@@ -580,7 +584,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     // getDanmuInfo -352。形状/房号校验在 service（拒绝原因显式回 400）。
     if (req.method === 'POST' && normalized === '/pet/v1/live/bridge') {
       const live = getLiveService()
-      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 live）')
+      if (!live) return sendError(res, 404, 'live-component-disabled', '直播组件未启用（插件页「包含的组件」里开启 bilibili）')
       let body: { roomId?: unknown; token?: unknown; host_list?: unknown; hosts?: unknown }
       try {
         body = JSON.parse((await readBody(req, 64_000)) || '{}')
@@ -657,12 +661,12 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
 
     // POST /pet/v1/tts —— 语音合成（M4，设计稿 §11.1 / D20 / D22）：
     // {text, voice?, speed?, session_id?} → 合成/命中缓存 → {url, cached, ms, ring}。
-    // 配置全在 tts row（红线 8）；session_id 给了且映射到档时按该档的 D22 tts
+    // 配置全在 core 的 ttsChain（D74 tts row 退役，红线 8）；session_id 给了且映射到档时按该档的 D22 tts
     // 闸门与频次计（与 /stt 同一口径）。
     if (req.method === 'POST' && normalized === '/pet/v1/tts') {
       const tts = getTtsService()
       if (!tts) {
-        return sendError(res, 503, 'tts-unavailable', '语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+        return sendError(res, 503, 'tts-unavailable', '语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
       }
       let body: { text?: unknown; voice?: unknown; speed?: unknown; session_id?: unknown }
       try {
@@ -705,7 +709,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     if (req.method === 'GET' && ttsAudio) {
       const tts = getTtsService()
       if (!tts) {
-        return sendError(res, 503, 'tts-unavailable', '语音合成组件未启用（插件页「包含的组件」里开启 tts）')
+        return sendError(res, 503, 'tts-unavailable', '语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
       }
       const bytes = tts.cached(ttsAudio[1]!)
       if (!bytes) return sendError(res, 404, 'tts-cache-miss', '音频不在缓存里（重新 POST /pet/v1/tts 生成）')
@@ -889,10 +893,20 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
 
     // GET /pet/v1/sessions —— pet 会话总览（按映射；非全库列表）
     if (req.method === 'GET' && normalized === '/pet/v1/sessions') {
-      const map = deps.store.get().sessionMap
+      const data = deps.store.get()
+      const map = data.sessionMap
       const rows = Object.entries(map).map(([key, rec]) => {
         const [entry, slotId] = [key.slice(0, key.indexOf('|')), key.slice(key.indexOf('|') + 1)]
-        return { entry, slotId, sessionId: rec.sessionId, createdAt: rec.createdAt, cardId: rec.cardId }
+        const slotName = data.slots[slotId]?.name ?? slotId
+        return {
+          entry,
+          slotId,
+          sessionId: rec.sessionId,
+          createdAt: rec.createdAt,
+          cardId: rec.cardId,
+          // D80：旧记录没存标题时按规范标题现算（与 DSH 里创建时写入的同一串）
+          title: rec.title ?? sessionTitleFor(entry as EntryId, slotName),
+        }
       })
       return sendJson(res, 200, { ok: true, count: rows.length, sessions: rows }, echo)
     }

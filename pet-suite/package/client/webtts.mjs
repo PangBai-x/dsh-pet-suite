@@ -11,10 +11,10 @@
  *   不计次）→ 依次 GET mp3 → Audio 连播；段间 ended 接力。
  * - 再点同一消息 = 停止（pause + revokeObjectURL）。二次点击 <200ms 验收由
  *   内容哈希缓存（服务端 cached:true）+ 浏览器 HTTP 缓存（ETag + max-age=86400）兜住。
- * - tts 组件未启用（组件预检 /pet/v1/admin/overview，30s 缓存）= 按钮不渲染；
- *   预检失败不判死，点击后的错误路径兜底——一切失败显式显示（红线 7）。
+ * - D74 起 TTS 随 core 常驻、不再有组件开关 ⇒ 按钮恒渲染；服务不可用时点击后的
+ *   显式错误路径兜底——一切失败显式显示（红线 7）。
  *
- * 配置只有一份（tts row 的 ttsChain，红线 8）：本文件零配置。播放面纯 Web Audio，
+ * 配置只有一份（core 的 ttsChain，红线 8）：本文件零配置。播放面纯 Web Audio，
  * 无权限 / 无 secure context 依赖，手机浏览器同样生效（设计稿 §4 远程可达性纪律）。
  */
 import { cleanForSpeech, splitSpeechChunks } from '/pet/v1/client/speech-text.mjs'

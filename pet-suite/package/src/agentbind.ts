@@ -16,7 +16,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { composeToolAllowlist, intersectKnownTools, resolveEntry, type EntryId } from './model.js'
+import { composeToolAllowlist, intersectKnownTools, isVisionEntry, resolveEntry, type EntryId, type ModelBinding } from './model.js'
 import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
 import type { PetStore } from './store.js'
@@ -31,6 +31,8 @@ export interface AgentBindDeps {
   /** D20 链首默认（chatChain[0]）：档未绑模型时回退，避免会话残留上档记录模型。
    *  D49：链环不再带推理等级（按通道配），档级绑定仍可带。 */
   chainDefault?(): { provider: string; model: string } | undefined
+  /** D83：视觉入口（pet-shot / pet-screen）的独立模型；空 = 跟随档绑定/链首。 */
+  visionModel?(): ModelBinding | undefined
   /** §9.4 通道默认矩阵（D62；config.channelDefaults，热更新随 revision 走）。 */
   channelDefaults(): Record<string, import('./config.js').ChannelKnobs | undefined>
   /** M1.5 记忆注入面（§10.1）：persona 区【记忆】段读这里；缺失 = 不注入。
@@ -222,7 +224,9 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
   const knobs = knobState.knobs
 
   // 2. 模型绑定（D20）：档绑定 > 链首默认；select 写会话级持久投影，下一轮生效
-  const target = slot.chatModel ?? deps.chainDefault?.()
+  //    D83：视觉入口优先用设置页的视觉模型（截图提问 / 看看屏幕 / 主动识屏）。
+  const vision = isVisionEntry(entry) ? deps.visionModel?.() : undefined
+  const target = vision ?? slot.chatModel ?? deps.chainDefault?.()
   try {
     if (target) {
       const selection = { provider: target.provider, model: target.model }
@@ -236,7 +240,7 @@ function applyModelAndTools(agent: PetAgentLike, sessionId: string, deps: AgentB
       deps.log?.(
         'info',
         `[pet-suite] 模型已绑定 ${target.provider}/${target.model}` +
-          `${slot.chatModel ? '（档绑定）' : '（链首回退）'}` +
+          `${vision ? '（视觉模型）' : slot.chatModel ? '（档绑定）' : '（链首回退）'}` +
           `${effort && effort !== 'default' ? `，推理=${effort}（${slotEffort ? '档级' : `通道${knobs?.reasoningSource === 'scope' ? '/scope' : ''}`}）` : ''}` +
           `（session=${sessionId}）`,
       )

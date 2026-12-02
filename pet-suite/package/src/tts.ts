@@ -5,10 +5,14 @@
  * Web 都只调 `/pet/v1/tts`，不再各自维护引擎与凭据；桌宠侧保留本地 TTS 仅作
  * **DSH 不可用时的兜底**（D53）。
  *
- * 协议：`openai-speech` —— OpenAI `/audio/speech` 兼容端点
- * （`POST {baseUrl}/audio/speech` JSON `{model,input,voice,speed,response_format}` →
- * 音频字节）。选它是因为 MiMo / DashScope 兼容面 / 聚合站 / 本地起服务都吃这一种形状；
- * 逐家自研适配不做（D12）。
+ * 协议（D12 / D84）：
+ * - `openai-speech` —— OpenAI `/audio/speech` 兼容端点
+ *   （`POST {baseUrl}/audio/speech` JSON `{model,input,voice,speed,response_format}` →
+ *   音频字节）。MiMo / DashScope 兼容面 / 聚合站 / 本地起服务都吃这一种形状；
+ *   逐家自研适配不做。
+ * - `edge-tts` —— 微软 Edge 在线朗读（免费兜底，零配置）：只用 `voice` + `speed`，
+ *   地址/凭据/模型忽略。WebSocket 协议与 Sec-MS-GEC 交给 MIT 库 `msedge-tts`
+ *   维护，不自研（微软侧指纹/版本频繁变动）。
  *
  * 失败语义（红线 7）：按序降级；全链失败 = 聚合显式错误，绝不静默。
  *
@@ -22,14 +26,17 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import z from '@deepseek-ai/schemastery'
+import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
 
 import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
 import { ringApiKey } from './stt.js'
 
-export const TTS_PROTOCOLS = ['openai-speech'] as const
+export const TTS_PROTOCOLS = ['openai-speech', 'edge-tts'] as const
 export type TtsProtocol = (typeof TTS_PROTOCOLS)[number]
 export const TTS_FORM_HINT = TTS_PROTOCOLS.join(' / ')
+/** D84：edge-tts 缺省音色（环 voice 空或残留 openai 默认音色时用）。 */
+export const DEFAULT_EDGE_VOICE = 'zh-CN-XiaoxiaoNeural'
 
 /** 单次合成的文本上限（字符）：再长由调用方切段。 */
 export const MAX_TTS_CHARS = 600
@@ -42,8 +49,9 @@ export interface TtsRingConfig {
   /** 协议 id：见 TTS_PROTOCOLS。 */
   id: string
   /** 渠道 id（D64）：档级 ttsBinding.channelId 引用这里的值；空 = 回退用协议 id 匹配
-   *  （单协议现状下多环都叫 openai-speech，配了多环就应该显式给每环渠道 id）。 */
+   *  （多环应显式给每环渠道 id）。 */
   channelId?: string
+  /** edge-tts 环忽略地址/凭据/模型（D84）；openai-speech 必填。 */
   baseUrl: string
   apiKey: string
   /** 凭据走宿主环境变量 / DSH 凭据文件（与 STT 同一解析链）：apiKey 为空时生效。 */
@@ -94,6 +102,8 @@ export function cleanTtsSpeed(value: unknown, fallback = 1): number {
 /** 缓存键：只放影响音频内容的东西（地址进键：换服务器后不该命中旧音频）。 */
 export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
   const material = [
+    // D84：协议进键——edge 环忽略地址/模型，两个协议即使地址/音色同名也不能复用音频
+    String(ring.id || 'openai-speech').trim(),
     String(ring.baseUrl || '').trim(),
     String(ring.model || '').trim(),
     String(req.voice || ring.voice || '').trim(),
@@ -127,6 +137,9 @@ export function applyTtsBinding(
 /** 渠道展示名（admin UI 下拉用）：渠道 id · 模型 · 主机。 */
 export function ttsChannelLabel(ring: TtsRingConfig, index: number): string {
   const id = String(ring.channelId ?? '').trim() || ring.id || `环${index + 1}`
+  if (String(ring.id || '').trim() === 'edge-tts') {
+    return `${id} · Edge TTS · ${ring.voice || DEFAULT_EDGE_VOICE}`
+  }
   let host = ''
   try {
     host = new URL(ring.baseUrl).host
@@ -168,14 +181,72 @@ function pruneCache(dir: string, keep = TTS_CACHE_MAX_FILES): void {
   }
 }
 
+// ── D84：edge-tts（微软 Edge 在线朗读，免费兜底） ──────────────────────────
+/** 合成器接缝：测试注入假实现，生产用 msedge-tts（MIT，随库维护 Sec-MS-GEC）。 */
+export type EdgeSynthLike = (voice: string, text: string, speed: number) => Promise<Uint8Array>
+
+/** msedge-tts 把文本原样塞进 SSML——先做 XML 转义，防用户文本破坏/注入 SSML。 */
+export function escapeTtsXml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;')
+}
+
+const edgeSynth: EdgeSynthLike = async (voice, text, speed) => {
+  const client = new MsEdgeTTS({
+    connectionTimeoutMs: TTS_TIMEOUT_MS,
+    synthesisTimeoutMs: TTS_TIMEOUT_MS,
+  })
+  try {
+    await client.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
+    const { audioStream } = client.toStream(escapeTtsXml(text), { rate: speed })
+    const chunks: Buffer[] = []
+    for await (const chunk of audioStream) chunks.push(Buffer.from(chunk as Uint8Array))
+    return new Uint8Array(Buffer.concat(chunks))
+  } finally {
+    // 无论成功/失败都释放 WebSocket（长驻服务里泄漏会拖垮后续合成）
+    client.close()
+  }
+}
+
+/** edge 环：只认 voice + speed；地址/凭据/模型忽略（D84）。 */
+export async function synthesizeEdgeRing(
+  ring: TtsRingConfig,
+  req: TtsRequest,
+  synth: EdgeSynthLike = edgeSynth,
+): Promise<Uint8Array> {
+  const text = cleanTtsText(req.text)
+  if (!text) throw new Error('合成文本为空')
+  const configured = String(req.voice || ring.voice || '').trim()
+  // 从 openai-speech 环切协议时可能残留 alloy——落回默认中文音色，不把无效音色发给微软
+  const voice = !configured || configured === 'alloy' ? DEFAULT_EDGE_VOICE : configured
+  const speed = cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))
+  const bytes = await synth(voice, text, speed)
+  if (!bytes || bytes.byteLength === 0) throw new Error('Edge TTS 未返回音频（空文件）')
+  return bytes
+}
+
+/** 单环执行依赖（测试注入；生产全走默认实现）。 */
+export interface RingDeps {
+  fetch?: TtsFetchLike
+  edge?: EdgeSynthLike
+}
+
 /** 一个环：发请求 → 音频字节。失败抛错（调用方按链降级）。 */
 export async function synthesizeRing(
   ring: TtsRingConfig,
   req: TtsRequest,
   fetchImpl: TtsFetchLike = globalThis.fetch as unknown as TtsFetchLike,
+  deps: Pick<RingDeps, 'edge'> = {},
 ): Promise<Uint8Array> {
   const text = cleanTtsText(req.text)
   if (!text) throw new Error('合成文本为空')
+  if (String(ring.id || 'openai-speech').trim() === 'edge-tts') {
+    return synthesizeEdgeRing(ring, req, deps.edge)
+  }
   const base = String(ring.baseUrl || '').trim().replace(/\/+$/, '')
   if (!base) throw new Error('未配置 API 地址')
   const key = ringApiKey(ring as never)
@@ -206,24 +277,24 @@ export async function synthesizeRing(
 export class TtsChain {
   constructor(private readonly rings: readonly TtsRingConfig[]) {}
 
-  async synthesize(req: TtsRequest, fetchImpl?: TtsFetchLike): Promise<{ bytes: Uint8Array; ring: string }> {
+  async synthesize(req: TtsRequest, fetchImpl?: TtsFetchLike, deps: Pick<RingDeps, 'edge'> = {}): Promise<{ bytes: Uint8Array; ring: string }> {
     const errors: string[] = []
     for (const ring of this.rings) {
       try {
-        const bytes = await synthesizeRing(ring, req, fetchImpl)
+        const bytes = await synthesizeRing(ring, req, fetchImpl, deps)
         return { bytes, ring: ring.id || 'tts' }
       } catch (error) {
         errors.push(`${ring.id || 'tts'}：${error instanceof Error ? error.message : String(error)}`)
       }
     }
     if (errors.length === 0) {
-      throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 模型配置 → 语音合成 里至少加一个供应商')
+      throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里至少加一个供应商')
     }
     throw new Error(`全部合成供应商失败 → ${errors.join('；')}`)
   }
 }
 
-/** tts 组件对外的服务面（core 的 /pet/v1/tts 路由转发到这里）。 */
+/** TTS 服务面（D74 起随 core 常驻，不再是独立组件；/pet/v1/tts 路由转发到这里）。 */
 export interface TtsService {
   /** 合成（命中缓存直接回）。`slotId` 给了就走档级闸门与频次计数（D22）。 */
   synthesize(req: TtsRequest & { slotId?: string }): Promise<TtsResult>
@@ -289,7 +360,7 @@ class TtsServiceImpl implements TtsService {
     if (!text) throw new Error('合成文本为空')
     const rings = this.cfg()
     if (rings.length === 0) {
-      throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 模型配置 → 语音合成 里至少加一个供应商')
+      throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里至少加一个供应商')
     }
     if (req.slotId) {
       const gate = this.gate?.(req.slotId)
@@ -374,8 +445,10 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
     for (const item of chain) {
       if (!item || typeof item !== 'object') continue
       const row = item as Record<string, unknown>
+      const protocol = String(row.id ?? 'openai-speech').trim() || 'openai-speech'
       ttsChain.push({
-        id: String(row.id ?? 'openai-speech').trim() || 'openai-speech',
+        // 未知协议归一为 openai-speech（绝不把畸形 id 静默当 edge 处理）
+        id: (TTS_PROTOCOLS as readonly string[]).includes(protocol) ? protocol : 'openai-speech',
         channelId: String(row.channelId ?? '').trim(),
         baseUrl: String(row.baseUrl ?? '').trim(),
         apiKey: String(row.apiKey ?? '').trim(),
@@ -417,6 +490,6 @@ export function installTts(
   const rings = cfgGetter().ttsChain.length
   ctx.logger?.info?.(
     `[pet-suite:tts] 语音合成已就绪（${rings} 个供应商）` +
-      (rings === 0 ? ' —— 设置 → 鲸鱼娘 → 模型配置 → 语音合成 里添加供应商' : ''),
+      (rings === 0 ? ' —— 设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里添加供应商' : ''),
   )
 }

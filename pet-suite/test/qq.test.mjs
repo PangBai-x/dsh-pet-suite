@@ -188,7 +188,8 @@ test('turn/end reason=error → 显式「生成失败」回复，不静默', asy
   await waitFor(() => prompts.length === 1)
   driveGeneration(hub, 'sess-1', 'pet-qq-1002', { text: '', reason: 'error' })
   await waitFor(() => sent().length > 0)
-  assert.match(sent()[0].params.message, /^生成失败：回合结束（reason=error）$/)
+  // D81：回合失败改走显式 error 帧（带宿主 message/code），文案不再只是 reason
+  assert.match(sent()[0].params.message, /^生成失败：回合失败（宿主未给出原因）$/)
   assert.equal(impl.status().counters.failed, 1)
   assert.equal(impl.status().counters.replied, 0)
 })

@@ -350,3 +350,17 @@ test('聊天配置（D79）：记忆蒸馏 / 档与入口 并入，顶部导航�
   const ids = [...top.matchAll(/id: '([a-z]+)',/g)].map((m) => m[1])
   assert.deepEqual(ids, ['core', 'chat', 'qq', 'live', 'components', 'pet'], `顶层页签实际 = ${ids.join(',')}`)
 })
+
+/* ---------------------------------------------------------------- D83/D84 配置面 */
+
+test('视觉模型（D83）：聊天配置里可单独选 provider + model，可清空跟随聊天链', () => {
+  assert.match(source, /视觉模型（截图提问 \/ 看看屏幕 \/ 主动识屏）/, '视觉模型卡标题')
+  assert.match(source, /path: \['visionModel'\]/, '视觉模型随聊天配置一起保存')
+  assert.match(source, /清空（跟随聊天模型）/, '清空按钮 = 跟随聊天链')
+})
+
+test('TTS edge-tts（D84）：协议下拉两项，edge 环只留音色/语速', () => {
+  assert.match(source, /id: 'edge-tts', label: 'Edge TTS/, '协议下拉含 Edge TTS')
+  assert.match(source, /ring\.id === 'edge-tts' && ring\.voice/, 'edge 环只填音色也允许保存')
+  assert.match(source, /protocol\.id !== 'edge-tts'[\s\S]*?凭据名/, 'edge 环隐藏凭据字段')
+})

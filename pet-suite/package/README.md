@@ -1,9 +1,11 @@
 # dsh-pet-suite（core row，M1）
 
 鲸鱼娘 × DSH 多通道组合包。本包 M1 交付 **core row**（根行）：会话映射、人格档（D22）、
-档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**tts 子行已落地（M4 / D53）**：
-`openai-speech` 协议、`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3`
-内容哈希缓存、档级 D22 闸门。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（D79 起六个页签：
+档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**TTS 服务随 core 常驻
+（M4 / D53，D74 归并）**：`openai-speech` + `edge-tts`（D84，免费兜底）两种协议、
+`ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3` 内容哈希缓存、
+档级 D22 闸门。视觉模型（D83）在 设置 → 鲸鱼娘 → 聊天配置 · 聊天模型 单独配置，
+`pet-shot` / `pet-screen` 两个识图入口优先使用。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（D79 起六个页签：
 必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·档与入口〕/ 聊天软件·QQ / 直播·BiliBili /
 可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
@@ -64,7 +66,7 @@ live row 已落地（D66 插件半 + D67/D69 桌宠半表达侧与呈现面收�
 profile patch 的 user 段，经 `loader/volatile-update` 热更新（不重挂 fiber、不重启），
 `/pet/v1/health.revision` 可观察 +1。
 
-**STT 配置（2026-11-25，D43；D77 起唯一入口 = 设置 → 鲸鱼娘 → 模型配置 → 语音识别）**：每个环 =
+**STT 配置（2026-11-25，D43；D77 起唯一入口 = 设置 → 鲸鱼娘 → 聊天配置 → 语音识别（D79 页签改名））**：每个环 =
 **API 地址输入框 + 协议下拉** + 模型 id + 凭据名（或明文 Key），链可增删/上下移。协议：
 `openai-chat`（OpenAI 兼容 `/chat/completions`；Qwen 兼容面也用这一项 + compatible-mode 地址）、
 `dashscope-multimodal`（DashScope `/services/aigc/multimodal-generation/generation`，

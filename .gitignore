@@ -20,8 +20,9 @@ refs/
 *.log
 logs/
 
-# 助手工作目录（计划/草稿，不入库）
+# 助手工作目录（计划/草稿/会话记忆，不入库）
 .zcode/
+.workbuddy-ai/
 
 # 系统杂项
 Thumbs.db

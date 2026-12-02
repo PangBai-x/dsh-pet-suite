@@ -26,6 +26,14 @@ export interface WorkspaceControllerLike {
 export interface SessionControllerLike {
   create(request: { workspaceId?: string; cwd?: string; agentPreset?: string }): Promise<{ sessionId: string }>
   rename(request: { sessionId: string; title: string }): Promise<{ title?: string }>
+  /** D81：会话级模型选择（宿主 `session/selectModel`）——创建后立即落，第一轮
+   *  就用档/链首模型。与 agent.model.select 不同：后者要到下一轮才生效。 */
+  selectModel?(request: {
+    sessionId: string
+    provider: string
+    model: string
+    reasoningEffort?: string
+  }): Promise<unknown>
   resolveAgent?(request: { sessionId: string }): Promise<unknown>
   /** 入队一条用户消息（duet 实测形状）：requestId 持久化在 inbox 输入上，
    *  以 source.rpcId 出现在 user/message 事件；返回入队回执（非回合结果）。

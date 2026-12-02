@@ -591,19 +591,22 @@ window.__ModuleLoader__.load({
       // 供应商/凭据/音色配置搬到 DSH 这里（红线 8）；桌宠只保留本地兜底。
       const TTS_PROTOCOLS = [
         { id: 'openai-speech', label: 'OpenAI 兼容（/audio/speech）', base: 'https://api.openai.com/v1', model: 'tts-1', voice: 'alloy' },
+        // D84：微软 Edge 在线朗读（免费兜底）——零配置，只需音色名
+        { id: 'edge-tts', label: 'Edge TTS（微软在线朗读 · 免费）', base: '', model: '', voice: 'zh-CN-XiaoxiaoNeural' },
       ]
       const EMPTY_TTS_RING = { id: 'openai-speech', baseUrl: '', model: 'tts-1', voice: 'alloy', speed: 1, apiKeyEnv: '', apiKey: '' }
 
       function normalizeTtsRing(ring) {
         const protocol = TTS_PROTOCOLS.find((p) => p.id === (ring?.id || 'openai-speech')) || TTS_PROTOCOLS[0]
+        const isEdge = protocol.id === 'edge-tts'
         return {
           id: protocol.id,
-          baseUrl: String(ring?.baseUrl ?? protocol.base ?? ''),
-          model: String(ring?.model ?? protocol.model ?? ''),
+          baseUrl: isEdge ? '' : String(ring?.baseUrl ?? protocol.base ?? ''),
+          model: isEdge ? '' : String(ring?.model ?? protocol.model ?? ''),
           voice: String(ring?.voice ?? protocol.voice ?? ''),
           speed: Number(ring?.speed ?? 1) || 1,
-          apiKeyEnv: String(ring?.apiKeyEnv ?? ''),
-          apiKey: String(ring?.apiKey ?? ''),
+          apiKeyEnv: isEdge ? '' : String(ring?.apiKeyEnv ?? ''),
+          apiKey: isEdge ? '' : String(ring?.apiKey ?? ''),
         }
       }
 
@@ -614,7 +617,7 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         if (view === 'summary') {
-          return h('span', null, '语音合成：供应商链（OpenAI 兼容 /audio/speech），按顺序兜底；桌宠/QQ/Web 共用这一份配置')
+          return h('span', null, '语音合成：供应商链（OpenAI 兼容 /audio/speech · Edge TTS 免费兜底），按顺序兜底；桌宠/QQ/Web 共用这一份配置')
         }
         const rings = draft ?? saved.map(normalizeTtsRing)
         const writable = Boolean(snapshot?.writable) && !saving
@@ -654,7 +657,8 @@ window.__ModuleLoader__.load({
                 apiKey: String(ring.apiKey || '').trim(),
               }
             })
-            .filter((ring) => ring.baseUrl || ring.model)
+            // D84：edge 环只填了音色也要保存（它不需要地址/模型）
+            .filter((ring) => ring.baseUrl || ring.model || (ring.id === 'edge-tts' && ring.voice))
           setSaving(true)
           setStatus('保存中…')
           try {
@@ -692,33 +696,45 @@ window.__ModuleLoader__.load({
             style: inputStyle,
             onChange: (e) => {
               const next = TTS_PROTOCOLS.find((p) => p.id === e.currentTarget.value) || TTS_PROTOCOLS[0]
+              const edge = next.id === 'edge-tts'
               update(index, {
                 id: next.id,
-                baseUrl: ring.baseUrl || next.base || '',
-                model: ring.model || next.model || '',
-                voice: ring.voice || next.voice || '',
+                // edge 不需要地址/凭据/模型；切回 openai 时也不继承 edge 的空值以外的残留
+                baseUrl: edge ? '' : (ring.baseUrl || next.base || ''),
+                model: edge ? '' : (ring.model || next.model || ''),
+                voice: edge ? (protocol.id === 'edge-tts' ? ring.voice : next.voice) : (ring.voice || next.voice || ''),
+                apiKey: edge ? '' : ring.apiKey,
+                apiKeyEnv: edge ? '' : ring.apiKeyEnv,
               })
             },
           }, TTS_PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label))),
-          h('label', { style: labelStyle }, 'API 地址（不含 /audio/speech）'),
-          h('input', { type: 'text', value: ring.baseUrl, placeholder: protocol.base, style: inputStyle, onChange: (e) => update(index, { baseUrl: e.currentTarget.value }) }),
+          protocol.id === 'edge-tts'
+            ? h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '微软 Edge 在线朗读：免费、无需密钥；地址/模型/凭据这一环自动忽略。放在链尾做兜底最合适。')
+            : h('label', { style: labelStyle }, 'API 地址（不含 /audio/speech）'),
+          protocol.id !== 'edge-tts'
+            ? h('input', { type: 'text', value: ring.baseUrl, placeholder: protocol.base, style: inputStyle, onChange: (e) => update(index, { baseUrl: e.currentTarget.value }) })
+            : null,
           h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('label', { style: labelStyle }, '模型'),
-              h('input', { type: 'text', value: ring.model, placeholder: protocol.model, style: inputStyle, onChange: (e) => update(index, { model: e.currentTarget.value }) })),
+            protocol.id !== 'edge-tts'
+              ? h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: labelStyle }, '模型'),
+                h('input', { type: 'text', value: ring.model, placeholder: protocol.model, style: inputStyle, onChange: (e) => update(index, { model: e.currentTarget.value }) }))
+              : null,
             h('div', { style: { flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 4 } },
               h('label', { style: labelStyle }, '默认音色'),
               h('input', { type: 'text', value: ring.voice, placeholder: protocol.voice, style: inputStyle, onChange: (e) => update(index, { voice: e.currentTarget.value }) })),
             h('div', { style: { flex: '0 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
               h('label', { style: labelStyle }, '语速'),
               h('input', { type: 'number', min: 0.5, max: 2, step: 0.05, value: ring.speed, style: inputStyle, onChange: (e) => update(index, { speed: Number(e.currentTarget.value) }) }))),
-          h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
-            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('label', { style: labelStyle }, '凭据名（DSH 凭据文件 / 环境变量）'),
-              h('input', { type: 'text', value: ring.apiKeyEnv, placeholder: '如 OPENAI_API_KEY', style: inputStyle, onChange: (e) => update(index, { apiKeyEnv: e.currentTarget.value }) })),
-            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('label', { style: labelStyle }, '凭据（明文，可留空）'),
-              h('input', { type: 'password', value: ring.apiKey, style: inputStyle, onChange: (e) => update(index, { apiKey: e.currentTarget.value }) }))),
+          protocol.id !== 'edge-tts'
+            ? h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: labelStyle }, '凭据名（DSH 凭据文件 / 环境变量）'),
+                h('input', { type: 'text', value: ring.apiKeyEnv, placeholder: '如 OPENAI_API_KEY', style: inputStyle, onChange: (e) => update(index, { apiKeyEnv: e.currentTarget.value }) })),
+              h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: labelStyle }, '凭据（明文，可留空）'),
+                h('input', { type: 'password', value: ring.apiKey, style: inputStyle, onChange: (e) => update(index, { apiKey: e.currentTarget.value }) })))
+            : null,
           )
         })
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
@@ -1001,7 +1017,7 @@ window.__ModuleLoader__.load({
             '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。'
             + '群内默认仅 @ 触发；主人（管理员 QQ）不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。'
             + '语音：收到的语音消息经 silk 解码走「语音识别」链转写（群语音限频防成本攻击）；'
-            + '回复可合成语音（需「包含的组件」开启 tts 且语音合成链已配置，ffmpeg 用于 silk 转码）——'
+            + '回复可合成语音（TTS 随 core 常驻，配置「聊天配置 → 语音合成」供应商链即可，ffmpeg 用于 silk 转码）——'
             + '任何语音失败都会自动降级补发文本，绝不静默（红线 7）。'),
           h(QqStatusCard, { data: qqStatusData, error: qqStatusError }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -1195,7 +1211,7 @@ window.__ModuleLoader__.load({
         if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '直播状态读取中…')
         if (state.status === 'error') {
           const hint = state.code === 'live-component-disabled'
-            ? '（到 Plugins → dsh-pet-suite → 包含的组件 开启 live 后可用）'
+            ? '（到 Plugins → dsh-pet-suite → 包含的组件 开启 bilibili 后可用）'
             : ''
           return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } },
             `直播状态读取失败：${state.message}${state.code ? `（${state.code}）` : ''}${hint}`)
@@ -1624,6 +1640,10 @@ window.__ModuleLoader__.load({
         const base = draft ?? {
           chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
           channelDefaults: value.channelDefaults && typeof value.channelDefaults === 'object' ? value.channelDefaults : {},
+          // D83：视觉模型（截图提问 / 看看屏幕 / 主动识屏）；空 = 跟随聊天链
+          visionModel: value.visionModel && typeof value.visionModel === 'object'
+            ? { provider: String(value.visionModel.provider || ''), model: String(value.visionModel.model || '') }
+            : { provider: '', model: '' },
         }
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
         const save = async () => {
@@ -1638,8 +1658,18 @@ window.__ModuleLoader__.load({
               .map((item) => ({ provider: String(item.provider || '').trim(), model: String(item.model || '').trim() }))
               .filter((item) => item.provider && item.model)
               .filter((item) => providers.length === 0 || known.has(item.provider))
+            // D83：视觉模型——provider/model 任一为空 = 清空（跟随聊天链）；
+            // 目录可用时同样剔除不在目录里的供应商（与 chatChain 同口径）。
+            const visionRaw = base.visionModel || {}
+            const visionProvider = String(visionRaw.provider || '').trim()
+            const visionModelId = String(visionRaw.model || '').trim()
+            const visionClean = visionProvider && visionModelId
+              && (providers.length === 0 || known.has(visionProvider))
+              ? { provider: visionProvider, model: visionModelId }
+              : { provider: '', model: '' }
             const ops = [
               { op: 'set', path: ['chatChain'], value: clean },
+              { op: 'set', path: ['visionModel'], value: visionClean },
               { op: 'set', path: ['channelDefaults'], value: base.channelDefaults },
             ]
             const ok = await mutate(ops, snapshot?.revision)
@@ -1657,6 +1687,12 @@ window.__ModuleLoader__.load({
             .map((item) => String(item.provider || '').trim())
             .filter((id) => id && !providers.some((provider) => provider.id === id)))]
         const source = base.chatChain
+        // D83：视觉模型（截图提问 / 看看屏幕 / 主动识屏）——同一份 DSH 模型目录
+        const vision = base.visionModel || { provider: '', model: '' }
+        const visionProviderInfo = providerOf(vision.provider)
+        const visionModels = (visionProviderInfo?.models || [])
+        const visionModelKnown = visionModels.some((model) => model.id === vision.model)
+        const visionUnknown = Boolean(vision.provider) && providers.length > 0 && !visionProviderInfo
         const chain = source.map((item, index) => {
           const entry = providerOf(item.provider)
           const models = entry?.models || []
@@ -1775,11 +1811,63 @@ window.__ModuleLoader__.load({
                 })
               },
             }, '＋ 添加供应商')),
+          // D83：视觉模型独立配置（截图提问 / 看看屏幕 / 主动识屏 三个入口共用）
+          h('div', {
+            style: {
+              border: '1px solid var(--border, rgba(127,127,127,.35))',
+              borderRadius: 10, padding: 12, display: 'flex', flexDirection: 'column', gap: 10,
+            },
+          },
+          h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+            h('strong', { style: { fontSize: 13 } }, '视觉模型（截图提问 / 看看屏幕 / 主动识屏）'),
+            h('span', { style: { flex: 1 } }),
+            h('button', {
+              type: 'button', style: buttonStyle,
+              disabled: !writable || (!vision.provider && !vision.model),
+              onClick: () => patch({ visionModel: { provider: '', model: '' } }),
+              title: '清空后视觉入口跟随聊天链',
+            }, '清空（跟随聊天模型）')),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '供应商'),
+            providers.length > 0
+              ? h('select', {
+                style: inputStyle, value: vision.provider, disabled: !writable,
+                onChange: (event) => { patch({ visionModel: { provider: event.target.value, model: '' } }) },
+              }, [
+                h('option', { key: '__empty', value: '', style: optionStyle }, '（跟随聊天模型）'),
+                ...(visionProviderInfo || !vision.provider ? [] : [h('option', { key: '__current', value: vision.provider, style: optionStyle },
+                  `${vision.provider}（不在 DSH 目录里）`)]),
+                ...providers.map((provider) => h('option', { key: provider.id, value: provider.id, style: optionStyle },
+                  provider.name && provider.name !== provider.id ? `${provider.name}（${provider.id}）` : provider.id)),
+              ])
+              : textInput(vision.provider, (v) => patch({ visionModel: { ...vision, provider: v } }), { placeholder: 'provider', disabled: !writable })),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '模型'),
+            visionModels.length > 0
+              ? h('select', {
+                style: inputStyle, value: vision.model, disabled: !writable,
+                onChange: (event) => { patch({ visionModel: { ...vision, model: event.target.value } }) },
+              }, [
+                h('option', { key: '__empty', value: '', style: optionStyle }, '（请选择视觉模型）'),
+                ...(visionModelKnown || !vision.model ? [] : [h('option', { key: '__current', value: vision.model, style: optionStyle },
+                  `${vision.model}（不在目录里）`)]),
+                ...visionModels.map((model) => h('option', { key: model.id, value: model.id, style: optionStyle },
+                  model.name && model.name !== model.id ? `${model.name}（${model.id}）` : model.id)),
+              ])
+              : textInput(vision.model, (v) => patch({ visionModel: { ...vision, model: v } }), { placeholder: '视觉模型 id', disabled: !writable })),
+          h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+            vision.provider || vision.model
+              ? '视觉入口使用这个模型；聊天入口不受影响（设置立即生效，下一次识图即用）。'
+              : '当前跟随聊天链（档绑定 > 链首）。给识图单独配一个模型可避开长会话的图片上限。'),
+          visionUnknown
+            ? h('span', { style: { fontSize: 12, color: 'var(--destructive, #d9534f)' } },
+              `视觉供应商「${vision.provider}」不在 DSH 目录里，保存时会被清空。`)
+            : null),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             h('span', { style: labelStyle }, '通道默认（联网搜索 / 推理等级）'),
             channels),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存模型配置'),
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存聊天配置'),
             status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
           !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
       }
@@ -2429,7 +2517,7 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860 } },
           h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、TTS、QQ、直播是可选组件（默认未启用，在插件页开启）。'),
+            '会话 / 人格 / 记忆由 core 必备组件提供；桌宠、QQ、BiliBili 是可选组件（默认未启用，在插件页开启）；TTS 随 core 常驻。'),
           // 顶部按钮导航（2026-11-26 用户口径）：点哪个按钮，下面就是哪一块配置。
           h('div', {
             role: 'tablist',

@@ -10,7 +10,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
 import { canonicalSttProtocol } from './stt.js'
 import type { DistillConfig } from './distill.js'
-import type { TtsRingConfig } from './tts.js'
+import { TTS_FORM_HINT, type TtsRingConfig } from './tts.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
@@ -45,6 +45,10 @@ export interface CoreConfig {
    *  D49（2026-11-26）：环级不再设推理等级——推理等级按通道配（channelDefaults），
    *  地址/协议/密钥归 DSH「设置 → 模型」。 */
   chatChain: ModelBinding[]
+  /** D83：视觉模型（截图提问 / 看看屏幕 / 主动识屏）。从 DSH llm 目录选
+   *  provider + model；空/缺省 = 视觉入口跟随聊天链（档绑定 > 链首）。
+   *  地址/协议/密钥仍在 DSH 设置 → 模型（D49 同口径）。 */
+  visionModel?: ModelBinding
   /** D20：STT 供应商链（有序，不随档）。2026-11-25 起协议与地址全部可配：
    *  openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions；
    *  apiKey 是凭据，明文存插件配置（与 chatChain 同信任边界）。 */
@@ -77,6 +81,15 @@ export const ConfigSchema = z.object({
       }),
     )
     .default([])
+    .volatile(),
+  // D83：视觉模型（空 provider/model = 跟随聊天链）。与 chatChain 同为 volatile，
+  // 保存即热更新；桌面识图系统跟随这一份（桌宠设置不再提供视觉模型配置）。
+  visionModel: z
+    .object({
+      provider: z.string().default('').description('视觉模型供应商（DSH 设置 → 模型 里已配的那些）'),
+      model: z.string().default('').description('视觉模型 id；留空 = 跟随聊天链'),
+    })
+    .default({ provider: '', model: '' })
     .volatile(),
   sttChain: z
     .array(
@@ -119,7 +132,7 @@ export const ConfigSchema = z.object({
     .array(
       // D74：TTS 供应商链（自 tts row 归并进 core config；环形状与 TtsRingConfig 同源）
       z.object({
-        id: z.string().default('openai-speech').description('合成协议：openai-speech'),
+        id: z.string().default('openai-speech').description(`合成协议：${TTS_FORM_HINT}`),
         channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
         apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
@@ -150,11 +163,15 @@ export function normalizeConfig(raw: unknown): CoreConfig {
   const agentPreset = valueOf<unknown>(cfg.agentPreset)
   const toolWhitelist = valueOf<unknown>(cfg.toolWhitelist)
   const chatChain = valueOf<unknown>(cfg.chatChain)
+  const visionModelRaw = valueOf<unknown>(cfg.visionModel)
   const sttChain = valueOf<unknown>(cfg.sttChain)
   const channelDefaults = valueOf<unknown>(cfg.channelDefaults)
   const distillRaw = valueOf<unknown>(cfg.distill)
   const distillObj = (distillRaw && typeof distillRaw === 'object' ? distillRaw : {}) as Record<string, unknown>
   const localToken = valueOf<unknown>(cfg.localToken)
+  const visionObj = (visionModelRaw && typeof visionModelRaw === 'object' ? visionModelRaw : {}) as Record<string, unknown>
+  const visionProvider = typeof visionObj.provider === 'string' ? visionObj.provider.trim() : ''
+  const visionModelId = typeof visionObj.model === 'string' ? visionObj.model.trim() : ''
   return {
     workspacePath: typeof workspacePath === 'string' ? workspacePath : '',
     agentPreset: typeof agentPreset === 'string' ? agentPreset : '',
@@ -168,6 +185,8 @@ export function normalizeConfig(raw: unknown): CoreConfig {
           // D49：环级 reasoningEffort 已废弃——存量配置里的该字段直接忽略（不迁移）
           .map((c) => ({ provider: c.provider!, model: c.model! }))
       : [],
+    // D83：视觉模型——provider/model 任一为空 = 未配置（视觉入口跟随聊天链）
+    visionModel: visionProvider && visionModelId ? { provider: visionProvider, model: visionModelId } : undefined,
     // sttChain：M3.3 新形状 = 环对象；M1 占位遗留的字符串环当未配置处理（无环参数不可用）
     sttChain: Array.isArray(sttChain)
       ? (sttChain as unknown[])

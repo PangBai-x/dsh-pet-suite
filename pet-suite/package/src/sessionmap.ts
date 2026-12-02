@@ -6,7 +6,7 @@
  * 绝不自动建档（零运行期建档路径）。
  */
 
-import { resolveEntry, sessionMapKey, type EntryId } from './model.js'
+import { isVisionEntry, resolveEntry, sessionMapKey, type EntryId, type ModelBinding } from './model.js'
 import type { PetStore } from './store.js'
 import type { SessionControllerLike, WorkspaceControllerLike } from './hostservices.js'
 
@@ -16,6 +16,11 @@ export class SlotNotConfiguredError extends Error {
     super(message)
     this.name = 'SlotNotConfiguredError'
   }
+}
+
+/** (入口, 档) 会话的规范标题：创建时写入 DSH 的同一串（D80）。 */
+export function sessionTitleFor(entry: EntryId, slotName: string): string {
+  return `鲸鱼娘｜${slotName}｜${entryLabel(entry)}`
 }
 
 export class SessionMapError extends Error {
@@ -52,6 +57,13 @@ export interface SessionMapDeps {
   workspacePath: () => string
   /** §9.1 agent preset 名（能力面）；空 = 部署默认 preset。 */
   agentPreset: () => string
+  /** D81：档未绑模型时的链首默认（chatChain[0]）。会话级 selectModel 用它，
+   *  否则第一轮会落到宿主部署默认路由（未配密钥即 MISSING_CREDENTIAL）。 */
+  modelDefault?: () => { provider: string; model: string } | undefined
+  /** D83：视觉入口（pet-shot / pet-screen）的独立模型；空 = 跟随档绑定/链首。 */
+  visionModel?: () => ModelBinding | undefined
+  /** D81：显式日志（红线 7；模型落失败不阻塞会话，但必须留痕）。 */
+  log?: (level: 'info' | 'warn', message: string) => void
   now(): number
 }
 
@@ -63,29 +75,109 @@ export class SessionMap {
 
   /**
    * 取（或建）该 (入口, 档) 对的持久会话。绑定记录里的 cardId 同步进映射记录
-   * （存档语义：切回该档恢复该入口上次用的卡）。
+   * （存档语义：切回该档恢复该入口上次用的卡）。D80：回传会话标题（映射记录
+   * 里的已知值，缺省按规范标题现算）——实时投影由 API 层按需读取，避免
+   * QQ/直播等高频 resolve 每次多打一轮宿主。
    */
-  async resolve(entry: EntryId): Promise<{ sessionId: string; created: boolean }> {
+  async resolve(entry: EntryId): Promise<{ sessionId: string; created: boolean; title: string }> {
     const resolved = resolveEntry(entry, this.store.get())
     if (!resolved.ok) throw new SlotNotConfiguredError(resolved.message)
     const key = sessionMapKey(entry, resolved.slot.id)
     const existing = this.store.sessionRecord(key)
     const currentCard = resolved.card.id
+    const canonical = sessionTitleFor(entry, resolved.slot.name)
     if (existing) {
-      if (existing.cardId !== currentCard) {
+      const title = (existing.title ?? '').trim() || canonical
+      if (existing.cardId !== currentCard || existing.title !== title) {
         this.store.mutate((d) => {
-          d.sessionMap[key] = { ...existing, cardId: currentCard }
+          d.sessionMap[key] = { ...existing, cardId: currentCard, title }
         })
       }
-      return { sessionId: existing.sessionId, created: false }
+      // D81：老会话（D81 前创建）首次解析补一次会话级模型——否则第一轮仍是
+      // 宿主部署默认路由（未配密钥 = MISSING_CREDENTIAL，用户看到「发送失败」）。
+      if (existing.modelApplied !== true) await this.ensureModel(existing.sessionId, resolved.slot, entry)
+      return { sessionId: existing.sessionId, created: false, title }
     }
     const sessionId = await this.createSession()
     this.store.mutate((d) => {
-      d.sessionMap[key] = { sessionId, createdAt: this.deps.now(), cardId: currentCard }
+      d.sessionMap[key] = { sessionId, createdAt: this.deps.now(), cardId: currentCard, title: canonical }
     })
     // 新会话打标题（失败不影响映射；自动标题可能稍后覆盖，属宿主行为）
     await this.titleSession(sessionId, entry, resolved.slot.name)
-    return { sessionId, created: true }
+    // D81：会话级模型在第一条 prompt 之前落好（档绑定 > 链首默认）。
+    // D83：视觉入口优先用 core config 的 visionModel。
+    await this.ensureModel(sessionId, resolved.slot, entry)
+    return { sessionId, created: true, title: canonical }
+  }
+
+  /** D81：按 sessionId 回写 modelApplied（不依赖调用时知道 map key）。 */
+  private markModelApplied(sessionId: string): void {
+    this.store.mutate((d) => {
+      for (const [key, rec] of Object.entries(d.sessionMap)) {
+        if (rec.sessionId === sessionId) d.sessionMap[key] = { ...rec, modelApplied: true }
+      }
+    })
+  }
+
+  /** D81：把「会话级模型」的落点抽成可等待版本（创建路径要等它先于首轮）。
+   *  D83：视觉入口（pet-shot / pet-screen）优先落设置页的视觉模型，其余不变。 */
+  private async ensureModel(
+    sessionId: string,
+    slot: { chatModel?: ModelBinding },
+    entry: EntryId,
+  ): Promise<void> {
+    const vision = isVisionEntry(entry) ? this.deps.visionModel?.() : undefined
+    const target = vision ?? slot.chatModel ?? this.deps.modelDefault?.()
+    if (!target) return
+    const selectModel = this.deps.sessionController.selectModel
+    if (typeof selectModel !== 'function') {
+      this.deps.log?.('warn', '[pet-suite] 宿主无 session/selectModel：会话模型未落，第一轮用宿主默认模型')
+      return
+    }
+    try {
+      await selectModel.call(this.deps.sessionController, {
+        sessionId,
+        provider: target.provider,
+        model: target.model,
+      })
+      this.markModelApplied(sessionId)
+      this.deps.log?.('info', `[pet-suite] 会话模型已落 ${target.provider}/${target.model}（session=${sessionId}）`)
+    } catch (error) {
+      this.deps.log?.(
+        'warn',
+        `[pet-suite] 会话模型落失败（第一轮可能用宿主默认模型）：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
+  }
+
+  /**
+   * 读 DSH 会话标题的实时投影（D80）：`sessionController.list()` 摘要行的
+   * `projections.values.title` 与 DSH 界面显示的同一串（含用户在 DSH 里改名）。
+   * 宿主不提供 list / 投影缺失 / 读失败 → undefined，调用方回退规范标题。
+   */
+  async liveTitle(sessionId: string): Promise<string | undefined> {
+    const list = this.deps.sessionController.list
+    if (typeof list !== 'function') return undefined
+    try {
+      // 绑定宿主服务对象调用（方法可能依赖 this；拆出引用会丢上下文）
+      const result = await list.call(this.deps.sessionController, {}, undefined)
+      const items = Array.isArray(result?.items) ? result.items : []
+      for (const item of items) {
+        if (!item || typeof item !== 'object') continue
+        const row = item as {
+          sessionId?: unknown
+          projections?: { values?: { title?: unknown } }
+        }
+        if (row.sessionId !== sessionId) continue
+        const title = typeof row.projections?.values?.title === 'string'
+          ? row.projections.values.title.trim()
+          : ''
+        return title || undefined
+      }
+    } catch {
+      /* 标题只是展示面：投影读失败回退规范标题（非致命，不阻塞会话解析） */
+    }
+    return undefined
   }
 
   private async createSession(): Promise<string> {
@@ -131,7 +223,7 @@ export class SessionMap {
     try {
       await this.deps.sessionController.rename({
         sessionId,
-        title: `鲸鱼娘｜${slotName}｜${entryLabel(entry)}`,
+        title: sessionTitleFor(entry, slotName),
       })
     } catch {
       /* 标题失败不影响功能（红线 7：非致命路径不静默吞 —— 记日志由调用方处理） */

@@ -202,7 +202,7 @@ test('TurnGate: tool/result → tool{phase:result,isError}', () => {
 })
 
 test('TurnGate: turn/end 匹配 → done + settled；reason 映射', () => {
-  for (const [kind, expect] of [['completed', 'completed'], ['aborted', 'aborted'], ['error', 'error'], ['weird', 'unknown']]) {
+  for (const [kind, expect] of [['completed', 'completed'], ['aborted', 'aborted'], ['weird', 'unknown']]) {
     const gate = new TurnGate('s1', 'pet-m-1')
     gate.feedSessionEvent({ type: 'user/message', data: { source: { rpcId: 'pet-m-1' } } })
     gate.claim(7)
@@ -210,6 +210,26 @@ test('TurnGate: turn/end 匹配 → done + settled；reason 映射', () => {
     assert.deepEqual(emits, [{ event: 'done', data: { reason: expect, turn: 7 } }])
     assert.equal(gate.state, 'settled')
   }
+})
+
+test('TurnGate: turn/end error → 显式 error 事件（带宿主 message/code，红线 7）', () => {
+  const gate = new TurnGate('s1', 'pet-m-1')
+  gate.feedSessionEvent({ type: 'user/message', data: { source: { rpcId: 'pet-m-1' } } })
+  gate.claim(7)
+  const emits = gate.feedSessionEvent({
+    type: 'turn/end',
+    data: { turn: 7, reason: { kind: 'error', error: { code: 'PI_AI_ERROR', message: '服务繁忙，稍后再试' } } },
+  })
+  assert.deepEqual(emits, [{ event: 'error', data: { code: 'PI_AI_ERROR', message: '服务繁忙，稍后再试' } }])
+  assert.equal(gate.state, 'settled')
+  // 宿主没给 message/code 也要有兜底文案（不静默）
+  const gate2 = new TurnGate('s2', 'pet-m-2')
+  gate2.feedSessionEvent({ type: 'user/message', data: { source: { rpcId: 'pet-m-2' } } })
+  gate2.claim(1)
+  const bare = gate2.feedSessionEvent({ type: 'turn/end', data: { turn: 1, reason: { kind: 'error' } } })
+  assert.equal(bare[0].event, 'error')
+  assert.equal(bare[0].data.code, 'turn-error')
+  assert.match(bare[0].data.message, /回合失败/)
 })
 
 test('TurnGate: turn/end 不匹配 / 未认领时忽略', () => {
