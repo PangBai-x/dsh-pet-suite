@@ -1918,3 +1918,89 @@ provider（`openai-main` → `https://api.deepseek.com`），而 whale.8/D45 已
 ④ **文档快照化（本次会话主要交付，控 token）**：AGENTS「当前状态」原为 M0→D90 全史流水账（55.5KB 文件、单行 24,560B），DEVELOPMENT §0 是同一份叙事的第二份（单行 26,875B）——每次任务动笔前要跨多处对齐口径，是本项目「动笔慢、耗 token」的结构性根因。处置：**全史叙事的唯一权威 = 本台账**，AGENTS/§0 只留里程碑 + 版本 + 基线 + 下一步的快照（AGENTS 55.5KB→7.2KB，两文件 >4KB 单行清零）。防复发纪律已写入 AGENTS「改动纪律·文档」条与 DEVELOPMENT 文档读取纪律⑥：新 delta 完整叙事只写台账一处，AGENTS/§0 只在里程碑级更新一行，禁止复述。
 ⑤ 工作区清退 `refs/`（54MB，D46 FunASR 参考 clone，本就在 `.gitignore`，未入库；GitHub/npm 可取回），已核验根文档无悬空路径引用。
 ⑥ vendor `docs/`（277 份 / 16MB 上游编年文档）**不删不移**（README 20 处活引用、AGENTS 指针链、编年史追溯价值），改为在 vendor AGENTS「Context pointers」加 **fork 阅读纪律**补注：INDEX/PR-REPORT/RELEASE/ISSUE 类只 `grep -n` 定位后读目标段，历史报告与 fork 现状冲突以本台账为准，全仓排查 grep 一律 `--glob '!docs/'`。
+
+---
+
+**D92（2026-12-04，vendor `v4.4.0-whale.34`）：语音域收口为 TTS + 语音报时/节日提醒搬进功能域 + 截图翻译改有序供应商链**。用户两条原话：①「把语音-语音报时、节日提醒的功能移动到功能区，这里只保留tts的配置，并把语音改名为TTS」；②「把截图翻译里改成添加供应商的形式，可选添加百度通用文本翻译、阿里通用机器翻译，并可上下移动排序，优先级按排序」。
+
+- **TTS 域（①）**：侧栏「语音」改名 **「TTS」**（icon 不变），只留 TTS 自身的配置——`语音合成`（`voice_enabled` 总开关）+ `本地语音引擎`（`voice_chime_tts_backend` / `voice_chime_tts_fallback` / 各 provider 字段行 / 凭据组）。`VoiceChimeSettingsPage` 新增 `split_rows()` 把行拆成两套归属（TTS 行 / 报时功能行）；引擎参数仍由 `TtsBackendPanel` 折叠编排（当前引擎平铺、其余折叠），域构建后 `refresh_backend_rows()` 重排一次。
+- **语音报时 / 节日提醒搬进功能域（①）**：「功能」域页签变为 `待办提醒 / 看看屏幕 / 文件识别 / 截图翻译 / 语音报时 / 节日提醒`（6 个）。语音报时保持一张平卡（报时 9 行：基础设置 3 + 报时音与气泡 4 + 台词歌词 2），节日提醒仍由 `festival_page.build_domain_page` 自建五张卡。原「语音」总域的两个页签退役。
+- **页签栏流式换行（①的连带）**：6 个四字页签在 720 宽窗口下需要 ~532px，而内容视口只有 ~462px（水平滚动条被显式关闭，最后一两个页签会被裁到点不到）。`SettingsTabContainer` 的横排 `QHBoxLayout` 换成 `_WrappingTabLayout`（流式：放不下换行，`sizeHint` 仍按一行上报、`minimumSize` 只取决于最宽按钮），`heightForWidth` 改按实际宽度取页签栏高度。720 宽实测：两行（5+1），内容宽 = 视口 462，无裁切。
+- **截图翻译改有序供应商链（②）**：`translation` 配置的 `provider`（主用）+ `fallback`（失败换另一家）两键退役，改为 `providers`（有序列表，顺序即优先级；未知 id 丢弃、重复去重、空列表 = 没加任何服务）。旧配置**就地迁移**：`provider` + `fallback=True` → `[主用, 另一家]`，`fallback=False` → `[主用]`（`Config._merge/_normalize` 两条路径同一口径，旧两键读入即迁移、保存不再写回）。执行链 `translate_api.configured_provider_ids` 按列表顺序过滤「已配齐」的供应商，`translate_with_api` 依次尝试、全失败显式报错（D15 不回退聊天模型不变）。
+- **翻译设置页重写**：不再有「主用服务 / 失败后换另一家」两个开关。新增「添加供应商」行（下拉列出尚未添加的服务 + 添加按钮），每个已添加供应商一张卡（`顺序` 行带 上移/下移/移除 按钮 + 应用编号/访问密钥 + 密钥行），卡片按列表顺序重排、优先序号写进「顺序」行 hint；全部移除时显示空态提示（此时截图翻译退回聊天模型）。密钥纪律不变：只进钥匙串，留空不改已存值，「清除」显式删除。
+- **测试**：`test_translation_settings` 重写（有序链加载/添加/上移/移除/空态/保存只写 providers/旧形状迁移）；`test_translate_api` 供应商链用例改顺序语义（新增「顺序即优先级」「未配齐跳过」两条）；`test_voice_chime_settings_layout` / `test_festival_settings_layout` / `test_menu_layout` / `test_settings_page_guide` / `test_desktop_pet_features` / `test_feature_modules_gating` / `test_settings_search_aliases` / `test_settings_copy_lint` 同步新 IA（TTS 域、功能 6 页签、翻译 add 行）；`test_settings_copy_lint` 给 `todo_reminder_speak` 补 TTS 豁免（跨域引用侧栏产品名）。ruff 净；全量 pytest **7141 passed / 16 skipped**（985.95s，零失败零崩；D91 基线 7137 净增 4 = 翻译设置页重写 + 供应商链两条新用例）。`modern_settings_dialog.py` 实测 2216 行（预算 2639）。取证插曲：沙箱下 pytest 收尾清理 `%TEMP%\pytest-of-*/garbage-*` 失败（`OSError: [Errno 53] 找不到网络路径`）会吞掉摘要行并让退出码变 1；改用 `--basetemp` 独立目录后拿到完整摘要。首跑另有 2 条时序类偶发（气泡渲染、精灵位移，均在同序第三次全量中通过，单跑亦绿），属负载敏感，与本刀无关。
+- **搜索与文案**：`ROW_ALIASES` 新增 `tts` / `语音合成` → `voice_enabled`；「截图翻译 / 翻译」改指 `translation_add_provider`；`SECTION_GUIDE` 删「语音报时」旧描述改写、新增「语音合成」「本地语音引擎」；用户可见路径文案同步（待办播报 hint、`tts/edge.py` 换音色提示、`chime_service` 语音关闭提示、`self_talk.py` / `app.py` 注释）。
+
+---
+
+**D93（2026-12-04，vendor `v4.4.0-whale.35`）：截图翻译的供应商改成「可重复添加的实例卡」——同类型可以有多个账号**。用户原话：「截图翻译的添加供应商功能不是我想要的那种，在添加完百度或阿里后，供应商列表不应该消失，添加后下面应该显示的是供应商1百度或阿里，以此类推，列表里依旧可以选择，因为我可能不止有一个百度或阿里账号」。
+
+- **口径变化**：D92 的「每种服务最多一家」改成**实例列表**。①「添加供应商」下拉**始终**列出百度通用文本翻译 / 阿里云机器翻译通用版，加过也不消失（这是本次的原始诉求：第二个百度账号要能加）；② 每加一家多一张卡，卡标题按位置编号——「供应商 1 · 百度」「供应商 2 · 阿里云」「供应商 3 · 百度」；③ 上移/下移改的是实例顺序，标题跟着位置重编号；④ 同一家可以无限次添加（每张卡有自己的编号与密钥）。
+- **配置形状（键级变更）**：`translation.providers` 从「类型字符串列表」改为**条目字典列表**——每项 `{"id": 稳定实例 id, "type": "baidu"|"aliyun", "appid"|"access_key_id": 非敏感编号}`。id 规则：第一家 `baidu` / `aliyun`，之后 `baidu-2`、`baidu-3`……；**顺序调整不改 id**，所以凭据不会跟着位置漂移。D92 的字符串列表与 D15 的 `provider` + `fallback` 两条旧形状仍在 `Config` 归一化时就地迁移；顶层 `baidu_appid` / `aliyun_access_key_id` 两键迁进条目后不再写回。
+- **密钥（仍是钥匙串）**：ref 从「每种服务一条固定 ref」改成**按实例 id** —— `translate.<id>.secret`。D87–D92 存的 `translate.baidu.secret` / `translate.aliyun.secret` 恰好等于 `ref_for("baidu")` / `ref_for("aliyun")`，迁移后老密钥照旧读得到。移除一张卡时，它的条目在**点保存那一刻**才从钥匙串删掉（关窗不保存 = 什么都没发生）；「清除」按钮仍是即时显式删除。防误删：移除后再加同一家会拿新 id（`aliyun` → `aliyun-2`），保存时不会出现「先写新密钥、后清同 ref」把自己刚填的密钥抹掉（实现时踩到并修掉的真 bug，测试 `test_removed_id_is_not_reused_by_a_new_account` 钉住）。
+- **执行链**：`translate_api` 的链元素从 provider id 改成**条目**，`_translate_baidu/_translate_aliyun` 读条目里的编号、按条目 id 取密钥；`configured_providers` 按列表顺序过滤「已配齐」的条目（缺编号/密钥的跳过），`configured_provider_ids` 保留为诊断用的类型序列（同一家多账号会重复出现）。未配齐/空列表 → 聊天模型兜底；已配齐但全失败 → 显式报错（D15 不变）。
+- **设置页**：`translation_settings` 重写为**动态卡片**——卡按条目现造现删（`_build_card` / `_sync_provider_ui`），行键带实例 id（`translation_baidu-2_appid` 等），所以每个账号的编号/密钥各归各行；`SettingsSection` 新增 `set_title()`（标题要跟着位置变），`settings_page_guide` 新增 `SECTION_PREFIX_GUIDE` 前缀描述（动态标题「供应商 N · …」不再需要逐条登记，新加的卡也有描述）。
+- **搜索与默认标记**：`ROW_ALIASES` 的「百度翻译 / 阿里云翻译」改成「凭据行 + `translation_add_provider`」双落点——用户把某一家的卡全删了，搜索仍能把他带到「添加供应商」；`settings_default_marks` 对 `translation_*_appid` / `translation_*_access_key_id` 用前缀规则统一给「出厂为空」，动态实例的编号行照常有「已修改 / 改回默认」。
+- **测试**：`test_translation_settings` 重写（14 条：清单不消耗 / 同类型可重复加 / 编号标题 / 增删移重编号 / 空态 / 保存实例列表 / 移除延迟清密钥 / 移除后不复用 id / 空密钥不覆盖 / 清除只删本实例 / 三种旧形状迁移）；`test_translate_api` 改条目形状并新增「同一家两账号各用各的密钥」「D92 字符串列表仍可跑」两条；其余设置切片（`test_menu_layout` / `test_settings_page_guide` / `test_settings_search_aliases` / `test_settings_default_marks` / `test_config_schema` / `test_settings_copy_lint` / `test_feature_modules_gating` / `test_desktop_pet_features` / `test_settings_features`）同步新形状。
+- **验证**：ruff 净；受影响切片 `test_translation_settings`(14) + `test_translate_api`(20) + `test_settings_page_guide` / `test_settings_search_aliases` / `test_settings_default_marks` / `test_config_schema`(94) + `test_menu_layout` / `test_settings_copy_lint` / `test_feature_modules_gating` / `test_desktop_pet_features` / `test_settings_features`(249) 合计 **377 passed**；全量 pytest **7151 passed / 16 skipped**（1058.88s，D92 基线 7141 净增 10）。唯一失败 `test_config_write_lock::test_concurrent_processes_distinct_keys_all_survive` 为多进程锁的**负载敏感偶发**（单跑 1/1 绿、整文件复跑 20/20 绿，与本刀无关——该用例不读 translation 配置）。
+
+---
+
+**D94（2026-12-04，vendor `v4.4.0-whale.36`）：截图翻译卡片文案与密钥交互收口 + TTS 不再显示未启用的展开项**。用户两条原话：①「供应商后面应该跟上全称，不要只写百度、阿里。清除按钮多余，填入新的key然后左上角保存就算是替换了，或者删掉文本里的内容保存就是清除。把应用编号改成appid，秘钥改成key，不需要给这两个加介绍。给秘钥框后面添加眼镜按钮可以明文」；②「TTS里不要显示未启用的展开项」。
+
+- **卡标题用服务全称**：`供应商 N · 百度通用文本翻译` / `供应商 N · 阿里云机器翻译通用版`（D93 的短名「百度 / 阿里云」退役，短名常量删除）。
+- **两行标题直接写字段名**：`appid`（阿里云是 `access_key_id`）/ `key`，两行的中文长名与整段说明（免费额度、去哪拿）全部删除；行内只剩标题 + 控件。`顺序` 行仍保留一句「第 N 优先」的 hint（那是状态不是介绍）。
+- **「清除」按钮退役**：密钥框改成**预填已存值**（默认打码），保存语义变成所见即所得——填入新值 = 替换、清空 = 删除、**没动过 = 一个字节都不碰**。第三种是必须的：钥匙串读不出来时框是空的，若把「空」一律当清除，一次普通保存就会把密钥删掉（`test_untouched_key_field_is_not_written_even_when_keyring_is_empty` 钉住）。实现上每张卡记 `initial_secret`，保存时只在「当前文本 ≠ 预填值」时才写/删，写完把预填值同步成新值（重复保存零副作用）。
+- **眼镜按钮**：密钥框右侧 `👁`（`translationSecretReveal`，checkable），点一下在 `Password` / `Normal` 之间切，tooltip 与 accessibleName 跟着在「显示密钥 / 隐藏密钥」之间切；只影响自己那张卡。
+- **TTS 不显示未启用的展开项**：`TtsBackendPanel._sync_visibility` 里非当前后端的折叠头不再 `setVisible(not is_current)`，改为**恒隐藏**——「Edge TTS（未启用）[展开]」这类行从界面上消失，其余后端的字段也整体不显示；想配另一家就把「引擎」下拉切过去，它的字段自然平铺。头行仍留在卡里当占位（换后端时要变回自己的位置），`expand()` 机制保留给搜索命中（程序化露出字段，界面上没有可点的入口）。
+- **搜索**：`ROW_ALIASES` 补 `密钥` → `translation_add_provider`（行文案里已经没有中文「密钥」了，照中文念的人要有落点）；「百度翻译 / 阿里云翻译」的双落点不变。
+- **测试**：`test_translation_settings` 16 条（标题全称 / 两行标签 / 预填打码 / 眼镜明文只影响本卡 / 清空即删 / 没动不写 / 移除延迟清 / 复用 id 防护 / 旧形状迁移）；`test_voice_chime_settings_layout` 把「折叠头看得见」的两条改成「折叠头恒隐藏 + 程序化展开仍可用、切后端复位」；`test_settings_search_aliases` 的「密钥」落点与状态行计数同步。
+- **验证**：ruff 净；`test_translation_settings`(16) / `test_voice_chime_settings_layout`(14) / `test_settings_search_aliases` + `test_settings_copy_lint` + `test_settings_page_guide` + `test_settings_default_marks` + `test_config_schema`(98) 全绿；全量 pytest **7152 passed / 16 skipped**（1015.61s，D93 基线 7151 净增 1）。唯一失败 `test_pet_profiles::test_slot0_migration_under_real_concurrency` 是**负载敏感的真并发用例**（D91 起已知：全量时偶挂、单跑 1/1 绿，与本刀无关——该用例不读设置页与 translation 配置）。
+
+---
+
+**D95（2026-12-04，vendor `v4.4.0-whale.37`）：翻译卡两行对齐 + 桌宠右键退役 harness / 夸克网盘下载**。用户两条原话：①「翻译供应商的appid和key对齐呀，现在apid后面空了这么长才有个文本框，key就三个字节独占了一行，文本框在下面，难看死了」；②「桌宠-右键-工具与帮助，删除deepseek harness、夸克网盘下载，桌宠出了现在测试环境，基本不可能和dsh安装在同一机器上，只保留托盘处右键的打开dsh界面的功能」。
+
+- **① 两行对齐（根因不是间距）**：D94 为了在密钥框右边塞一个「👁」按钮，把 key 行改成了 `stacked=True`（标题/说明/控件竖排），而 appid 行是非堆叠行（左标题右控件）。结果同一张卡里两行是两套几何：appid 行的标题后是一大片空白才轮到输入框，key 行则是标题独占一行、输入框掉到下面。调 `setSpacing` / `setContentsMargins` 治不了，只能让两行**结构同构**：
+  - 眼镜按钮改为 `QLineEdit.addAction(_eye_icon(), QLineEdit.ActionPosition.TrailingPosition)`——按钮成为输入框的一部分，不再额外占一格宽度；
+  - `_eye_icon()` 自绘 18×18 的矢量眼睛（`QPainter` 画椭圆 + 瞳孔 + 可选斜杠），不用 emoji：`👁` 在缺字字体下会掉成方框，而这颗按钮正是「确认自己填了什么」的入口，不能变成未知方块；
+  - 两行都用非堆叠 `SettingRow`，输入框 `setMinimumWidth(240)` 同宽，右对齐后左右边缘天然对齐（离屏截图实测：两行输入框 x 与宽完全一致，眼镜在框内右侧）；
+  - `_status_text(ref)` 在密钥已持久化时返回空串（只有「读不出来 / 未保存」才占一行说明），两行高度因此一致。
+- **② 菜单退役**：`context_menus/registry.py` 删 `harness` / `quark_download` 两条 `MenuActionSpec`、`ACTION_LABELS` / `ACTION_ICONS` 条目与 `_build_quark`，并在原处留注释说明「老布局残留 id 会被 populate 跳过」；`context_menus/shared.py` 删整个 `add_harness()`（「打开 DSH 界面 / 重启服务 / 停止服务」子菜单）与 `launch_harness_gui` 导入；`menu_templates/modern-default-v1.json` 的「工具与帮助」子菜单删两项（剩 `deepseek_web / check_update / network_info / github_project`）；`features.py` 的 `system_tools` 只剩 `memory_trim`、`needs_external_process=False`、`entry_names` 与搜索别名去掉 harness 词。
+  - **托盘不动**：`app.py::_build_tray` 的 `open_connected_dsh` 保留——「打开 DSH 界面」只在托盘出现。产品语义也分得清：托盘是「本机工具」，右键菜单是「桌宠自己」。
+  - **不做布局迁移**：用户自定义布局里残留的这两个 id 由 `populate` 的既有降级（查不到 spec 就跳过）吞掉，不写回、不改写用户的编排。
+  - **`harness_launcher` 模块保留**：`agent_link` 的探活（`is_running` / `desktop_process_running`）与退出时的 `stop_self_launched_harness` 仍在用；退役的只是桌宠右键这条 GUI 入口。`launch_harness_gui` 因此暂时没有产品调用方，已在 `tests/test_harness_lifecycle.py` 的段落注释里写明现状（下一刀若确认托盘也不需要它，连同 `stop_harness` / `restart_harness` 一起删）。
+- **顺带修掉一处自己写错的文案**：`system_tools.desc` 一度写成「回收桌宠占用的内存」，与实现相反——`memory_trim` 的第一条安全红线就是**自己永远不碰**（抖自己的工作集 = 当场卡帧），它回收的是**其它**进程的工作集。改为「把其它程序暂时用不到的物理内存交还系统（Windows）」。
+- **测试口径调整（如实留痕）**：
+  - `test_menu_layout`：「工具与帮助」期望列表删两项、整段 harness 子菜单断言删除（改为钉「不该有这两项」）。
+  - `test_feature_modules_gating`：`test_harness_action_available_without_chat_callback` → `test_harness_and_quark_retired_from_pet_menu`（钉 `harness` / `quark_download` 不再是已知 id、chat 的可用性仍跟回调走）+ 新增 `test_system_tools_module_only_has_memory_trim`。
+  - `test_sprite_menu_parity`：`REQUIRED_LABELS` 删「DeepSeek Harness」、工具与帮助清单删它；原 `test_harness_open_uses_host_and_lifecycle_keeps_widget_dialog_parent`（钉 harness 三入口的 parent 类型）改写为 `test_host_shaped_bubble_surface_reaches_the_window`——只保留仍有意义的「facade 气泡面转发到真窗口」。
+  - `test_harness_lifecycle`：三条菜单接线用例（子菜单齐全 / no-chat 变体隐藏 / `close_on_trigger`）随子菜单删除，段落注释写明保留 `harness_launcher` 的理由。
+  - `test_settings_default_marks`：**这一条是全量跑才发现的连带**——D87 起「翻译密钥行是复合控件，本身不是四类受支持控件」所以不在覆盖率快照里；D95 把眼镜做成行内 action 后密钥行成了裸 `QLineEdit`，于是落进「受支持但没默认值」的差集。新增 `settings_default_marks.is_no_default_row()`（前缀规则 `("translation_", "_secret")`）把它排除——不能给它「默认为空」：那一行的「改回默认」等于删密钥，不是恢复偏好。
+  - `test_settings_features::test_badges_follow_build_constraints`：`system_tools` 不再拉起外部进程，徽标断言由「必须有『会拉起外部程序』」反转为「一条徽标都不该有」。
+- **验证**：ruff 净；受影响切片 `test_menu_layout` / `test_feature_modules_gating` / `test_desktop_pet_features`（228 passed）、`test_settings_default_marks` / `test_settings_features` / `test_harness_lifecycle` / `test_sprite_menu_parity` / `test_menu_layout` / `test_feature_modules_gating`（222 passed）、`test_settings_copy_lint` / `test_desktop_pet_features` / `test_settings_search_aliases`（115 passed）；全量 pytest 本轮跑两次：**7152 passed / 16 skipped / 零失败**（1042.94s），随后清理三处残留引用（`shared.py` 一句悬空的 `add_harness` 文档引用、`CORE_MENU_ACTION_IDS` 里的 `quark_download`、`test_menu_layout` 的 `registered` 替身集合里的两个退役 id）再复跑 **7151 passed / 16 skipped + 1 条 `test_config_write_lock::test_concurrent_processes_do_not_lose_updates`**——该用例是已知的**多进程文件锁负载敏感偶发**（单跑整文件 20/20 绿，D93 同族用例亦曾如此），与本刀无关（不读菜单与翻译设置）。收集数 7152 与 D94 基线持平：删 3 条 harness 菜单接线用例，补回翻译卡两行同构、harness/夸克退役、`system_tools` 单一入口等用例。取证照旧用独立 `--basetemp`：本环境 pytest 收尾清理 `%TEMP%\pytest-of-*` 会失败并让退出码变 1（摘要行仍在），不代表用例失败。
+
+
+---
+
+**D96（2026-12-04，vendor `v4.4.0-whale.38`）：「系统工具」模块卡退役，回收内存恒可用**。用户原话：「那系统工具的开关是不是就剩一个回收内存了，那把开关删了吧，默认开」。
+
+- **口径**：D95 把 harness 摘掉之后，`system_tools` 只剩右键「回收内存」一个入口。这张卡的价值本来在于「能让某样东西消失」——而「回收内存」是用户主动点的动作（不自动触发、不联网、不花钱），关掉它只会让菜单少一条，收益为零，代价却是让用户理解「模块开关要重启才生效」这套机制。按 D86/D88/D89 的既有处置：`pinned=True`，模块恒激活，卡片退役。
+- **模块**：`features.py` 的 `system_tools` 加 `pinned=True`（`FEATURES` 清单、`menu_action_ids=("memory_trim",)`、`config_keys=(mem_skip_foreground, mem_min_size_mb)` 全部不变——归属仍在这里登记，一键一主；只是不再给第二套停用开关）。`pinned` 字段的 docstring 补上「系统工具→入口本身」这条归属。
+- **设置页**：`modern_settings_dialog` 的「常规 · 窗口与系统」不再挂这张卡（该页只剩窗口旗标组：置顶 / 全屏隐藏 / 全屏穿透 / 截屏排除 / 跨屏）；`settings_features.EXTERNAL_CARDS` 删 `system_tools`（可停用模块 6 → 5，卡片全部仍有业务域承载）。
+- **搜索**：删 `"系统工具": ("cross_screen",)` 这条别名——卡片没了，这个词不再有设置落点；「回收内存」是菜单能力，不为它硬凑一个假落点（注释里写明这个取舍）。
+- **门控保留（不是漏删）**：`add_memory_trim` / `trigger_memory_trim` 的 `is_active("system_tools")` 判断留着——今天恒真，但执行层与菜单层共用同一判据（`app.py` 对 todo/divination/festival 等 pinned 模块同样留着 `is_active` 调用），将来真要 unpin 时不必再补门。两处 docstring 都改写为「pinned 恒激活 ⇒ 实际只剩平台门」。
+- **顺带修一处语义错位**：托盘「打开 DSH 界面」此前挂在 `is_active("system_tools")` 门里（那是 harness 还归这个模块时的遗留）。D95 之后该入口已不归它，改为只由构建能力 `enable_chat` 决定——no-chat 变体没有 DSH 可开，给个点了必然失败的入口没有意义。
+- **测试口径调整（如实留痕）**：
+  - `test_feature_modules_gating`：`test_system_tools_module_only_has_memory_trim` 补 `pinned is True`；新增 `test_system_tools_card_retired_and_menu_entry_always_there`（启用集里**没有** system_tools 时，菜单项照旧建、执行线程照旧起）；删除 `test_memory_trim_blocked_when_system_tools_inactive`——「未激活」这一态已不可达，反面由新增用例钉住。
+  - `test_settings_features`：可停用卡总数 6 → 5（注释补「D96 pinned 1」）；卡片去向表删 `system_tools: 常规`；`test_badges_follow_build_constraints` 改为钉「卡片不存在 + 提示文案里没有『会拉起外部程序』」；其余四处拿 `system_tools` 当「可停用模块样本」的用例统一换成 `agent_link`（`requires` 为空，纯核心场景下能直接勾起来，不会引入依赖噪声）。
+  - `test_release_blockers_p1`：纯核心「勾选一个模块 → 保存」链路样本同样换 `agent_link`。
+  - `test_tray_icon_ready`：托盘用例的 docstring 同步（右键 harness 子菜单已退役、该项只由 `enable_chat` 决定）。
+- **验证**：ruff 净；受影响切片 `test_settings_features` / `test_feature_modules_gating` / `test_features` / `test_feature_activation` / `test_release_blockers_p1` / `test_menu_layout` / `test_desktop_pet_features` / `test_settings_search_aliases` / `test_settings_copy_lint`（343 passed）、`test_tray_icon_ready` / `test_dsh_open_menu` / `test_desktop_pet_features` / `test_settings_features` / `test_feature_modules_gating` / `test_harness_ownership`（208 passed）；全量 pytest **7151 passed / 16 skipped + 1 条 `test_pet_profiles::test_slot0_migration_under_real_concurrency`**（1080.22s；收集数实为 **7168** = 7152 通过 + 16 skipped，原文「收集 7152」系把通过数误记为收集数，2026-12-04 落库时更正）。该用例是**真并发抢锁的时序偶发**：三个子进程同时迁移，其中一个拿到 `STATUS lock-unavailable` 而不是 `already-exists`；单跑 3/3 绿（1.1–1.2s），与本刀无关（只跑档案迁移，不读 features/设置页/托盘）。
+
+**D92–D96 落库补记（2026-12-04，会话收尾）**：另一会话完成 D92/D93/D94/D95/D96（whale.34–.38）后未提交即结束，本会话收尾处置——
+① 取证复核：`ruff check .` 全仓**净**；README fork 说明块 `.27→.38` 段序连续无乱序（上次 `.31–.33` 的乱序问题未复发）；AGENTS/DEVELOPMENT 快照守住了新纪律（只更新版本/基线/编号，**未回填流水账**，两文件无 >4KB 单行）。
+② 功能实况与台账口径逐条核对一致：`system_tools` 卡退役但 `features.py` 转 `pinned` 恒激活、菜单项 `memory_trim` 与 `_memory_trim_available` 执行层门控**保留**（D96 口径）；harness 右键条目已从 `registry.py` / 菜单模板删净，`harness_launcher` 模块按 D95 设计保留供 `agent_link` 探活。
+③ **独立全量复跑（提交后树，`-p no:cacheprovider`）：7152 passed / 16 skipped / 零失败（925.77s）**。另一会话自记 7151 passed + 1 条 `test_pet_profiles::test_slot0_migration_under_real_concurrency` 失败；本轮独立复跑该用例**通过**，确认为已知并发抢锁时序偶发（D90 基线亦偶发过同一用例），非 D92–D96 回归。
+④ 口径勘误：D96 验证行原写「收集数 7152」，实为把通过数误记为收集数——收集数 **7168** = 7152 通过 + 16 skipped，已在正文更正。
+⑤ 落库：vendor `9bc12fd0`（42 文件，1726+/990-，无新增/删除文件）。
