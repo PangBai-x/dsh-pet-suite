@@ -10,7 +10,7 @@
 
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
 import type { EntryId } from './model.js'
-import { SessionMap, entryLabel, slotWorkspacePath } from './sessionmap.js'
+import { findWorkspaceByPath, sameWorkspacePath, SessionMap, entryLabel, slotWorkspacePath } from './sessionmap.js'
 import { SlotManager, auditOf } from './slots.js'
 import { PetStore } from './store.js'
 import { MemoryStore } from './memory.js'
@@ -18,13 +18,13 @@ import { ConversationLog, bindConversationLog } from './conversationlog.js'
 import { registerApi } from './api.js'
 import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
-import { bindAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
+import { bindAgent, bindLiveAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { DistillService, autoDueSlots, isDistillRunning, DISTILL_TICK_MS, type DistillDeps } from './distill.js'
 import { installTts } from './tts.js'
 import { getLiveService } from './live.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
-import type { PetAgentLike, HostContext, LlmServiceLike } from './hostservices.js'
+import type { PetAgentLike, HostContext, LlmServiceLike, WorkspaceRegistryLike } from './hostservices.js'
 import { getService } from './hostservices.js'
 import { ModelPolicy } from './modelpolicy.js'
 
@@ -157,9 +157,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     memory: {
       clear: (slotId) => memory.clear(slotId),
     },
-    // D113：删档级联清蒸馏喂料（本档对话日志）
+    // D113：删档级联清蒸馏喂料（本档对话日志）；D122：入口会话重置只摘那一个会话的行
     conversations: {
       clear: (slotId) => conversations.clear(slotId),
+      pruneSession: (slotId, sessionId) => conversations.pruneSession(slotId, sessionId),
     },
     // M2.3：删档级联的 DSH 会话清理（归档 + 停回合）；失败显式日志，不阻塞删档
     archiveSession: async (sessionId) => {
@@ -169,6 +170,63 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       } catch (error) {
         logger?.error?.(`[pet-suite] DSH 会话归档失败（session=${sessionId}）: ${error instanceof Error ? error.message : String(error)}`)
       }
+    },
+    // D127：删档顺手注销该档会话文件夹在 DSH 的「工作区」登记——只摘登记、不删文件夹、
+    // 不动会话文件（与 DSH 界面「删除工作区」同语义；不摘的话侧栏会一直留一个空项目）。
+    // 两种情况不摘：① 同目录还有别的档在用（登记是目录级的，摘掉会连带别人）；② 登记里
+    // 还有不属于本档的未归档会话（用户在 DSH 里手动建的）——留给人，只留痕。
+    releaseWorkspace: async (slot, archivedSessionIds) => {
+      // 结果一并进审计（note 里说的「失败见审计日志」对这条也成立；跳过也要留痕）
+      const trace = (result: 'ok' | 'error', detail: string): void => {
+        store.audit(auditOf('core', 'global', 'slot.workspace-release', result, detail))
+      }
+      const base = cfgRef().workspacePath
+      const cwd = slotWorkspacePath(base, slot)
+      if (!cwd) return false
+      const registry = getService(ctx, 'workspaceRegistry') as WorkspaceRegistryLike | undefined
+      const stillUsed = Object.values(store.get().slots)
+        .some((other) => sameWorkspacePath(slotWorkspacePath(base, other), cwd))
+      if (stillUsed) {
+        logger?.info?.(`[pet-suite] 会话目录仍被其它档共用，保留 DSH 工作区登记（${cwd}）`)
+        trace('ok', `${cwd}（其它档共用，保留）`)
+        return false
+      }
+      // 宿主没有按目录查登记的服务 = 想摘也摘不了，显式留痕（红线 7），不静默跳过
+      const canLookup = typeof registry?.resolveByPath === 'function' || typeof registry?.list === 'function'
+      if (!canLookup) {
+        logger?.warn?.(`[pet-suite] 宿主没有 workspaceRegistry，删档未能定位 DSH 工作区登记（${cwd}）`)
+        trace('error', `${cwd}（宿主无 workspaceRegistry，未注销）`)
+        return false
+      }
+      // 找不到登记 = 这个档从没建过会话（D117 才注册工作区），不是失败，不留痕
+      const target = await findWorkspaceByPath(registry, cwd)
+      if (!target) return false
+      const archived = new Set([...archivedSessionIds, ...(registry?.archivedSessionIds ?? [])])
+      const foreign = (target.sessionIds ?? []).filter((id) => !archived.has(id))
+      if (foreign.length > 0) {
+        logger?.warn?.(`[pet-suite] 工作区登记里还有 ${foreign.length} 条不属于本档的未归档会话，保留登记（${cwd}）`)
+        trace('ok', `${cwd}（登记里还有 ${foreign.length} 条外来未归档会话，保留）`)
+        return false
+      }
+      try {
+        if (typeof ctx.workspaceController?.delete === 'function') {
+          await ctx.workspaceController.delete({ workspaceId: target.id })
+        } else if (typeof registry?.delete === 'function') {
+          await registry.delete(target.id)
+        } else {
+          logger?.warn?.(`[pet-suite] 宿主没有工作区注销接口，删档未注销 DSH 工作区登记（${cwd}）`)
+          trace('error', `${cwd}（宿主无工作区注销接口）`)
+          return false
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        logger?.warn?.(`[pet-suite] DSH 工作区登记注销失败（${cwd}）: ${message}`)
+        trace('error', `${cwd}（注销失败：${message}）`)
+        return false
+      }
+      logger?.info?.(`[pet-suite] DSH 工作区登记已注销（${cwd}；文件夹与会话文件保留）`)
+      trace('ok', `${cwd}（已注销；文件夹与会话文件保留）`)
+      return true
     },
   })
   const sessions = new SessionMap(store, {
@@ -184,6 +242,12 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     // D108：最小上下文门槛（低于门槛的候选跳过，按链序回退）
     modelPolicy,
     log: (level, message) => logger?.[level]?.(message),
+    // D120：映射一落盘就绑已存活的 agent——宿主在 create() 内部就宣告了 agent，那时映射
+    // 还没写；等 pre-step 再绑晚于宿主的提示词组装，新会话第一回合会没有人格 / 白名单 /
+    // 回复长度规则（活宿主实测：档限 30 字，第一回合回 14054 字）。
+    onMapped: (sessionId) => {
+      bindLiveAgent(agents, sessionId, bindDeps())
+    },
     now: () => Date.now(),
   })
 
@@ -303,9 +367,14 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   if (agents) {
     for (const agent of agents.list()) bindIfPetSession(agent)
     disposers.push(
+      // D120：agent/created 在 agent 作用域发射（dsh-agent announce：ctx.serial(entry.carrier, …)），
+      // 监听按作用域过滤；同类的 agent/assistant-stream 实测不带 global 收不到（DEVELOPMENT §9 #33）。
+      // 这里显式 global，不赌可见性。
+      // 老会话的 agent 是消息到达时才创建的：这里绑上了，重启后的第一回合才带人格与规则。
+      // 新建会话的 agent 在 create() 内部就宣告了（映射还没写）——那条路由 SessionMap.onMapped 负责。
       ctx.on<{ agent: PetAgentLike }>('agent/created', (payload) => {
         bindIfPetSession(payload.agent)
-      }) as unknown as () => void,
+      }, { global: true }) as unknown as () => void,
     )
     // pre-step：未绑定补绑 + revision 变化重应用（切换下一轮生效，§9.2 硬规则 3）
     disposers.push(

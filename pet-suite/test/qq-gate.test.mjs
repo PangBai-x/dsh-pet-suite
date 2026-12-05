@@ -11,6 +11,7 @@ import assert from 'node:assert/strict'
 import {
   clampReply,
   classifyTrust,
+  clipText,
   parseOnebotFrame,
   QqGate,
 } from '../package/dist/qq-gate.js'
@@ -212,6 +213,16 @@ test('回复钳制：短句原样；优先句边界；其次就近标点；最�
   // 句号落在前 1/3 内且无软切点 → 不取句边界，硬切（超限 1 字才触发）
   const edge = '五'.repeat(2) + '。' + '六'.repeat(48)
   assert.equal(clampReply(edge, 50), '五'.repeat(2) + '。' + '六'.repeat(47) + '…')
+})
+
+test('D118 clipText：通知/报错的普通截断——不找句读，路径冒号不被切断', () => {
+  // 活宿主真实报错（D117 实测撞出）：此前套 50 字聊天钳制，句边界逻辑断在了路径的冒号上
+  const err = 'DSH 未能解析 workspace（C:\\Users\\me\\Documents\\whale-workspace\\你好）：cannot create a Workspace'
+  assert.equal(clampReply(err, 50), 'DSH 未能解析 workspace（C:', '对照：聊天钳制会把报错切成半句')
+  assert.equal(clipText(err), err, '上限内原样（默认 400）')
+  assert.equal(clipText(err, 30), `${err.slice(0, 30)}…`, '超限硬切 + 省略号，不断在句读/冒号上')
+  assert.equal(clipText(err, 400), err, '恰好不超限：无省略号')
+  assert.equal(clipText('  短  ', 400), '短', '两端空白修掉')
 })
 
 test('<untrusted> 包裹（memory.ts 复用）：群内他人消息进上下文前包好', () => {

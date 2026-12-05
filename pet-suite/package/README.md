@@ -9,11 +9,14 @@
 必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·档与入口〕/ 聊天软件·QQ / 直播·BiliBili /
 可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
-**§9.4 通道旋钮已接线（D62）**：channelDefaults（search/reasoning 按通道）经 agentbind
+**§9.4 通道旋钮已接线（D62，D129 归位）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
 每轮注入先搜后答指令；reasoning = 档级显式 effort > 通道默认 > 出厂矩阵（走
 `agent.model.select`）；scope 覆盖（粘性）= `/pet 搜索`、`/pet 推理`（平台拒中文
-命令名，故挂 /pet 子命令 + /pet-search /pet-reasoning ASCII 别名）。
+命令名，故挂 /pet 子命令 + /pet-search /pet-reasoning ASCII 别名）。通道枚举含
+`pet / web / qq / live`——**QQ 官方 Bot 与 OneBot 共用 `qq` 一份**（D129；老
+`qq-official` / `qq-onebot` 键只读兼容）；设置界面按功能区归位：桌宠旋钮在「桌宠连接」、
+QQ 在「聊天软件 · QQ」、直播在「直播 · BiliBili」，聊天模型页只管模型链与视觉模型。
 **qq 子行已落地第一刀（M5 / D60）：OneBot 11 文本闭环**——正向 ws 客户端连 NotRainMeow 类
 协议端、D23 群闸门（@ 触发 / 冷却 / 单群窗口 / 忙线 owner 待办）、D22 未绑档静默丢、
 群他人消息 `<untrusted>` 包裹、生成失败显式降级；`GET /pet/v1/qq/status` + 配置面

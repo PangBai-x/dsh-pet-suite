@@ -32,14 +32,8 @@ export type EntryId =
   | `live:${string}:p1`
   | `live:${string}:p2`
 
-/** 旧出厂绑定矩阵（D22/D24 历史口径）。D112 起出厂不再预置档/卡/绑定，
- *  常量只供存量数据说明与兼容读取，不再参与任何初始化路径。 */
-export const FACTORY_BOUND_ENTRIES: readonly EntryId[] = [...PET_ENTRIES, 'qq-private']
-
 /** D83：视觉入口（截图提问 / 看看屏幕）——会话模型优先落 core config 的
  *  visionModel；主动识屏复用 pet-screen 会话，同样走这一条。 */
-export const VISION_ENTRIES: readonly PetEntry[] = ['pet-shot', 'pet-screen']
-
 export function isVisionEntry(entry: EntryId | undefined): boolean {
   return entry === 'pet-shot' || entry === 'pet-screen'
 }
@@ -130,6 +124,11 @@ export interface Slot {
   /** @deprecated D100 旧字段（群聊蒸馏开关），D101 语义并入 distillEnabled；
    *  仅作存量数据兼容读取（distillGroups=true 视为 distillEnabled=true），写面不再产出。 */
   distillGroups?: boolean
+  /** D119：档级回复字数上限（10–500 的整数）。**D121 起这是回复长度的唯一来源**：设了就
+   *  写进本档所有入口的提示词（【回复长度·硬性限制】system 段），QQ 发送侧的截断也按它走
+   *  （提示词与截断必须是同一个数）；未设 = 不限制——QQ / 直播行原先的 `maxReplyChars`
+   *  通道默认已停用（那是 D23 自定的出厂值，不是平台约束，用户裁定不再兜底）。 */
+  replyCharLimit?: number
 }
 
 // ── 入口绑定 ──────────────────────────────────────────────────────────────
@@ -312,6 +311,25 @@ export function intersectKnownTools(
   const dropped: string[] = []
   for (const name of allow) (knownSet.has(name) ? keep : dropped).push(name)
   return { allow: keep.sort(), dropped: dropped.sort() }
+}
+
+// ── 纯函数：回复字数上限（D119） ───────────────────────────────────────────
+
+export const REPLY_CHAR_LIMIT_MIN = 10
+export const REPLY_CHAR_LIMIT_MAX = 500
+
+/** 档级回复字数上限的合法化：只有 10–500 的整数才认（浮点向下取整）；
+ *  其余（0 / 负数 / 超界 / NaN / 非数字）= 未设。存量数据与配置读取都过它，脏值不炸。 */
+export function normalizeReplyCharLimit(value: unknown): number | undefined {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return undefined
+  const n = Math.floor(value)
+  return n >= REPLY_CHAR_LIMIT_MIN && n <= REPLY_CHAR_LIMIT_MAX ? n : undefined
+}
+
+/** 生效的回复字数上限：只认档级 `replyCharLimit`（D121：取消通道默认兜底——未设 = 不限制，
+ *  桌宠 / QQ / 直播同一个口径；脏值当未设）。 */
+export function resolveReplyLimit(slot: Pick<Slot, 'replyCharLimit'> | undefined): number | undefined {
+  return normalizeReplyCharLimit(slot?.replyCharLimit)
 }
 
 // ── 纯函数：绑定解析 ──────────────────────────────────────────────────────

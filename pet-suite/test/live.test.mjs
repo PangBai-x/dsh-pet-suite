@@ -167,6 +167,48 @@ test('上舰与关注 → p0（关注开关默认关）', async (t) => {
   assert.match(h.prompts[1].content[0].text, /\[谢关注\] 用户200\[UID:200\]/)
 })
 
+test('D118/D121：谢礼提示词按档级上限写字数要求；档未设 = 不写「不超过 N 字」（不再有通道默认 50）', async (t) => {
+  const h = await makeHarness()
+  t.after(h.cleanup)
+  await h.impl.handleEvent(giftEvent(100, '小花', 3))
+  await waitFor(() => h.prompts.length === 1)
+  assert.doesNotMatch(h.prompts[0].content[0].text, /不超过 \d+ 字/, '档未设 = 不限制：谢礼提示词不写字数要求')
+  assert.match(h.prompts[0].content[0].text, /用一句话感谢（用昵称称呼对方，不要念出方括号里的 ID）。$/, '句尾收得干净（不留 dangling 的逗号）')
+  driveGeneration(h.hub, h.prompts[0].sessionId, h.prompts[0].requestId)
+
+  // 档设 120 → 谢礼物 / 谢上舰 / 谢关注三类提示词都带「不超过 120 字」
+  h.store.mutate((d) => { d.slots.default.replyCharLimit = 120 })
+  h.impl.reconfigure(normalizeLiveConfig({ enabled: true, roomId: '1234', ownerUid: 999, thanksFollow: true }))
+  await h.impl.handleEvent(guardEvent(200))
+  await waitFor(() => h.prompts.length === 2)
+  assert.match(h.prompts[1].content[0].text, /，不超过 120 字。$/)
+  driveGeneration(h.hub, h.prompts[1].sessionId, h.prompts[1].requestId)
+  await h.impl.handleEvent(followEvent(300))
+  await waitFor(() => h.prompts.length === 3)
+  assert.match(h.prompts[2].content[0].text, /，不超过 120 字。$/)
+})
+
+test('D119/D121：档设 replyCharLimit → 谢礼提示词与状态预览按档级上限；清除后不限制', async (t) => {
+  const h = await makeHarness()
+  t.after(h.cleanup)
+  h.store.mutate((d) => { d.slots.default.replyCharLimit = 30 })
+  await h.impl.handleEvent(giftEvent(100, '小花', 3))
+  await waitFor(() => h.prompts.length === 1)
+  assert.match(h.prompts[0].content[0].text, /，不超过 30 字。$/, '档级 30')
+  driveGeneration(h.hub, h.prompts[0].sessionId, h.prompts[0].requestId, { text: '谢'.repeat(60) })
+  // 状态预览的钳制与提示词同源（档级 30）
+  await waitFor(() => h.impl.status().counters.generated === 1)
+  assert.equal(h.impl.status().recentReplies.at(-1).split(' ').slice(2).join(' '), '谢'.repeat(30) + '…')
+
+  h.store.mutate((d) => { delete d.slots.default.replyCharLimit })
+  await h.impl.handleEvent(guardEvent(200))
+  await waitFor(() => h.prompts.length === 2)
+  assert.doesNotMatch(h.prompts[1].content[0].text, /不超过 \d+ 字/, '清除 = 不限制（D121：不回通道默认）')
+  driveGeneration(h.hub, h.prompts[1].sessionId, h.prompts[1].requestId, { text: '谢'.repeat(60) })
+  await waitFor(() => h.impl.status().counters.generated === 2)
+  assert.equal(h.impl.status().recentReplies.at(-1).split(' ').slice(2).join(' '), '谢'.repeat(60), '预览也不截')
+})
+
 /* ── D22 与在线门 ───────────────────────────────────────────────────────── */
 
 test('D22：三窗未绑档 = 静默丢 + unbound 计数（零自动建档）', async (t) => {
@@ -223,7 +265,7 @@ test('忙线抑制：p2 在生成中只拦弹幕，礼物（p0）豁免', async 
 
 /* ── 回复落会话（driveGeneration 全事件序） ──────────────────────────────── */
 
-test('回复落会话：完成 → recentReplies 记账 + generated 计数；钳制 ≤50 字', async (t) => {
+test('回复落会话：完成 → recentReplies 记账 + generated 计数；状态预览只修预览（D118：不碰会话里的原文；D121：档未设 = 不截）', async (t) => {
   const h = await makeHarness()
   t.after(h.cleanup)
   await h.impl.handleEvent(danmaku('长回复测试', 100))
@@ -235,9 +277,7 @@ test('回复落会话：完成 → recentReplies 记账 + generated 计数；钳
   const reply = st.recentReplies.at(-1)
   assert.ok(reply, '最近回复有记录')
   const body = reply.split(' ').slice(2).join(' ')
-  assert.ok(body.length <= 51, `回复钳制 ≤50 字（实际 ${body.length}）`)
-  assert.ok(body.endsWith('…'), '硬切带省略号')
-
+  assert.equal(body, longText, '档未设上限：预览原样记录（D121 起没有通道默认 50）')
   // 失败路径（红线 7）：reason 非 completed → failed 计数 + 显式留痕
   await h.impl.handleEvent(danmaku('失败回合', 300))
   await waitFor(() => h.prompts.length === 2)

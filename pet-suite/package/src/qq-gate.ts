@@ -302,8 +302,9 @@ export class QqGate {
   }
 }
 
-/** 回复长度钳制（D23：回复单条 ≤50 字，群私同口径）：优先句边界，其次就近标点，最后硬切。 */
-export function clampReply(text: string, maxChars = 50): string {
+/** 回复长度钳制（D23 起：优先句边界，其次就近标点，最后硬切）。上限必须显式给——D121 起没有
+ *  「默认 50」这回事（那是自定的出厂值，不是平台约束）；上限未设的入口走 clampReplyTo。 */
+export function clampReply(text: string, maxChars: number): string {
   const clean = text.trim()
   if (clean.length <= maxChars) return clean
   const window = clean.slice(0, maxChars)
@@ -314,4 +315,17 @@ export function clampReply(text: string, maxChars = 50): string {
     window.lastIndexOf(';'), window.lastIndexOf(' '), window.lastIndexOf(':'), window.lastIndexOf('：'))
   if (softBreak >= Math.floor(maxChars / 3)) return clean.slice(0, softBreak + 1).trim()
   return `${window}…`
+}
+
+/** D121：按档级上限截断；上限未设（undefined）= 不限制，原样返回（只去首尾空白）。 */
+export function clampReplyTo(text: string, maxChars: number | undefined): string {
+  return maxChars === undefined ? text.trim() : clampReply(text, maxChars)
+}
+
+/** 普通截断（D118：通知 / 报错用）：到上限硬切加省略号，不找句读。诊断信息里的路径、
+ *  冒号、错误码必须完整送达——clampReply 的句边界逻辑会把它们切在 `C:` 这种冒号上。 */
+export function clipText(text: string, maxChars = 400): string {
+  const clean = text.trim()
+  if (clean.length <= maxChars) return clean
+  return `${clean.slice(0, maxChars)}…`
 }

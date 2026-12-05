@@ -9,7 +9,7 @@
 import { existsSync, mkdirSync } from 'node:fs'
 import { isVisionEntry, resolveEntry, sessionMapKey, type EntryId, type ModelBinding } from './model.js'
 import type { PetStore } from './store.js'
-import type { SessionControllerLike, WorkspaceControllerLike } from './hostservices.js'
+import type { SessionControllerLike, WorkspaceControllerLike, WorkspaceRegistryLike } from './hostservices.js'
 import type { ModelPolicy } from './modelpolicy.js'
 
 export class SlotNotConfiguredError extends Error {
@@ -43,6 +43,36 @@ export function slotWorkspacePath(base: string, slot: { name: string; workspaceF
   const root = String(base ?? '').trim().replace(/[\\/]+$/, '')
   const folder = sanitizeWorkspaceFolder(slot.workspaceFolder || slot.name) || 'default'
   return root ? `${root}/${folder}` : ''
+}
+
+/** D127：工作区路径比较。DSH 登记的是 `realpath` 规范化后的绝对路径，插件的 cwd 是
+ *  「根路径 + 档文件夹」直接拼出来的——两边只差分隔符写法，Windows 上还差大小写。 */
+export function sameWorkspacePath(a: string, b: string): boolean {
+  const norm = (value: string): string => String(value ?? '').trim().replace(/\\/g, '/').replace(/\/+$/, '')
+  const left = norm(a)
+  const right = norm(b)
+  return process.platform === 'win32' ? left.toLowerCase() === right.toLowerCase() : left === right
+}
+
+/**
+ * D127：按目录找 DSH 的工作区登记（删档时注销用）。
+ * 优先 `resolveByPath`（与 create 同一套 realpath canon，能对上符号链接/`..`）；
+ * 目录已被删掉时 realpath 会抛 ENOENT，回退到 `list()` 的字面比较。找不到 = undefined。
+ */
+export async function findWorkspaceByPath(
+  registry: Pick<WorkspaceRegistryLike, 'list' | 'resolveByPath'> | undefined,
+  cwd: string,
+): Promise<{ id: string; sessionIds?: readonly string[] } | undefined> {
+  if (!registry || !cwd) return undefined
+  if (typeof registry.resolveByPath === 'function') {
+    try {
+      const found = await registry.resolveByPath(cwd)
+      if (found) return found
+    } catch {
+      /* 目录不存在 / 未登记：回退字面比较 */
+    }
+  }
+  return registry.list?.().find((workspace) => sameWorkspacePath(workspace.path, cwd))
 }
 
 export class SessionMapError extends Error {
@@ -112,6 +142,11 @@ export interface SessionMapDeps {
   modelPolicy?: Pick<ModelPolicy, 'eligible'>
   /** D81：显式日志（红线 7；模型落失败不阻塞会话，但必须留痕）。 */
   log?: (level: 'info' | 'warn', message: string) => void
+  /** D120：会话映射就绪后立刻通知（created = 本次新建）。宿主在 `sessionController.create()`
+   *  **内部**就创建并宣告 agent——那时映射还没写，`agent/created` 监听查不到入口；等 pre-step
+   *  再绑又晚于宿主的提示词组装（先 assemble、后 pre-step），第一回合的人格 / 工具白名单 /
+   *  回复长度规则全都赶不上。core 在这里按 sessionId 找已存活的 agent 立即绑定。 */
+  onMapped?: (sessionId: string, created: boolean) => void
   now(): number
 }
 
@@ -151,18 +186,32 @@ export class SessionMap {
       // D81：老会话（D81 前创建）首次解析补一次会话级模型——否则第一轮仍是
       // 宿主部署默认路由（未配密钥 = MISSING_CREDENTIAL，用户看到「发送失败」）。
       if (existing.modelApplied !== true) await this.ensureModel(existing.sessionId, resolved.slot.id, resolved.slot, entry)
+      this.notifyMapped(existing.sessionId, false)
       return { sessionId: existing.sessionId, created: false, title }
     }
     const sessionId = await this.createSession(resolved.slot)
     this.store.mutate((d) => {
       d.sessionMap[key] = { sessionId, createdAt: this.deps.now(), cardId: currentCard, title: canonical }
     })
+    this.notifyMapped(sessionId, true)
     // 新会话打标题（失败不影响映射；自动标题可能稍后覆盖，属宿主行为）
     await this.titleSession(sessionId, entry)
     // D81：会话级模型在第一条 prompt 之前落好（档绑定 > 链首默认）。
     // D83：视觉入口优先用 core config 的 visionModel。
     await this.ensureModel(sessionId, resolved.slot.id, resolved.slot, entry)
     return { sessionId, created: true, title: canonical }
+  }
+
+  /** D120：映射就绪通知（见 SessionMapDeps.onMapped）。绑定失败不能拖垮会话解析，但要留痕。 */
+  private notifyMapped(sessionId: string, created: boolean): void {
+    try {
+      this.deps.onMapped?.(sessionId, created)
+    } catch (error) {
+      this.deps.log?.(
+        'warn',
+        `[pet-suite] 会话映射后的 agent 绑定失败（第一回合可能缺人格与回复长度规则）：${error instanceof Error ? error.message : String(error)}`,
+      )
+    }
   }
 
   /** D81：按 sessionId 回写 modelApplied（不依赖调用时知道 map key）。 */

@@ -6,7 +6,8 @@
  * 主人不受抑制入 depth-1 待办）→ 入口 resolve（D22：未绑档 = 静默丢 + 计数，
  * 零自动建档）→ sessionController.prompt 入队 → ChatHub 登记 TurnCollector
  * （非 HTTP 收集器，token 累积 / done·error·看门狗收尾）→ 回复经 ws 发回
- * （D23 ≤50 字截断）。生成失败显式回复错误摘要（红线 7），绝不静默。
+ * （D23 ≤50 字截断；D118 起上限同时写进提示词让她照着写，截断只兜底）。生成失败
+ * 显式回复错误摘要（红线 7；D118 起主人面的报错不套聊天字数钳制），绝不静默。
  *
  * 范围裁定（D60/D61）：文本闭环 + QQ 语音链（silk）——语音输入 = record 段 →
  * silk 解码 → 复用 core STT 链（D22 档级闸门同口径）→「【语音转写】」进会话；
@@ -29,12 +30,14 @@ import { getPetCore } from './coreregistry.js'
 import { entryOfSessionFromStore, matchPetCommandText, runPetCommand, type PetDeps } from './commands.js'
 import type { HostContext } from './hostservices.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
-import { buildPromptContent, resolveEntry, type EntryId } from './model.js'
+import { buildPromptContent, resolveEntry, resolveReplyLimit, type EntryId } from './model.js'
 import { wrapUntrusted } from './memory.js'
 import { personLabel } from './identity.js'
 import {
   classifyTrust,
   clampReply,
+  clampReplyTo,
+  clipText,
   parseOnebotFrame,
   QqGate,
   type ParsedQqMessage,
@@ -77,7 +80,9 @@ export const Config = z.object({
     requireAt: z.boolean().default(true).description('群内仅 @ 机器人触发'),
     perGroupPerMinute: z.number().default(6).description('单群每分钟回复上限（D23，出厂 6，实测定）'),
     userCooldownSec: z.number().default(60).description('同用户冷却秒数（D23：60s）'),
-    maxReplyChars: z.number().default(50).description('回复单条上限字符数（D23：50）'),
+    // D121：字段停用——回复字数上限只在档卡设置（空 = 不限制），这里不再参与任何逻辑；
+    // 保留声明只为让存量配置（profile patch 里的 gate.maxReplyChars）照常通过校验。
+    maxReplyChars: z.number().default(50).description('【已停用（D121）】回复字数上限改在「档与入口」的档卡上设置，此字段不再生效，仅为兼容旧配置保留'),
     voicePerGroupPerMinute: z.number().default(3).description('单群每分钟语音转写上限（D21：防 STT 成本攻击面）'),
   }).default({}),
   outputMode: z.string().default('text').description('输出模式：text / voice / text+voice（语音失败自动补发文本）'),
@@ -89,7 +94,7 @@ export interface QqConfig {
   onebot: { enabled: boolean; wsUrl: string; token: string; tokenEnv: string }
   official: { enabled: boolean; appId: string; appSecret: string; secretEnv: string; ownerOpenids: string[]; apiBase: string }
   adminQqs: number[]
-  gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; maxReplyChars: number; voicePerGroupPerMinute: number }
+  gate: { requireAt: boolean; perGroupPerMinute: number; userCooldownSec: number; voicePerGroupPerMinute: number }
   outputMode: string
   ffmpegPath: string
   unboundNotice: boolean
@@ -149,7 +154,6 @@ export function normalizeQqConfig(raw: unknown): QqConfig {
       requireAt: readOf<boolean>(gateRaw.requireAt) !== false,
       perGroupPerMinute: num(readOf<unknown>(gateRaw.perGroupPerMinute), 6, 1, 60),
       userCooldownSec: num(readOf<unknown>(gateRaw.userCooldownSec), 60, 0, 3600),
-      maxReplyChars: num(readOf<unknown>(gateRaw.maxReplyChars), 50, 10, 500),
       voicePerGroupPerMinute: num(readOf<unknown>(gateRaw.voicePerGroupPerMinute), 3, 1, 60),
     },
     outputMode,
@@ -157,6 +161,14 @@ export function normalizeQqConfig(raw: unknown): QqConfig {
     unboundNotice: readOf<boolean>(source.unboundNotice) === true,
   }
 }
+
+/** D118：主人面通知 / 报错的宽松上限（系统提示，不套聊天钳制）；细节段另限，
+ *  给「会话创建失败：」这类前缀留出位置。 */
+const NOTICE_MAX_CHARS = 400
+const NOTICE_DETAIL_CHARS = 300
+/** D121：发给非主人（群成员 / 陌生人）的报错在档没设上限时的保护值——不向不可信来源回显
+ *  大段内部错误面（红线 3）。只管报错，不管聊天回复（聊天回复未设上限 = 不限制）。 */
+const NOTICE_UNTRUSTED_CHARS = 50
 
 // ── 服务注册表（core 的 /pet/v1/qq/status 路由读这里） ──────────────────────
 
@@ -476,7 +488,7 @@ export class QqServiceImpl {
     // D65：QQ 通道命令解析（插件内自解析，§9 #60；边界 = §12 管理员指令条）。
     // 只认 admin_qqs（owner trust）；owner 私聊免 @、群 @ 必需；名单外的命令形态
     // 文本不进这段（按普通消息走原路径 = 静默忽略语义）。命令回复直达 QQ：
-    // 不进 LLM、不占 D23 闸门/幂等、不走 maxReplyChars 钳制（管理面输出非聊天）。
+    // 不进 LLM、不占 D23 闸门/幂等、不做聊天字数截断（管理面输出非聊天）。
     if (trust === 'owner' && (!msg.isGroup || msg.atMe)) {
       const commandInput = matchPetCommandText(msg.text ?? '')
       if (commandInput !== undefined) {
@@ -515,13 +527,13 @@ export class QqServiceImpl {
         this.bumpCounters(msg.source, 'unbound')
         this.warn(`入口未绑档（entry=${entry}）——消息丢弃（D22 零自动建档）`)
         if (this.config.unboundNotice && trust === 'owner' && !msg.isGroup) {
-          await this.sendNotice(msg, '该入口未绑定档（D22），消息未处理。到 DSH 设置 → 鲸鱼娘 → 档与入口 完成绑定后可用。')
+          await this.notify(msg, trust, '该入口未绑定档（D22），消息未处理。到 DSH 设置 → 鲸鱼娘 → 档与入口 完成绑定后可用。')
         }
         return
       }
       this.bumpCounters(msg.source, 'failed')
       this.warn(`会话解析失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
-      await this.sendNotice(msg, `会话创建失败：${clampReply(error instanceof Error ? error.message : String(error), 80)}`)
+      await this.notify(msg, trust, `会话创建失败：${clipText(error instanceof Error ? error.message : String(error), NOTICE_DETAIL_CHARS)}`)
       return
     }
 
@@ -552,7 +564,8 @@ export class QqServiceImpl {
           const message = error instanceof Error ? error.message : String(error)
           this.warn(`语音转写失败（entry=${entry}）：${message}`)
           // 红线 7：owner 显式回错误；群内静默丢（不向不可信来源回显内部错误面）。
-          if (trust === 'owner') await this.sendNotice(msg, `语音转写失败：${clampReply(message, 80)}`)
+          // D118：报错走 notify（主人面不套聊天字数钳制，错误原因完整送达）。
+          if (trust === 'owner') await this.notify(msg, trust, `语音转写失败：${clipText(message, NOTICE_DETAIL_CHARS)}`, this.replyLimitOf(sessionId))
           return
         }
       }
@@ -601,38 +614,41 @@ export class QqServiceImpl {
   }
 
   private async deliver(entry: string, msg: ParsedQqMessage, sessionId: string, trust: import('./memory.js').MessageTrust, result: CollectorResult): Promise<void> {
+    // D119/D121：本条会话生效的字数上限（档级；未设 = 不限制），文本与语音同用。
+    const limit = this.replyLimitOf(sessionId)
     try {
       if (!result.ok) {
         this.bumpCounters(msg.source, 'failed')
-        // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ（≤50 字）；错误分支不语音化。
-        await this.reply(msg, `生成失败：${result.message || result.code}`)
+        // 红线 7：生成失败显式降级 —— 把错误摘要发回 QQ；错误分支不语音化。
+        // D118：走 notify——主人面不套聊天字数钳制（原因完整送达），非主人仍按上限截。
+        await this.notify(msg, trust, `生成失败：${result.message || result.code}`, limit)
         return
       }
       const text = result.text.trim()
       if (!text) {
         this.bumpCounters(msg.source, 'failed')
-        await this.reply(msg, '生成失败：本轮没有产出文本（回复为空）')
+        await this.notify(msg, trust, '生成失败：本轮没有产出文本（回复为空）', limit)
         return
       }
       const mode = this.config.outputMode
       let delivered = false
       let voiceError = ''
       if (mode !== 'voice') {
-        await this.reply(msg, text)
+        await this.reply(msg, text, limit)
         delivered = true
       }
       if (mode !== 'text') {
         // D61 语音输出：TTS → mp3 → silk → record 段。任何一步失败显式留痕；
         // voice 模式下语音失败 = 显式降级补发文本（红线 7，设计稿 §11.2 写死）。
         try {
-          await this.sendVoiceReply(msg, sessionId, text)
+          await this.sendVoiceReply(msg, sessionId, text, limit)
           delivered = true
         } catch (error) {
           voiceError = error instanceof Error ? error.message : String(error)
           this.warn(`语音回复失败（entry=${entry}）：${voiceError}${delivered ? '' : ' —— 降级补发文本（红线 7）'}`)
         }
       }
-      if (!delivered) await this.reply(msg, text)
+      if (!delivered) await this.reply(msg, text, limit)
       this.bumpCounters(msg.source, 'replied')
       if (trust !== 'owner') this.gate.commitReply(msg, trust)
       this.log(`已回复（entry=${entry} mode=${mode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
@@ -642,8 +658,9 @@ export class QqServiceImpl {
     }
   }
 
-  /** D61：回复文本 → TTS（按会话所属档计 D22 tts 闸门）→ mp3 → silk → record 段。 */
-  private async sendVoiceReply(msg: ParsedQqMessage, sessionId: string, text: string): Promise<void> {
+  /** D61：回复文本 → TTS（按会话所属档计 D22 tts 闸门）→ mp3 → silk → record 段。
+   *  limit = 本会话生效的档级回复上限（replyLimitOf）；未设 = 不截。 */
+  private async sendVoiceReply(msg: ParsedQqMessage, sessionId: string, text: string, limit?: number): Promise<void> {
     if (msg.source === 'official') {
       // D70：官方传输 v1 无语音发送能力（§12.1）——显式报错走 deliver 的降级补文本。
       throw new Error('官方 Bot 传输暂不支持语音输出（v1 文本闭环）——降级补发文本')
@@ -654,7 +671,7 @@ export class QqServiceImpl {
     if (!tts) throw new Error('语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
     const ffmpeg = resolveFfmpeg(this.config.ffmpegPath)
     if (!ffmpeg) throw new Error('未找到 ffmpeg（语音输出需转码 silk）——配置 qq 行 ffmpegPath 或安装到 PATH')
-    const spoken = clampReply(text, this.config.gate.maxReplyChars)
+    const spoken = clampReplyTo(text, limit)
     // slotId：与 /pet/v1/tts 同口径（会话映射到档时按该档计 D22 tts 闸门/频次）
     let slotId: string | undefined
     const entry = entryOfSessionFromStore(sessionId, this.core.store)
@@ -669,21 +686,50 @@ export class QqServiceImpl {
     else await t.sendPrivateRecord(msg.senderId!, file)
   }
 
-  private async reply(msg: ParsedQqMessage, text: string): Promise<void> {
-    const t = this.transportOf(msg.source)
-    if (!t) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，回复未发送`)
-    const clamped = clampReply(text, this.config.gate.maxReplyChars)
-    const opts = { msgId: msg.messageId || undefined }
-    if (msg.isGroup && msg.groupId !== null) {
-      await t.sendGroupText(msg.groupId, clamped, opts)
-      return
-    }
-    await t.sendPrivateText(msg.senderId!, clamped, opts)
+  /** D119/D121：本条会话生效的回复字数上限 = 档级 `slot.replyCharLimit`；档未设 / 会话不在映射里 /
+   *  档解析失败 = undefined（不限制——D121 起没有通道默认）。与【回复长度·硬性限制】system 段
+   *  同源（agentbind 用同一个 resolveReplyLimit）——提示词让她写多短，发送侧就按多短截。 */
+  private replyLimitOf(sessionId?: string): number | undefined {
+    if (!sessionId) return undefined
+    const entry = entryOfSessionFromStore(sessionId, this.core.store)
+    if (!entry) return undefined
+    const resolved = resolveEntry(entry, this.core.store.get())
+    return resolved.ok ? resolveReplyLimit(resolved.slot) : undefined
   }
 
-  /** 通知类消息（未绑档提示 / 会话创建失败）：不走闸门（owner 主动面），照发。 */
-  private async sendNotice(msg: ParsedQqMessage, text: string): Promise<void> {
-    await this.reply(msg, text)
+  /** 聊天回复发送：按档级上限截断（发送侧兜底——上限已写进提示词 system 段，这里是同一个数）；
+   *  未设上限 = 原样发出。 */
+  private async reply(msg: ParsedQqMessage, text: string, limit?: number): Promise<void> {
+    await this.sendText(msg, clampReplyTo(text, limit))
+  }
+
+  /** 通知 / 报错（未绑档提示、会话创建失败、转写失败、生成失败）。
+   *
+   * D118：这是系统提示，不是她的聊天回复——主人面不做聊天字数截断，只做宽松的普通截断。
+   * 此前 50 字钳制会把报错切在半路（活宿主实测：「会话创建失败：DSH 未能解析 workspace
+   * （C:」——句边界逻辑断在了路径的冒号上），主人看不到真正的原因。
+   * 非主人（群成员 / 陌生人）始终按上限截：不向不可信来源回显大段内部错误面（红线 3）——
+   * 档没设上限时用 NOTICE_UNTRUSTED_CHARS 这个固定保护值，与聊天回复长度无关（D121）。 */
+  private async notify(
+    msg: ParsedQqMessage,
+    trust: import('./memory.js').MessageTrust,
+    text: string,
+    limit?: number,
+  ): Promise<void> {
+    const out = trust === 'owner' ? clipText(text, NOTICE_MAX_CHARS) : clampReply(text, limit ?? NOTICE_UNTRUSTED_CHARS)
+    await this.sendText(msg, out)
+  }
+
+  /** 按来源路由发送定稿文本（长度已由调用方处理）。 */
+  private async sendText(msg: ParsedQqMessage, text: string): Promise<void> {
+    const t = this.transportOf(msg.source)
+    if (!t) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，回复未发送`)
+    const opts = { msgId: msg.messageId || undefined }
+    if (msg.isGroup && msg.groupId !== null) {
+      await t.sendGroupText(msg.groupId, text, opts)
+      return
+    }
+    await t.sendPrivateText(msg.senderId!, text, opts)
   }
 
   // ── D21 语音输入：取字节 → 解码成 16k WAV → 复用 core 的 STT 链 ──────────────

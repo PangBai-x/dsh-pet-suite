@@ -3,7 +3,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
@@ -385,6 +385,29 @@ test('D109 setWorkspaceFolder：档工作区子目录落盘/清空 + 审计', (t
   assert.equal(mgr.setWorkspaceFolder('nope', 'x').ok, false)
 })
 
+// ── D119：档级回复字数上限 ─────────────────────────────────────────────────
+test('D119 setReplyCharLimit：落盘 / 清除 / 审计 + 非法值拒绝且不落盘', (t) => {
+  const { mgr, store, audits, cleanup } = setup()
+  t.after(cleanup)
+  assert.equal(store.slot('default')?.replyCharLimit, undefined, '默认未设（不限制）')
+  const set = mgr.setReplyCharLimit('default', 200, 'tester')
+  assert.equal(set.ok, true)
+  assert.equal(store.slot('default').replyCharLimit, 200)
+  assert.match(set.note, /200 字/)
+  assert.equal(audits.at(-1).action, 'slot.reply-char-limit')
+  assert.equal(audits.at(-1).detail, '200')
+  for (const bad of [0, 9, 501, 60.5, NaN]) {
+    const rejected = mgr.setReplyCharLimit('default', bad)
+    assert.equal(rejected.ok, false, `非法值 ${bad} 被拒绝`)
+    assert.equal(store.slot('default').replyCharLimit, 200, `非法值 ${bad} 不落盘`)
+  }
+  const clear = mgr.setReplyCharLimit('default', undefined)
+  assert.equal(clear.ok, true)
+  assert.equal(store.slot('default').replyCharLimit, undefined, '清除 = 删字段（不是写 0）')
+  assert.equal(audits.at(-1).detail, '(不限制)')
+  assert.equal(mgr.setReplyCharLimit('nope', 50).ok, false)
+})
+
 test('D112 新建档即带会话目录 + 无 default 时主卡回退卡库首卡', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-create-folder-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
@@ -406,4 +429,105 @@ test('D112 新建档即带会话目录 + 无 default 时主卡回退卡库首卡
   const plain = mgr.createSlot('创作档', '起步卡', 'admin', '  ')
   assert.equal(plain.ok, true)
   assert.equal(plain.value.workspaceFolder, undefined)
+})
+
+// ── D122：入口会话重置 ─────────────────────────────────────────────────────
+test('D122 forgetSession：归档入口会话 + 清映射 + 摘对话日志行；绑定 / 档 / 其它会话不动', async (t) => {
+  const { store, audits, cleanup } = setup()
+  t.after(cleanup)
+  const archived = []
+  const pruned = []
+  const mgr = new SlotManager(store, {
+    now: () => Date.now(),
+    audit: (actor, entry, action, result, detail) => audits.push({ actor, entry, action, result, detail }),
+    archiveSession: async (sessionId) => { archived.push(sessionId) },
+    conversations: { clear: () => {}, pruneSession: (slotId, sessionId) => { pruned.push([slotId, sessionId]); return 3 } },
+  })
+  store.mutate((d) => {
+    const cardId = Object.keys(d.cards)[0]
+    d.sessionMap['pet-files|default'] = { sessionId: 'sess-a', createdAt: 1, cardId }
+    d.sessionMap['pet-ai|default'] = { sessionId: 'sess-b', createdAt: 1, cardId }
+  })
+  // 高危二次确认：码不匹配 = 拒绝，且什么都不动
+  const denied = mgr.forgetSession('pet-files', '000000', '123456', 'tester')
+  assert.equal(denied.ok, false)
+  assert.equal(store.sessionRecord('pet-files|default')?.sessionId, 'sess-a')
+  const out = mgr.forgetSession('pet-files', '424242', '424242', 'tester')
+  assert.equal(out.ok, true)
+  assert.equal(out.value.sessionId, 'sess-a')
+  assert.equal(store.sessionRecord('pet-files|default'), undefined, '映射已清（下一条消息会新建会话）')
+  assert.equal(store.sessionRecord('pet-ai|default')?.sessionId, 'sess-b', '同档其它入口的会话不动')
+  assert.equal(store.binding('pet-files')?.slotId, 'default', '绑定不动')
+  assert.ok(store.slot('default'), '档不动')
+  assert.equal(audits.at(-1).action, 'session.forget')
+  assert.equal(audits.at(-1).detail, 'sess-a')
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(archived, ['sess-a'], 'DSH 侧会话归档')
+  assert.deepEqual(pruned, [['default', 'sess-a']], '档内对话日志摘掉该会话的行')
+  // 没有会话的入口：幂等成功；未绑定的入口：拒绝
+  assert.equal(mgr.forgetSession('pet-shot', '1', '1').ok, true)
+  assert.equal(mgr.forgetSession('qq-group:404', '1', '1').ok, false)
+  assert.deepEqual(archived, ['sess-a'], '上面两次都不触发归档')
+})
+
+// ── D127：删档顺手注销 DSH 工作区登记 ───────────────────────────────────────
+test('D127 删档：请求注销该档的 DSH 工作区登记（只摘登记；失败不阻塞删档）', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = seededStore(T0, dir)
+  const released = []
+  const archived = []
+  const mgr = new SlotManager(store, {
+    now: () => T0,
+    audit: () => {},
+    archiveSession: async (sessionId) => { archived.push(sessionId) },
+    releaseWorkspace: async (slot, sessionIds) => { released.push({ slot, sessionIds: [...sessionIds] }); return true },
+  })
+  const created = mgr.createSlot('要删的档', '', 'admin', 'old-room')
+  const slotId = created.value.id
+  store.mutate((d) => {
+    d.sessionMap[`pet-ai|${slotId}`] = { sessionId: 'session-a', createdAt: T0, cardId: 'card-x' }
+    d.sessionMap[`qq-private|${slotId}`] = { sessionId: 'session-b', createdAt: T0, cardId: 'card-x' }
+    d.distill[slotId] = { cursors: {}, distillSessionId: 'session-distill' }
+  })
+  const r = mgr.deleteSlot(slotId, 'CODE1', 'CODE1')
+  assert.equal(r.ok, true)
+  assert.match(r.note, /工作区登记随档注销/)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(released.length, 1, '删档只请求一次注销')
+  assert.deepEqual(released[0].slot, { name: '要删的档', workspaceFolder: 'old-room' }, '带档目录信息（实现方拼 cwd）')
+  assert.deepEqual(released[0].sessionIds.sort(), ['session-a', 'session-b', 'session-distill'], '随档归档的会话 id 一并给出（判定登记里只剩本档会话）')
+  assert.deepEqual(archived.sort(), ['session-a', 'session-b', 'session-distill'], '会话归档照旧')
+
+  // 注销抛错 / 返回 false：删档本身不受影响
+  const failing = new SlotManager(store, {
+    now: () => T0,
+    audit: () => {},
+    releaseWorkspace: async () => { throw new Error('host down') },
+  })
+  const created2 = failing.createSlot('要删的档2', '', 'admin', 'old-room')
+  const r2 = failing.deleteSlot(created2.value.id, 'CODE2', 'CODE2')
+  assert.equal(r2.ok, true, '注销失败不阻塞删档')
+  await new Promise((resolve) => setImmediate(resolve))
+
+  // 没配 releaseWorkspace（老实现 / 测试夹具）：删档照常，不报错
+  const plain = new SlotManager(store, { now: () => T0, audit: () => {} })
+  const created3 = plain.createSlot('要删的档3', '', 'admin', 'old-room')
+  assert.equal(plain.deleteSlot(created3.value.id, 'CODE3', 'CODE3').ok, true)
+  await new Promise((resolve) => setImmediate(resolve))
+})
+
+test('D127 接线护栏：core 删档时按目录注销 DSH 工作区登记，共用目录 / 有外来未归档会话时不摘', () => {
+  const core = readFileSync(new URL('../package/src/core.ts', import.meta.url), 'utf8')
+  // 注销入口必须是 workspaceController.delete（只摘登记，不删文件夹与会话文件）
+  assert.match(core, /workspaceController\.delete\(\{ workspaceId: target\.id \}\)/, '注销走宿主 delete')
+  // 同目录还有别的档在用 → 不摘（登记是目录级的）
+  assert.match(core, /const stillUsed = Object\.values\(store\.get\(\)\.slots\)[\s\S]{0,200}sameWorkspacePath\(slotWorkspacePath\(base, other\), cwd\)/, '共用目录保护')
+  // 登记里还有不属于本档的未归档会话 → 不摘
+  assert.match(core, /const foreign = \(target\.sessionIds \?\? \[\]\)\.filter\(\(id\) => !archived\.has\(id\)\)/, '外来会话保护')
+  assert.match(core, /foreign\.length > 0[\s\S]{0,200}return false/, '有外来会话就不注销')
+  // 失败显式留痕（红线 7），不静默——日志 + 审计两处都有
+  assert.match(core, /工作区登记注销失败/, '注销失败要留痕')
+  assert.match(core, /宿主没有 workspaceRegistry/, '宿主缺查登记的服务也要留痕（不静默跳过）')
+  assert.match(core, /'slot\.workspace-release'/, '注销结果进审计（跳过 / 失败都留痕）')
 })

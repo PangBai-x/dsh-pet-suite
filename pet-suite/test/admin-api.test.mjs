@@ -63,6 +63,36 @@ test('slots create：成功落盘 + 缺字段 400 + 未知 op 400（D64）', (t)
   assert.match(bad.error, /create \/ rename/)
 })
 
+test('D129：slots create 一次带全套配置（新建档 = 配完保存即完成）', (t) => {
+  const { mgr, deps, cleanup } = setup()
+  t.after(cleanup)
+  const card = mgr.createCard('溟月', '你是溟月。').value
+  const r = handleAdminSlots(deps, {
+    op: 'create', name: '全配档', mainCardId: card.id, workspaceFolder: 'full',
+    replyCharLimit: 80,
+    chatModel: { provider: 'p', model: 'm', reasoningEffort: 'low' },
+    ttsBinding: { channelId: 'c', voiceIds: ['alloy'] },
+    capabilities: { stt: { enabled: false, cooldownSec: 5, dailyLimit: 2 } },
+    distillEnabled: true,
+  })
+  assert.equal(r.ok, true, r.error)
+  const slot = mgr.findSlotByName('全配档')
+  assert.equal(slot.mainCardId, card.id, 'mainCardId 可直接按 id 绑定')
+  assert.equal(slot.workspaceFolder, 'full')
+  assert.equal(slot.replyCharLimit, 80)
+  assert.deepEqual(slot.chatModel, { provider: 'p', model: 'm', reasoningEffort: 'low' })
+  assert.deepEqual(slot.ttsBinding, { channelId: 'c', voiceIds: ['alloy'] })
+  assert.deepEqual(slot.capabilities.stt, { enabled: false, cooldownSec: 5, dailyLimit: 2 })
+  assert.equal(slot.capabilities.tts.enabled, true, '未给的能力沿用出厂值')
+  assert.equal(slot.distillEnabled, true)
+  assert.match(r.note, /全套配置/)
+  // 校验仍走同一套 400 口径（脏值宁可拒绝，不静默落盘）
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '坏模型', chatModel: { provider: '', model: 'm' } }).status, 400)
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '坏字数', replyCharLimit: 9 }).status, 400)
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '坏能力', capabilities: { stt: { enabled: true, cooldownSec: -1, dailyLimit: 0 } } }).status, 400)
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '坏主卡', mainCardId: 'card-not-exist' }).status, 409)
+})
+
 test('slots rename/set-main-card：重名 409、卡不存在 409（D64）', (t) => {
   const { mgr, deps, cleanup } = setup()
   t.after(cleanup)
@@ -148,6 +178,21 @@ test('slots delete：确认码三态 + 码空间与 /pet 命令同源（D64）',
 })
 
 /* ── /pet/v1/admin/cards ─────────────────────────────────────────────────── */
+
+test('D129：cards create 一次带全字段（新建卡 = 配完保存即完成）', (t) => {
+  const { mgr, deps, cleanup } = setup()
+  t.after(cleanup)
+  const r = handleAdminCards(deps, {
+    op: 'create', name: '全配卡', personaPrompt: '你是冥月。', style: '沉稳',
+    taboos: '不说自己是 AI', examples: '主人：你好\n冥月：嗯。',
+  })
+  assert.equal(r.ok, true, r.error)
+  assert.equal(r.value.style, '沉稳')
+  assert.equal(r.value.taboos, '不说自己是 AI')
+  assert.match(r.value.examples, /主人：你好/)
+  assert.equal(mgr.findCardByName('全配卡').version, 1)
+  assert.doesNotMatch(r.note, /提示词为空/, '带提示词时不得再说「提示词为空」')
+})
 
 test('cards create/update/delete：全字段编辑 version+1 + usedBy 守卫（D64）', (t) => {
   const { mgr, store, deps, cleanup } = setup()
@@ -257,4 +302,60 @@ test('D109 admin slots set-workspace-folder：校验 + 持久化', (t) => {
   assert.equal(tooLong.status, 400)
   const missing = handleAdminSlots(deps, { op: 'set-workspace-folder', folder: 'x' })
   assert.equal(missing.status, 400)
+})
+
+test('D119 admin slots set-reply-char-limit：10–500 整数校验 + 落盘 + null 清除', (t) => {
+  const { deps, store, cleanup } = setup()
+  t.after(cleanup)
+  const ok = handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'default', limit: 200 })
+  assert.equal(ok.ok, true)
+  assert.equal(store.slot('default').replyCharLimit, 200)
+  assert.match(ok.note, /回复字数上限：200 字/)
+  const cleared = handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'default', limit: null })
+  assert.equal(cleared.ok, true)
+  assert.equal(store.slot('default').replyCharLimit, undefined)
+  // 边界值合法
+  assert.equal(handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'default', limit: 10 }).ok, true)
+  assert.equal(handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'default', limit: 500 }).ok, true)
+  for (const bad of [9, 501, 60.5, '200', true]) {
+    const rejected = handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'default', limit: bad })
+    assert.equal(rejected.status, 400, `非法值 ${String(bad)} → 400`)
+  }
+  assert.equal(store.slot('default').replyCharLimit, 500, '非法值不落盘')
+  const missing = handleAdminSlots(deps, { op: 'set-reply-char-limit', limit: 50 })
+  assert.equal(missing.status, 400)
+  const noSlot = handleAdminSlots(deps, { op: 'set-reply-char-limit', slotId: 'nope', limit: 50 })
+  assert.equal(noSlot.ok, false)
+  assert.equal(noSlot.status, 409)
+})
+
+test('D122 bindings forget-session：两段式确认——无码发码、带码才归档并清映射；绑定与档不动', async (t) => {
+  const { store, deps, cleanup } = setup()
+  t.after(cleanup)
+  store.mutate((d) => {
+    d.sessionMap['pet-files|default'] = { sessionId: 'sess-forget', createdAt: 1, cardId: 'card-mingyue' }
+  })
+  // 缺 entry = 400
+  assert.equal(handleAdminBindings(deps, { op: 'forget-session' }).status, 400)
+  // 无码：confirm-required + 发码；映射还在
+  const first = handleAdminBindings(deps, { op: 'forget-session', entry: 'pet-files' })
+  assert.equal(first.ok, false)
+  assert.equal(first.code, 'confirm-required')
+  assert.ok(first.confirmCode)
+  assert.equal(store.get().sessionMap['pet-files|default'].sessionId, 'sess-forget', '没带码不执行')
+  // 错码：拒绝
+  assert.equal(handleAdminBindings(deps, { op: 'forget-session', entry: 'pet-files', confirmCode: '000000' }).status, 400)
+  // 重新发起 → 带码执行
+  const second = handleAdminBindings(deps, { op: 'forget-session', entry: 'pet-files' })
+  const done = handleAdminBindings(deps, { op: 'forget-session', entry: 'pet-files', confirmCode: second.confirmCode })
+  assert.equal(done.ok, true)
+  assert.match(done.note, /已归档/)
+  assert.equal(store.get().sessionMap['pet-files|default'], undefined, '映射已清')
+  assert.equal(store.get().bindings['pet-files'].slotId, 'default', '绑定不动')
+  assert.ok(store.get().slots.default, '档不动')
+  // 未绑定的入口：带有效码也拒绝（409）
+  const ask = handleAdminBindings(deps, { op: 'forget-session', entry: 'qq-group:404' })
+  const unbound = handleAdminBindings(deps, { op: 'forget-session', entry: 'qq-group:404', confirmCode: ask.confirmCode })
+  assert.equal(unbound.status, 409)
+  assert.match(unbound.error, /未绑定档/)
 })

@@ -11,7 +11,7 @@
  * 每条操作写审计（§9.3）。直播间不注册任何命令（红线 3：弹幕昵称可伪造）。
  */
 
-import { resolveEntry } from './model.js'
+import { normalizeReplyCharLimit, resolveEntry } from './model.js'
 import type { EntryId } from './model.js'
 import { injectNote, type AgentBindDeps } from './agentbind.js'
 import { entryLabel } from './sessionmap.js'
@@ -322,6 +322,8 @@ function handleStatus(deps: PetDeps, ctx: PetCommandContext): CommandResultLike 
     .join(' ')
   // §9.4（D62）：搜索/推理当前生效值 + 逐键来源（scope 覆盖 / 通道默认 / 出厂矩阵）
   const knobs = resolveKnobs(entry, deps.channelDefaults(), sanitizeOverride(deps.store.knob(entry)))
+  // D119/D121：档级回复字数上限（本档所有入口同一口径）；未设 = 不限制（D121 起没有通道默认）。
+  const replyLimit = normalizeReplyCharLimit(slot.replyCharLimit)
   const lines = [
     `入口：${entryLabel(entry)}${temporary ? '（临时换档）' : ''}`,
     `档：${slot.name}${slot.factory ? '（出厂）' : ''}`,
@@ -329,6 +331,7 @@ function handleStatus(deps: PetDeps, ctx: PetCommandContext): CommandResultLike 
     `模型：${slot.chatModel ? `${slot.chatModel.provider}/${slot.chatModel.model}（effort=${slot.chatModel.reasoningEffort ?? 'default'}）` : '链首默认'}`,
     `TTS：${slot.ttsBinding ? `${slot.ttsBinding.channelId} 音色 ${slot.ttsBinding.voiceIds.join('/')}` : '链首默认'}`,
     `能力：${caps}`,
+    `回复上限：${replyLimit ? `${replyLimit} 字（档级，本档所有入口同一口径）` : '未设（不限制）'}`,
     `搜索：${knobs.search}（${SRC_LABEL[knobs.searchSource]}）· 推理：${knobs.reasoning}（${SRC_LABEL[knobs.reasoningSource]}）`,
     `工具白名单：${deps.toolWhitelist().join(', ')}`,
   ]

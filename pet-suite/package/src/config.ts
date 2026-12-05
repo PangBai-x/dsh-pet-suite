@@ -53,7 +53,8 @@ export interface CoreConfig {
    *  openai-chat / qwen-chat / dashscope-multimodal / whisper-transcriptions；
    *  apiKey 是凭据，明文存插件配置（与 chatChain 同信任边界）。 */
   sttChain: SttRingBinding[]
-  /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。 */
+  /** §9.4 通道 × 场景默认矩阵（M1 数据面，M5 消费）。D129：QQ 两种传输共用 qq 一个键；
+   *  qq-official / qq-onebot 仅作存量配置兼容读取，代码不再写入。 */
   channelDefaults: Record<string, ChannelKnobs>
   /** M1.5 记忆蒸馏（§10.1）：enabled 出厂 false（自动触发烧模型额度，用户裁定）；
    *  手动 /pet 记忆 提炼 不受门控。 */
@@ -120,8 +121,11 @@ export const ConfigSchema = z.object({
     .object({
       pet: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
       web: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }),
-      'qq-official': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
-      'qq-onebot': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
+      // D129：新写入只落 qq 一个键；老键保留读取兼容，但不能给 qq 造默认值，
+      // 否则存量 qq-official / qq-onebot 配置会被界面对齐成出厂值（实际运行仍读老键）。
+      qq: z.object({ search: z.union(['off', 'auto', 'always']).default('auto'), reasoning: z.union(REASONING_EFFORTS).default('default') }).required(false),
+      'qq-official': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }).required(false),
+      'qq-onebot': z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }).required(false),
       live: z.object({ search: z.union(['off', 'auto', 'always']).default('off'), reasoning: z.union(REASONING_EFFORTS).default('low') }),
     })
     .volatile(),

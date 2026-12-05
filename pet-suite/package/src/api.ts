@@ -57,7 +57,7 @@ import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getLiveService } from './live.js'
 import { getQqService } from './qq.js'
-import { PET_ENTRIES } from './model.js'
+import { normalizeReplyCharLimit, PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
 const QUERY_TIMEOUT_MS = 15_000
@@ -113,6 +113,10 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
       /** D101/D115：档级蒸馏总开关（含老字段，前端开关据此回显；此前漏下发导致永远勾不上）。 */
       distillEnabled: slot.distillEnabled === true,
       distillGroups: slot.distillGroups === true,
+      /** D119：档级回复字数上限（null = 未设 = 不限制，D121）。必须下发——档卡编辑器的输入框据此回显
+       *  （D115 教训）。脏值（越界 / 非数字，如手改数据文件）按未设下发：运行时本来就当未设处理
+       *  （resolveReplyLimit），界面不能显示一个不生效的数。 */
+      replyCharLimit: normalizeReplyCharLimit(slot.replyCharLimit) ?? null,
       /** D112：仅存量旧数据的历史标记，新档不再产出；旧出厂档同样可删。 */
       factory: Boolean(slot.factory),
       entries,

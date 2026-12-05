@@ -9,7 +9,7 @@
  *   校验类 400 / 业务冲突 409（重名、restoredFrom 拒绝、usedBy 拒绝等）。
  */
 
-import { CAPABILITIES, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
+import { CAPABILITIES, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
 import type { SlotManager } from './slots.js'
 import type { issueConfirmCode, takeConfirmCode } from './confirm.js'
 
@@ -84,6 +84,15 @@ function validateCapabilityPolicy(raw: unknown): CapabilityPolicy | 'invalid' {
   return { enabled: obj.enabled === true, cooldownSec: Math.floor(cooldownSec), dailyLimit: Math.floor(dailyLimit) }
 }
 
+/** D129：create 与 set-reply-char-limit 共用同一口径；null / 空 = 清除（不限制）。 */
+function parseReplyLimit(raw: unknown): { ok: true; value: number | undefined } | { ok: false } {
+  const isClear = raw === null || raw === undefined || raw === ''
+  if (isClear) return { ok: true, value: undefined }
+  const limit = typeof raw === 'number' ? raw : undefined
+  if (limit === undefined || normalizeReplyCharLimit(limit) !== limit) return { ok: false }
+  return { ok: true, value: limit }
+}
+
 // ── 高危确认两段式 ─────────────────────────────────────────────────────────
 
 function confirmGuard(
@@ -104,7 +113,7 @@ function confirmGuard(
 
 // ── /pet/v1/admin/slots ────────────────────────────────────────────────────
 
-const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-capability', 'set-entries', 'delete'] as const
+const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-reply-char-limit', 'set-capability', 'set-entries', 'delete'] as const
 
 export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -120,7 +129,41 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const folder = str(body.workspaceFolder ?? body.folder ?? '').trim()
       if (folder.length > 120) return { ok: false, error: 'workspaceFolder 不能超过 120 字符', status: 400 }
       const entries = Array.isArray(body.entries) ? body.entries.map((e) => String(e).trim()) : []
-      const outcome = deps.slots.createSlot(str(body.name).trim(), str(body.mainCardName).trim() || undefined, 'admin', folder, entries)
+      // D129：设置页「新建档」= 展开完整档卡后点一次保存；create 一次带全套可选配置。
+      const mainCardId = str(body.mainCardId).trim()
+      const limit = parseReplyLimit(body.replyCharLimit)
+      if (!limit.ok) return { ok: false, error: `replyCharLimit 需要是 ${REPLY_CHAR_LIMIT_MIN}–${REPLY_CHAR_LIMIT_MAX} 的整数（或 null 清除）`, status: 400 }
+      const chatModel = validateChatModel(body.chatModel)
+      if (chatModel === 'invalid') return { ok: false, error: 'chatModel 需要 {provider, model}（或 null 清除）', status: 400 }
+      const ttsBinding = validateTtsBinding(body.ttsBinding)
+      if (ttsBinding === 'invalid') return { ok: false, error: 'ttsBinding 需要 {channelId, voiceIds[]}（或 null 清除）', status: 400 }
+      const capabilities: Record<string, CapabilityPolicy> = {}
+      if (body.capabilities !== undefined) {
+        if (typeof body.capabilities !== 'object' || body.capabilities === null) {
+          return { ok: false, error: 'capabilities 需要 {stt/imagegen/videogen/tts: {enabled, cooldownSec, dailyLimit}}', status: 400 }
+        }
+        const caps = readBody(body.capabilities)
+        for (const key of CAPABILITIES) {
+          if (caps[key] === undefined) continue
+          const policy = validateCapabilityPolicy(caps[key])
+          if (policy === 'invalid') return { ok: false, error: `capabilities.${key} 需要 {enabled, cooldownSec≥0, dailyLimit≥0}`, status: 400 }
+          capabilities[key] = policy
+        }
+      }
+      if (body.distillEnabled !== undefined && typeof body.distillEnabled !== 'boolean') {
+        return { ok: false, error: 'distillEnabled 需要 boolean', status: 400 }
+      }
+      const outcome = deps.slots.createSlot(
+        str(body.name).trim(), str(body.mainCardName).trim() || undefined, 'admin', folder, entries,
+        {
+          ...(mainCardId ? { mainCardId } : {}),
+          ...(body.chatModel !== undefined && body.chatModel !== null && body.chatModel !== '' ? { chatModel } : {}),
+          ...(body.ttsBinding !== undefined && body.ttsBinding !== null && body.ttsBinding !== '' ? { ttsBinding } : {}),
+          replyCharLimit: limit.value,
+          capabilities,
+          distillEnabled: body.distillEnabled === true,
+        },
+      )
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
     }
     case 'rename': {
@@ -164,6 +207,17 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const folder = String(body.folder ?? '').trim()
       if (folder.length > 120) return { ok: false, error: 'folder 不能超过 120 字符', status: 400 }
       const outcome = deps.slots.setWorkspaceFolder(str(body.slotId).trim(), folder)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-reply-char-limit': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      // D119：null / 空串 = 清除（= 不限制，D121 起没有通道默认）；否则必须是 10–500 的整数。
+      const limit = parseReplyLimit(body.limit)
+      if (!limit.ok) {
+        return { ok: false, error: `limit 需要是 ${REPLY_CHAR_LIMIT_MIN}–${REPLY_CHAR_LIMIT_MAX} 的整数（或 null 清除）`, status: 400 }
+      }
+      const outcome = deps.slots.setReplyCharLimit(str(body.slotId).trim(), limit.value)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
     case 'set-capability': {
@@ -213,7 +267,12 @@ export function handleAdminCards(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
     case 'create': {
       const missing = need(body, 'name')
       if (missing) return { ok: false, error: missing, status: 400 }
-      const outcome = deps.slots.createCard(str(body.name).trim(), str(body.personaPrompt))
+      // D129：新建卡展开全字段表单后一次保存，不再「建完再编辑」。
+      const extra: { style?: string; taboos?: string; examples?: string } = {}
+      for (const field of ['style', 'taboos', 'examples'] as const) {
+        if (body[field] !== undefined) extra[field] = str(body[field])
+      }
+      const outcome = deps.slots.createCard(str(body.name).trim(), str(body.personaPrompt), 'admin', extra)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
     }
     case 'update': {
@@ -243,7 +302,7 @@ export function handleAdminCards(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
 
 // ── /pet/v1/admin/bindings ─────────────────────────────────────────────────
 
-const BINDING_OPS = ['rebind', 'switch-card', 'temp-rebind', 'restore', 'unbind'] as const
+const BINDING_OPS = ['rebind', 'switch-card', 'temp-rebind', 'restore', 'unbind', 'forget-session'] as const
 
 export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -281,6 +340,16 @@ export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminO
       if (missing) return { ok: false, error: missing, status: 400 }
       const outcome = deps.slots.unbindEntry(str(body.entry).trim() as EntryId)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'forget-session': {
+      // D122：重置入口会话（归档 + 清映射）——高危二次确认，与删档 / 删卡同两段式。
+      const missing = need(body, 'entry')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const entry = str(body.entry).trim() as EntryId
+      const guard = confirmGuard(deps, `session.forget:${entry}`, body.confirmCode)
+      if (guard.result) return guard.result
+      const outcome = deps.slots.forgetSession(entry, guard.code, guard.code!)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
     }
   }
   return { ok: false, error: `未知 op：${op}`, status: 400 }

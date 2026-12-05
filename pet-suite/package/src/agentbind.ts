@@ -1,29 +1,34 @@
 /**
  * per-agent 绑定应用：把（入口 → 档 → 卡/模型/能力）落到 live agent 上。
  *
- * 三件事（全部 agent 作用域注册，agent 销毁随 ctx 自动清理）：
+ * 四件事（全部 agent 作用域注册，agent 销毁随 ctx 自动清理）：
  *   1. persona：agent.ctx.systemPrompt.context —— text() 每次提示词组装现读
  *      当前绑定（红线 4 每轮注入；切换下一轮生效，无需重建会话）。
  *      服务取用 = agent.ctx 属性访问（per-agent 层注册，system-prompt 官方语义）；
  *      ctx.get() 取到的是宿主单例，会在全局层注册（0.2.2-rc.5 实测）。
+ *      注意：context 进的是宿主的「运行时上下文快照」（`<system-reminder>` user 消息），
+ *      **不是真正的 system 消息**——适合放「你是谁 / 记得什么」，硬规则要走 section（第 4 条）。
  *   2. 模型：agent.model.select(slot.chatModel) —— D20 档级绑定，持久投影；
  *      绑定变更时重 select。
  *   3. 工具：agent.ctx.tools.restrict({allow}) —— 红线 5 白名单 ∩ D22 档级裁剪；
  *      restrict 要求 scoped context（agent.ctx），全局层会 throw。
+ *   4. 回复长度规则（D119）：agent.ctx.systemPrompt.section —— 进真正的 system 消息；
+ *      text() 现读本会话入口 / 档的字数上限，无上限 = 空串（宿主丢弃该段）。
  *
  * 变更感知：全局 revision（SlotManager 每次变更 +1）。pre-step 与 text() 里做
  * revision 比对，变更则重应用 —— 切换对下一轮步骤立即生效。
  */
 
 import { randomUUID } from 'node:crypto'
-import { composeToolAllowlist, intersectKnownTools, isVisionEntry, resolveEntry, type EntryId, type ModelBinding } from './model.js'
+import { composeToolAllowlist, intersectKnownTools, isVisionEntry, resolveEntry, resolveReplyLimit, type EntryId, type ModelBinding } from './model.js'
 import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
 import { SPEAKER_LABEL, speakerLabelOfRow } from './identity.js'
 import { neutralizeUntrustedTags, splitWrappedUntrusted } from './memory.js'
 import type { PetStore } from './store.js'
-import type { PetAgentLike, SystemPromptServiceLike, ToolsServiceLike } from './hostservices.js'
-import { resolveKnobs, sanitizeOverride, type ResolvedKnobs } from './knobs.js'
+import type { AgentsServiceLike, PetAgentLike, SystemPromptServiceLike, ToolsServiceLike } from './hostservices.js'
+import { channelOfEntry, resolveKnobs, sanitizeOverride, type ResolvedKnobs } from './knobs.js'
+import type { PetData, ResolvedEntry, Slot } from './model.js'
 
 export interface AgentBindDeps {
   store: PetStore
@@ -67,9 +72,17 @@ interface AppliedState {
   revision: number
   restrictDisposer?: () => void
   personaDisposer?: () => void
+  /** D119：回复长度规则的 system 段卸载器。 */
+  sectionDisposer?: () => void
   /** 最近一次成功应用的白名单（debug/bindings 观测面；红线 5 验收用）。 */
   toolAllow?: string[]
 }
+
+/** D119：回复长度规则所在的 system 段。位置取宿主段序的 WEB_SURFACE(10100) 与
+ *  DEPLOYMENT_PERSONA_SUFFIX(10200) 之间——靠近 system 消息末尾（最后的指令最不容易被
+ *  后面成千上万字的工具说明稀释），又不越过部署自己的人设后缀。 */
+const REPLY_LENGTH_SECTION = 'pet-suite:reply-length'
+const REPLY_LENGTH_SECTION_ORDER = 10150
 
 /** 宿主搜索工具注册名（dsh-tool-web；§9.4 search 旋钮的执行对象）。 */
 const SEARCH_TOOLS: readonly string[] = ['web_search', 'web_fetch']
@@ -105,15 +118,6 @@ export function isLiveSlot(slotId: string, data: import('./model.js').PetData): 
   return false
 }
 
-/** 会话映射反查入口（sessionMap 键 = entry|slot）。 */
-export function entryOfAgent(agent: PetAgentLike, deps: AgentBindDeps): EntryId | undefined {
-  const sessionId = String(agent.session?.id ?? agent.id)
-  for (const [key, rec] of Object.entries(deps.store.get().sessionMap)) {
-    if (rec.sessionId === sessionId) return key.slice(0, key.indexOf('|')) as EntryId
-  }
-  return undefined
-}
-
 /** agent/created 或首次需要时调用：注册 persona 上下文 + 应用模型/工具。 */
 export function bindAgent(agent: PetAgentLike, deps: AgentBindDeps): void {
   const sessionId = String(agent.session?.id ?? agent.id)
@@ -144,7 +148,34 @@ export function bindAgent(agent: PetAgentLike, deps: AgentBindDeps): void {
       applied.set(sessionId, { revision: -1 })
     }
   }
-  if (!applied.has(sessionId)) applied.set(sessionId, { revision: -1 })
+  // D119：回复长度规则必须进**真正的 system 消息**。persona 走的 context() 被宿主投影成
+  // <system-reminder>「会话背景信息」user 消息——活宿主实测：写在那里哪怕措辞再硬，也会被
+  // 用户消息里的「详细 / 丰富」盖过去（档限 30 字，模型回 4877 字）。section() 才是 system
+  // 段：作用域同样是 agent.ctx（仅本会话）、text() 每次组装现读（改档下一轮生效）、无上限
+  // 时返回空串（宿主自动丢弃该段）。宿主没有 section（更老版本）= 只剩 persona 尾部的
+  // 那份兜底，显式留痕。
+  {
+    let state = applied.get(sessionId)
+    if (!state) {
+      state = { revision: -1 }
+      applied.set(sessionId, state)
+    }
+    if (systemPrompt?.section) {
+      try {
+        state.sectionDisposer = systemPrompt.section({
+          name: REPLY_LENGTH_SECTION,
+          order: REPLY_LENGTH_SECTION_ORDER,
+          interpolate: false,
+          text: () => replyLengthSectionFor(sessionId, deps),
+        })
+        log('已注册 pet-suite:reply-length system 段（agent 层）')
+      } catch (error) {
+        deps.log?.('error', `[pet-suite] 回复长度 system 段注册失败（session=${sessionId}）: ${error instanceof Error ? error.message : String(error)}`)
+      }
+    } else {
+      deps.log?.('warn', `[pet-suite] 宿主 systemPrompt 无 section()，回复长度规则只走 persona 上下文（约束力弱，session=${sessionId}）`)
+    }
+  }
   applyModelAndTools(agent, sessionId, deps, applied.get(sessionId)!)
 }
 
@@ -156,8 +187,10 @@ export function onPreStep(agent: PetAgentLike, deps: AgentBindDeps): void {
   const sessionId = String(agent.session?.id ?? agent.id)
   let state = applied.get(sessionId)
   if (!state) {
-    // announce 错过（如 agent 在监听器挂上前创建）：就地补绑，本轮提示词即生效
-    deps.log?.('info', `[pet-suite] pre-step 发现未绑定，补绑（session=${sessionId}）`)
+    // 兜底补绑（announce 与 onMapped 都错过的极端情况）。注意宿主是**先组装提示词、后触发
+    // pre-step**（dsh-agent-loop step()：assemble 在 waterfall 之前）——这里绑上的东西
+    // 本轮来不及，从下一步起才生效；要第一回合就生效必须走 bindLiveAgent / agent/created。
+    deps.log?.('info', `[pet-suite] pre-step 发现未绑定，补绑（下一步起生效，session=${sessionId}）`)
     bindAgent(agent, deps)
     state = applied.get(sessionId)
     if (!state) return
@@ -165,6 +198,32 @@ export function onPreStep(agent: PetAgentLike, deps: AgentBindDeps): void {
   if (state.revision !== deps.revision()) {
     applyModelAndTools(agent, sessionId, deps, state)
   }
+}
+
+/** D120：按会话 id 找宿主当前存活的 agent 并立即绑定（会话映射落盘后、第一条 prompt 之前）。
+ *
+ *  宿主在 `sessionController.create()` 内部就创建并宣告 agent，`agent/created` 触发时插件
+ *  还没写会话映射、查不到入口；兜底的 pre-step 又晚于宿主的提示词组装。不补这一刀，插件
+ *  新建的每个会话第一回合都没有人格、工具白名单与回复长度规则（活宿主实测：档限 30 字，
+ *  第一回合回 14054 字）。幂等——已绑定直接跳过。
+ *
+ *  @returns 是否找到并绑定了存活 agent（false = agent 尚未创建，交给 agent/created 监听）。 */
+export function bindLiveAgent(
+  agents: Pick<AgentsServiceLike, 'list'> | undefined,
+  sessionId: string,
+  deps: AgentBindDeps,
+): boolean {
+  // onMapped 对已存在的会话每次解析都触发（QQ / 直播每条消息一次）——已绑定的直接返回，不重跑注册。
+  if (applied.has(sessionId)) return true
+  let live: PetAgentLike | undefined
+  try {
+    live = agents?.list().find((agent) => String(agent.session?.id ?? agent.id) === sessionId)
+  } catch (error) {
+    deps.log?.('warn', `[pet-suite] 读取 agent 列表失败（session=${sessionId}）: ${error instanceof Error ? error.message : String(error)}`)
+  }
+  if (!live) return false
+  bindAgent(live, deps)
+  return true
 }
 
 function knobsForEntry(sessionId: string, deps: AgentBindDeps): { entry?: EntryId; knobs?: ResolvedKnobs } {
@@ -178,15 +237,24 @@ function knobsForEntry(sessionId: string, deps: AgentBindDeps): { entry?: EntryI
   return {}
 }
 
-function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
+/** 会话 →（入口, 当前生效的档/卡）。不在会话映射里 / 入口当前不可用（未绑档、卡缺失）= undefined。 */
+function resolveSession(sessionId: string, deps: AgentBindDeps): { entry: EntryId; resolved: ResolvedEntry; data: PetData } | undefined {
   const data = deps.store.get()
   // 会话映射键反查：sessionMap 是 (entry|slot) 键，找含本 sessionId 的记录
   for (const [key, rec] of Object.entries(data.sessionMap)) {
     if (rec.sessionId !== sessionId) continue
     const entry = key.slice(0, key.indexOf('|')) as EntryId
     const resolved = resolveEntry(entry, data)
-    if (!resolved.ok) return ''
-    const block = composePersonaBlock({
+    return resolved.ok ? { entry, resolved, data } : undefined
+  }
+  return undefined
+}
+
+function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
+  const found = resolveSession(sessionId, deps)
+  if (!found) return ''
+  const { entry, resolved, data } = found
+  const block = composePersonaBlock({
       slot: resolved.slot,
       card: resolved.card,
       entryLabel: entryLabel(entry),
@@ -196,6 +264,10 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // 组装现算，开关下一轮生效；off/auto 不加话）。
     const knobs = knobsForEntry(sessionId, deps).knobs
     const searchLine = knobs?.search === 'always' ? '\n【搜索策略】本入口要求先联网搜索、再回答（/搜索 自动 可改回按需搜索）。' : ''
+    // D118/D119 回复长度规则的兜底副本（主副本在 system 段，见 bindAgent 与 replyLimitRuleFor）：
+    // persona 上下文是宿主的「会话背景信息」快照，约束力弱——放在本段最末尾，宿主没有
+    // section()、或 system 段被整段替换式预设挤掉时，至少还有这一份。
+    const replyLimitRule = replyLimitRuleFor(entry, resolved.slot)
     // M1.5 记忆注入面（§10.1）：recall 现算——蒸馏写入下一轮自动生效；空记忆不加段。
     const memoryLine = memoryBlockFor(resolved.slot.id, deps)
     // D104 档内对话日志：同档所有会话的最近对话（持久化、不依赖蒸馏、不是滚动窗口）
@@ -212,9 +284,46 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // 「谁送了什么×几个」。礼物名/数量是平台事件元数据，不包裹 <untrusted>
     //（D116：「谁」= 带 UID 的身份标签，认人只看 UID）。
     const giftLine = liveSlot ? giftBlockFor(deps) : ''
-    return `${block}${searchLine}${memoryLine}${conversationLine}${liveLine}${giftLine}`
+    return `${block}${searchLine}${memoryLine}${conversationLine}${liveLine}${giftLine}${replyLimitRule ? `\n${replyLimitRule}` : ''}`
+}
+
+/** D119：system 段文本 = 本会话入口 / 档当前生效的回复长度规则；无上限 = 空串（宿主丢弃该段）。
+ *  每次组装现读——设置页改档、/pet 档位 切换，下一轮即生效。 */
+function replyLengthSectionFor(sessionId: string, deps: AgentBindDeps): string {
+  const found = resolveSession(sessionId, deps)
+  return found ? replyLimitRuleFor(found.entry, found.resolved.slot) : ''
+}
+
+/** D118/D119/D121【回复长度·硬性限制】：回复有字数上限时，作为 system 段的规则明说。
+ *  上限 = 档级 `slot.replyCharLimit`（档卡设置，本档所有入口——桌宠 / QQ / 直播——同一个
+ *  数）；未设 = 不限制、返回空串（`resolveReplyLimit`）。D121 起不再有通道默认兜底。
+ *
+ *  写法是活宿主实测逼出来的（2026-12-05）：同一模型（deepseek-v4.1-flash-free）面对
+ *  「请详细介绍……内容尽量丰富」——persona 里软措辞（「请控制在 30 字以内，用一两句话
+ *  说完」）回 3817 字；写成硬性限制、声明优先级、禁用 Markdown，但放在角色卡里（随
+ *  persona 进「会话背景信息」快照）仍回 4877 字。所以这里三件事缺一不可：① 进真正的
+ *  system 段而不是 context；② 明说优先级高于对方消息里的「详细 / 丰富」；③ 给出物理
+ *  后果（超出即丢弃 / 原样朗读）让模型知道写长了没有意义。上限 < 100 字时再禁掉标题和
+ *  分点——那种长度下 Markdown 结构只会把字数吃光。
+ *
+ *  第四件事（用户 QQ 私聊实测）：模型守了上限，却会把它当成对话内容说出来——「本条限30字。
+ *  鲸分须鲸、齿鲸两类，长文请到不限长的入口问。」又白占字数、又把人往别的入口赶。所以
+ *  规则本身要封住这条路：回复从第一个字起就是内容，不解释、不报字数、不指路。 */
+export function replyLimitRuleFor(entry: EntryId, slot: Pick<Slot, 'replyCharLimit'> | undefined): string {
+  const channel = channelOfEntry(entry)
+  const limit = resolveReplyLimit(slot)
+  if (!limit) return ''
+  const priority = '这条限制的优先级最高：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。'
+  const layout = limit < 100 ? '不要用标题、不要分点列表。' : ''
+  const noMeta = '回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。'
+  const selfCheck = `发出前自查一遍：超过 ${limit} 字就删到 ${limit} 字以内。`
+  if (channel === 'live') {
+    return `【回复长度·硬性限制】直播间里你的每条回复都会被原样显示并朗读，总长不得超过 ${limit} 字（含标点）。${priority}${layout}称呼观众用昵称，不要念出方括号里的 ID。${noMeta}${selfCheck}`
   }
-  return ''
+  if (channel === 'pet') {
+    return `【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 ${limit} 字（含标点）。${priority}${layout}${noMeta}${selfCheck}`
+  }
+  return `【回复长度·硬性限制】这个入口发出的每条回复最多 ${limit} 字（含标点），超出的部分会被直接丢弃、对方只能看到前 ${limit} 字——写长了等于白写。${priority}${layout}${noMeta}${selfCheck}`
 }
 
 /** D116 注入面统一的身份口径（【记忆·关于别人】【礼物】【本档对话】段头共用）：身份只看
@@ -435,6 +544,7 @@ export function disposeAllBindings(): void {
     try {
       state.restrictDisposer?.()
       state.personaDisposer?.()
+      state.sectionDisposer?.()
     } catch {
       /* 卸载尽力而为 */
     }

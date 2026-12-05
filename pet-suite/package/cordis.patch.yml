@@ -30,8 +30,8 @@
         channelDefaults:
           pet: { search: auto, reasoning: default }
           web: { search: auto, reasoning: default }
-          qq-official: { search: "off", reasoning: low }
-          qq-onebot: { search: "off", reasoning: low }
+          # D129：官方 Bot 与 OneBot 共用一份；老 qq-official / qq-onebot 键只读兼容
+          qq: { search: "off", reasoning: low }
           live: { search: "off", reasoning: low }
     # 桌宠服务端组件（D44）：连接/配对/在线状态；无浏览器半，不闸门 pet 入口
     - id: pet-suite-pet

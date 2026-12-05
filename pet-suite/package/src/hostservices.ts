@@ -18,9 +18,24 @@ export interface AttachmentsServiceLike {
 // ── 会话/工作区（duet 实测：create({workspaceId}) / rename / prompt / cancel） ──
 
 export interface WorkspaceControllerLike {
+  /** 幂等：目录已注册则原样返回（created:false），未注册才新建一条登记。 */
   create(request: { path: string }): Promise<{ workspace?: { workspaceId?: string } }>
   /** M2.3：删档级联的 DSH 会话清理（归档即失效；stopActivity 先停回合/子任务）。 */
   archiveSession?(request: { sessionId: string; stopActivity?: boolean }): Promise<unknown>
+  /** D127：注销工作区登记（只摘登记，不删文件夹、不动会话）——
+   *  0.2.2-rc.5 `@Remote('delete')`，未知 id 抛 `workspace/*` 失败。 */
+  delete?(request: { workspaceId: string }): Promise<unknown>
+}
+
+/** 宿主 `workspaceRegistry` 的只读查询面（D127）：控制器不暴露「按目录查登记」，
+ *  删档要注销登记得先按目录找到 workspaceId。服务缺席 / 方法缺失 = 调用方跳过注销
+ *  （侧栏留一个空项目，不影响功能）。`list()` 是同步投影，不触磁盘。 */
+export interface WorkspaceRegistryLike {
+  list?(): readonly { id: string; path: string; sessionIds?: readonly string[] }[]
+  resolveByPath?(path: string): Promise<{ id: string; sessionIds?: readonly string[] } | undefined>
+  delete?(id: string): Promise<boolean>
+  /** 已归档会话 id（D127：登记里只剩已归档会话时才允许摘登记）。 */
+  archivedSessionIds?: readonly string[]
 }
 
 export interface SessionControllerLike {
@@ -109,10 +124,24 @@ export interface AgentsServiceLike {
 // ── systemPrompt（prime-memory 实测：agent.ctx.systemPrompt.context({...})） ──
 
 export interface SystemPromptServiceLike {
+  /** 运行时上下文（runtime context）。注意（D119 活宿主实证，源码 dsh-system-prompt / dsh-agent-loop）：
+   *  context() **不进真正的 system 消息**——宿主把所有 context 拼成一个 `<system-reminder>`
+   *  快照，以 user 消息投影进会话（开头「The following information describes your current
+   *  session」），内容不变就不重发。适合放「你是谁 / 记得什么」这类背景，不适合放必须被
+   *  遵守的硬规则。 */
   context(section: {
     name: string
     order: number
     interpolate: boolean
+    text: () => string
+  }): () => void
+  /** 系统提示词**段**（真正的 system 消息）。与 context() 同样按调用方 ctx 作用域注册
+   *  （agent.ctx → 仅该会话）、text 可为函数（每次组装现读）、空串自动丢弃。0.2.2-rc.5
+   *  实证存在；类型上保持可选——宿主没有时调用方退回只走 context。 */
+  section?(section: {
+    name: string
+    order: number
+    interpolate?: boolean
     text: () => string
   }): () => void
 }
@@ -175,6 +204,8 @@ export interface LlmServiceLike {
 export interface HostContext extends Context {
   sessionController?: SessionControllerLike
   workspaceController?: WorkspaceControllerLike
+  /** D127：只读查询面（按目录找登记 / 兜底删除）；不在 inject 里——缺席只影响删档时清登记。 */
+  workspaceRegistry?: WorkspaceRegistryLike
   commands?: CommandsServiceLike
   agents?: AgentsServiceLike
   webServer?: WebServerLike

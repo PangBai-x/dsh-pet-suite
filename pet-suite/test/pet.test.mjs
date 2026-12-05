@@ -9,6 +9,8 @@ import assert from 'node:assert/strict'
 import { apply as applyPet, Config as PetConfig } from '../package/dist/pet.js'
 import { getPetSurface, setPetCore, setPetSurface } from '../package/dist/coreregistry.js'
 import { buildOverview } from '../package/dist/api.js'
+import { setLiveService } from '../package/dist/live.js'
+import { setQqService } from '../package/dist/qq.js'
 
 function fakeCtx(log = []) {
   return {
@@ -72,6 +74,33 @@ test('pet Config：字段默认值与 volatile 元数据（设置面可写的前
   assert.equal(PetConfig.dict.presenceTtlSec.meta.default, 60)
 })
 
+test('D121 buildOverview：不再下发 replyCharDefaults——通道默认已取消，回复字数上限只认档级', () => {
+  setQqService({ status: () => ({}) })
+  setLiveService({ status: () => ({ roomId: '' }) })
+  try {
+    const store = { get: () => ({ slots: {}, cards: {}, bindings: {}, sessionMap: {} }) }
+    const deps = { store, config: () => ({}), revision: () => 0, clientEntry: () => undefined }
+    const out = buildOverview({ loader: { entries: () => [] } }, deps)
+    assert.equal('replyCharDefaults' in out, false, '通道默认随 D121 退场')
+    assert.deepEqual(out.slots, [])
+  } finally {
+    setQqService(undefined)
+    setLiveService(undefined)
+  }
+})
+
+test('D119 buildOverview：档级回复字数上限的脏值按未设下发（null）——界面不显示一个不生效的数', () => {
+  const make = (replyCharLimit) => buildOverview(
+    { loader: { entries: () => [] } },
+    { store: { get: () => ({ slots: { s: { id: 's', replyCharLimit } }, cards: {}, bindings: {}, sessionMap: {} }) }, config: () => ({}), revision: () => 0, clientEntry: () => undefined },
+  ).slots[0].replyCharLimit
+  assert.equal(make(200), 200)
+  assert.equal(make(undefined), null)
+  assert.equal(make(9999), null, '越界 = 未设')
+  assert.equal(make('200'), null, '非数字 = 未设')
+  assert.equal(make(60.9), 60, '浮点向下取整（与运行时 normalizeReplyLimit 同口径）')
+})
+
 test('buildOverview：档、绑定、档内对话、组件状态', () => {
   const store = {
     get: () => ({
@@ -83,6 +112,7 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
           capabilities: { stt: { enabled: true, cooldownSec: 0, dailyLimit: 0 } },
           distillEnabled: true,
           factory: true,
+          replyCharLimit: 120,
         },
       },
       cards: { 'card-1': { id: 'card-1' } },
@@ -122,6 +152,9 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
   // D115：蒸馏总开关必须下发，否则设置页 checkbox 永远读不到、勾不上
   assert.equal(slot.distillEnabled, true)
   assert.equal(slot.distillGroups, false)
+  // D119：档级回复字数上限必须下发（档卡输入框回显；D115 同款教训——漏下发 = 永远显示空）
+  assert.equal(slot.replyCharLimit, 120)
+  assert.equal('replyCharDefaults' in out, false, 'D121：不再下发通道默认（已取消）')
   // D113：入口中文标签与会话标题同源，存量群入口也进绑定列表
   assert.equal(out.entryLabels['pet-ai'], '桌宠·对话')
   assert.equal(out.entryLabels['qq-private'], 'QQ 私聊')

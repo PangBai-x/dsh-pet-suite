@@ -70,6 +70,19 @@ test('聊天模型保存：不在 DSH 目录里的供应商会被移除（目录
   assert.match(chat, /不在 DSH 目录里，保存时会被移除/, '界面必须显式列出将被移除的供应商')
 })
 
+test('D129：通道旋钮分散到各功能区——聊天模型页不再有通道默认，QQ 两种传输共用一份', () => {
+  const chat = source.slice(source.indexOf('function ChatModelFieldsInner'), source.indexOf('function TtsFields'))
+  assert.doesNotMatch(chat, /通道默认（联网搜索 \/ 推理等级）/, '聊天模型页不再堆通道旋钮')
+  assert.doesNotMatch(chat, /base\.channelDefaults|path: \['channelDefaults'\]/, '通道旋钮保存不混在聊天模型保存里')
+  assert.match(source, /function ChannelKnobFields/, '共用通道旋钮组件必须存在')
+  assert.match(source, /path: \['channelDefaults'\]/, '旋钮写回 core config.channelDefaults')
+  assert.match(source, /h\(ChannelKnobFields, \{ channel: 'pet'/, '桌宠页挂 pet 旋钮')
+  assert.match(source, /h\(ChannelKnobFields, \{[\s\S]{0,80}channel: 'qq'/, 'QQ 页挂一份 qq 旋钮（官方 Bot + OneBot 共用）')
+  assert.match(source, /h\(ChannelKnobFields, \{[\s\S]{0,80}channel: 'live'/, '直播页挂 live 旋钮')
+  assert.doesNotMatch(source, /CHANNELS = \[[\s\S]{0,400}qq-official/, '不再把官方 Bot / OneBot 拆成两份配置')
+  assert.match(source, /Web 是会话总览，不是绑定入口/, 'Web 旋钮不下放到功能区时给出显式说明')
+})
+
 /* ---------------------------------------------------------------- D59 Web 朗读按钮 */
 
 const webtts = readFileSync(fileURLToPath(new URL('../package/client/webtts.mjs', import.meta.url)), 'utf8')
@@ -114,7 +127,8 @@ test('QQ 配置页：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.co
   assert.match(source, /管理员 QQ 号/, '管理员 QQ（owner 判定）字段')
   assert.match(source, /单群每分钟回复上限/, 'D23 群闸门：窗口')
   assert.match(source, /同用户冷却（秒）/, 'D23 群闸门：冷却')
-  assert.match(source, /回复单条上限（字）/, 'D23 群闸门：回复钳制')
+  // D119：回复字数上限的设置面迁到档卡（按档配置）——QQ 页不再放这个字段
+  assert.doesNotMatch(source, /回复单条上限（字）/, 'D119：QQ / 直播页不再配置回复字数上限')
 })
 
 test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表单与 patch', () => {
@@ -252,13 +266,46 @@ test('档卡编辑器：确认码两段式显式可见（红线 7，D64）', () 
   assert.match(source, /旧出厂档同样可删/, '旧档标记文案必须说明可删')
 })
 
-test('档卡编辑器 D112：新建档即可设会话目录 + 卡库建卡 + 入口显式绑定', () => {
-  assert.match(source, /workspaceFolder: ''/, '新建档草稿含会话目录')
-  assert.match(source, /op: 'create', name,[\s\S]{0,240}workspaceFolder: folder/, 'create 请求带 workspaceFolder')
-  assert.match(source, /field\('会话文件夹（空 = 用档名）'/, '新建档表单有会话目录输入框')
-  assert.match(source, /op: 'create', name, personaPrompt/, '卡库可直接新建卡（出厂无卡）')
+test('档卡编辑器 D112/D129：新建档展开全表单即可设会话目录 + 卡库直接建卡 + 入口显式绑定', () => {
+  assert.match(source, /workspaceFolder: '', replyCharLimit: null/, '新建档模板含会话目录与完整配置')
+  assert.match(source, /isNew: true, onCreate: createSlot/, '新建档复用完整档卡表单')
+  assert.match(source, /field\('会话文件夹（在 workspace 下；空 = 用档名）'/, '展开后的表单里有会话目录输入框')
+  assert.match(source, /op: 'create', name: draft\.name, personaPrompt: draft\.personaPrompt/, '卡库可直接新建卡（出厂无卡）')
   assert.match(source, /入口绑定已按通道归位/, '档与入口页不再堆绑定区，只留指路文案')
   assert.match(source, /出厂无预设/, '页面说明必须写明出厂无预设')
+})
+
+test('D129：档卡只有一个「保存」按钮（基本信息 / 模型 / TTS / 能力一次落盘）', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /const saveAll = async/, '统一保存入口必须存在')
+  assert.doesNotMatch(editor, /'保存基本信息'|'保存模型绑定'|'保存 TTS 绑定'|'保存能力开关'/, '分段保存按钮全部退役')
+  assert.match(editor, /onClick: saveAll }, isNew \? '保存（新建档）' : '保存'\)/, '只留一个「保存」按钮')
+  for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-reply-char-limit', 'set-chat-model', 'set-tts-binding', 'set-capability']) {
+    assert.match(editor, new RegExp(`op: '${op}'`), `统一保存必须覆盖 ${op}`)
+  }
+  assert.match(editor, /useEffect\(\(\) => \{ setCapsDraft/, '能力草稿随服务端字段同步（避免保存后回显旧值）')
+})
+
+test('D129：卡名 everywhere——新建档主卡下拉与卡库不再显示 card-xxx', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function ComponentsOverview'))
+  assert.match(editor, /cards\.map\(\(c\) => \(\{ value: c\.id, label: c\.name \}\)\)/, '档卡主卡下拉用卡名做标签')
+  assert.match(editor, /cardOptions = cards\.map/, '新建档主卡下拉同样按卡名渲染')
+  assert.doesNotMatch(editor, /h\('code', \{ style: \{ fontSize: 11, opacity: 0\.7 \} \}, card\.id\)/, '卡库行不再露 card id')
+  assert.match(source, /卡库显示卡名/, '卡库说明写明按卡名')
+})
+
+test('D129：点新建档 / 新建卡直接展开全配置表单，删除旧的三框 / 两框快捷表单', () => {
+  const editor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function ComponentsOverview'))
+  assert.match(editor, /const \[creatingSlot, setCreatingSlot\]/, '新建档展开状态')
+  assert.match(editor, /const \[creatingCard, setCreatingCard\]/, '新建卡展开状态')
+  assert.match(editor, /h\(SlotCard, \{[\s\S]{0,300}isNew: true/, '新建档复用完整档卡表单')
+  assert.match(editor, /h\(CardRow, \{[\s\S]{0,200}isNew: true/, '新建卡复用完整卡表单')
+  assert.doesNotMatch(editor, /field\('新档名'/, '旧「新档名 + 主卡 + 文件夹」三框快捷表单已删')
+  assert.doesNotMatch(editor, /field\('新卡名'/, '旧「新卡名 + personaPrompt」两框快捷表单已删')
+  assert.match(source, /op: 'create', name,[\s\S]{0,500}capabilities:/, '新建档保存一次带全套配置')
+  assert.match(editor, /op: 'create', name: draft\.name, personaPrompt: draft\.personaPrompt,[\s\S]{0,80}style: draft\.style/, '新建卡保存一次带全字段')
+  assert.match(source, /保存（新建档）/, '新建档按钮文案 = 保存即建档')
+  assert.match(source, /保存（新建卡）/, '新建卡按钮文案 = 保存即建卡')
 })
 
 test('D113/D114：入口绑定一律显示中文名（不再露 pet-ai 等原始 id）', () => {
@@ -429,4 +476,18 @@ test('档与入口（D109/D110）：会话文件夹字段、保存接线与草�
   assert.match(source, /op: 'set-workspace-folder'/, '保存基本信息时写档目录')
   assert.match(source, /标题只写功能名，不再带档名/, '标题口径写进页面文案')
   assert.match(source, /useEffect\(\(\) => \{ setFolderDraft\(slot\.workspaceFolder \|\| ''\) \}, \[slot\.workspaceFolder\]\)/, 'reload 后草稿跟随服务端字段同步（保存后不再显示空）')
+})
+
+test('档与入口（D119/D121）：回复字数上限按档配置、空 = 不限制——档卡字段、保存接线、草稿同步；通道页只留指路且不再回写已停用字段', () => {
+  assert.match(source, /回复字数上限（字；空 = 不限制）/, '档卡里有回复字数上限输入框')
+  assert.match(source, /op: 'set-reply-char-limit'/, '保存基本信息时写档级上限')
+  assert.match(source, /useEffect\(\(\) => \{ setLimitDraft\(limitText\(slot\.replyCharLimit\)\) \}, \[slot\.replyCharLimit\]\)/, 'reload 后草稿跟随服务端字段同步（D110 同款）')
+  assert.match(source, /回复字数上限要填 10–500 的整数（或留空）/, '非法输入前端先挡一道')
+  assert.match(source, /留空 = 不限制（QQ、直播、桌宠、Web 同一个口径，没有另外的默认值）/, '留空提示：不限制（D121）')
+  assert.doesNotMatch(source, /replyCharDefaults|describeDefault|跟随通道默认/, 'D121：通道默认相关代码全部移除')
+  assert.match(source, /回复 ≤\$\{slot\.replyCharLimit\} 字/, '档卡抬头直接显示已设上限')
+  // 通道页：字段已迁走，保存也不再写已停用的 maxReplyChars（整组 gate 替换时直接不带这个键）
+  assert.doesNotMatch(source, /maxReplyChars/, '客户端不再读写 maxReplyChars')
+  assert.match(source, /回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」）：设了才写进提示词让她照着写短、发送时超出才截断；留空 = 不限制/, 'QQ 页指路')
+  assert.match(source, /回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」；谢礼与弹幕回复同一口径），留空 = 不限制/, '直播页指路')
 })

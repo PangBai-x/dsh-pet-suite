@@ -368,18 +368,104 @@ test('私聊非 owner（dm-other）：独立入口、prompt 不包裹 untrusted'
 
 /* ------------------------------------------------- 配置面 */
 
-test('回复钳制随 maxReplyChars 配置生效', async () => {
+test('D121：回复钳制只按档级上限——配置里的 gate.maxReplyChars 已停用，档未设 = 原样发出', async () => {
+  const long = '一二三四五六七八九十十一十二十三'
   const prompts = []
   const cfg = rawCfg()
-  cfg.gate.maxReplyChars = 10
-  const { impl, hub, sent } = await makeHarness({ config: cfg, prompts })
+  cfg.gate.maxReplyChars = 10 // 旧版会按它截成 10 字；D121 起这个字段不参与任何逻辑
+  const { impl, hub, sent } = await makeHarness({ config: cfg, prompts, coreOpts: slotCoreOpts(undefined) })
   await impl.handleFrame(privFrame(10000, 7001, '长一点的句子'))
   await waitFor(() => prompts.length === 1)
-  driveGeneration(hub, 'sess-1', 'pet-qq-7001', { text: '一二三四五六七八九十十一十二十三' })
+  driveGeneration(hub, 'sess-1', 'pet-qq-7001', { text: long })
   await waitFor(() => sent().length === 1)
-  const reply = sent()[0].params.message
-  assert.ok(reply.length <= 11, `实际 ${reply.length}：${reply}`)
-  assert.match(reply, /…$/)
+  assert.equal(sent()[0].params.message, long, '档未设上限 = 不截（配置写了 10 也不再生效）')
+})
+
+/* ------------------------------------------------- D118 通知/报错不套聊天钳制 */
+
+/** D117 活宿主实测撞出的真实报错形态（路径里带冒号）。 */
+const WORKSPACE_ERR = 'DSH 未能解析 workspace（C:\\Users\\me\\Documents\\whale-workspace\\你好）：cannot create a Workspace'
+const LONG_REASON = `供应商请求失败（${'细节'.repeat(40)}）：详见 DSH 日志`
+
+test('D118：主人面报错不套 50 字聊天钳制——会话创建失败的原因完整送达（不再断在「C:」）', async () => {
+  const prompts = []
+  const { impl, core, sent } = await makeHarness({ prompts })
+  core.behavior.throw = new Error(WORKSPACE_ERR)
+  await impl.handleFrame(privFrame(10000, 7101, '你好'))
+  await waitFor(() => sent().length === 1)
+  const out = sent()[0].params.message
+  assert.equal(out, `会话创建失败：${WORKSPACE_ERR}`, '路径、冒号、错误原因一字不少')
+  assert.ok(!out.endsWith('C:'), '不是被聊天钳制切出来的半句')
+  assert.equal(impl.status().counters.failed, 1)
+})
+
+test('D118：生成失败的原因对主人完整送达；对群成员仍按聊天上限截（不回显大段内部错误面）', async () => {
+  const prompts = []
+  const { impl, sent, promptErrorRef } = await makeHarness({
+    prompts,
+    promptErrorRef: { current: new Error(LONG_REASON) },
+  })
+  await impl.handleFrame(privFrame(10000, 7102, '讲个笑话'))
+  await waitFor(() => sent().length === 1)
+  assert.equal(sent()[0].params.message, `生成失败：${LONG_REASON}`, '主人：原因完整')
+  // 群成员：同一份报错按 maxReplyChars 截（50 + 省略号），不把内部错误面整段甩进群
+  await impl.handleFrame(groupFrame(2001, 7103, '[CQ:at,qq=888] 讲个笑话'))
+  await waitFor(() => sent().length === 2)
+  const toMember = sent()[1].params.message
+  assert.equal(toMember, `生成失败：供应商请求失败（${'细节'.repeat(18)}细…`, '前 50 字 + 省略号')
+  assert.ok(toMember.length <= 51, `实际 ${toMember.length}`)
+})
+
+test('D118：主人面报错超长时按 400 字普通截断（不静默丢、不无限长）', async () => {
+  const prompts = []
+  const huge = '因'.repeat(600)
+  const { impl, sent, promptErrorRef } = await makeHarness({ prompts, promptErrorRef: { current: new Error(huge) } })
+  await impl.handleFrame(privFrame(10000, 7104, '在吗'))
+  await waitFor(() => sent().length === 1)
+  const out = sent()[0].params.message
+  assert.equal(out, `生成失败：${'因'.repeat(395)}…`, '总长 400 + 省略号')
+})
+
+test('D121：QqService 不再暴露 replyLimit——回复长度只认档级上限（gate.maxReplyChars 已停用）', async () => {
+  const cfg = rawCfg()
+  cfg.gate.maxReplyChars = 80
+  const { impl } = await makeHarness({ config: cfg })
+  assert.equal('replyLimit' in impl, false, '服务面没有通道默认上限')
+})
+
+/* ------------------------------------------------- D119 档级回复字数上限 */
+
+/** 会话 sess-1 ↔ 入口 qq-private ↔ 档 s1（带 / 不带 replyCharLimit）。 */
+const slotCoreOpts = (replyCharLimit) => ({
+  sessionMap: { 'qq-private|s1': { sessionId: 'sess-1' } },
+  bindings: { 'qq-private': { slotId: 's1', cardId: 'card1' } },
+  slots: { s1: { id: 's1', capabilities: {}, ...(replyCharLimit === undefined ? {} : { replyCharLimit }) } },
+  cards: { card1: { id: 'card1' } },
+})
+
+async function replyFor({ replyCharLimit, text }) {
+  const prompts = []
+  const { impl, hub, sent } = await makeHarness({ config: rawCfg(), prompts, coreOpts: slotCoreOpts(replyCharLimit) })
+  await impl.handleFrame(privFrame(10000, 7201, '讲讲'))
+  await waitFor(() => prompts.length === 1)
+  driveGeneration(hub, 'sess-1', 'pet-qq-7201', { text })
+  await waitFor(() => sent().length === 1)
+  return sent()[0].params.message
+}
+
+test('D119：档设 replyCharLimit → 发送侧按它截断（与提示词里的数同一个来源）', async () => {
+  // 档设 10：按 10 截（提示词里写的也是 10，见 agentbind）
+  assert.equal(await replyFor({ replyCharLimit: 10, text: '一二三四五六七八九十十一十二十三' }), '一二三四五六七八九十…')
+  // 档设 120：100 字回复原样发出
+  assert.equal(await replyFor({ replyCharLimit: 120, text: '好'.repeat(100) }), '好'.repeat(100))
+})
+
+test('D121：档未设 / 档级脏值 → 发送侧不截（不再回通道默认 50）', async () => {
+  const long = '四'.repeat(60)
+  assert.equal(await replyFor({ text: long }), long, '档未设 = 不限制')
+  for (const dirty of [5, 501, '120']) {
+    assert.equal(await replyFor({ replyCharLimit: dirty, text: long }), long, `脏值 ${String(dirty)} 当未设`)
+  }
 })
 
 /* ------------------------------------------------- 语音输入（D61 / D21） */

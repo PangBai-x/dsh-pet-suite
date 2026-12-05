@@ -14,7 +14,8 @@ import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
 import { seededStore } from './fixtures.mjs'
 import {
-  SessionMap, registerWorkspace, sessionTitleFor, slotWorkspacePath, sanitizeWorkspaceFolder,
+  SessionMap, findWorkspaceByPath, registerWorkspace, sameWorkspacePath, sessionTitleFor,
+  slotWorkspacePath, sanitizeWorkspaceFolder,
 } from '../package/dist/sessionmap.js'
 import { sessionMapKey } from '../package/dist/model.js'
 
@@ -300,3 +301,38 @@ test('D111：旧标题中段是档 id（档名≠档 id）也能迁移成短标�
   assert.ok(controller.renames.some((x) => x.sessionId === 'legacy-by-id' && x.title === CANONICAL), 'DSH 同步改名')
 })
 
+
+/* ── D127：删档注销 DSH 工作区登记——按目录找登记 ────────────────────────── */
+
+test('D127：sameWorkspacePath 只归一分隔符与尾斜杠；大小写按平台', () => {
+  assert.equal(sameWorkspacePath('C:/w/pet', 'C:/w/pet/'), true)
+  assert.equal(sameWorkspacePath('C:\\w\\pet', 'C:/w/pet'), true)
+  assert.equal(sameWorkspacePath('/tmp/w/pet/', '/tmp/w/pet'), true)
+  assert.equal(sameWorkspacePath('', ''), true)
+  assert.equal(sameWorkspacePath('C:/w/pet', 'C:/w/other'), false)
+  if (process.platform === 'win32') {
+    assert.equal(sameWorkspacePath('C:/W/Pet', 'c:/w/pet'), true, 'Windows 路径大小写不敏感')
+  }
+})
+
+test('D127：findWorkspaceByPath 先走 resolveByPath，抛错（目录已删）退回 list 字面比较', async () => {
+  const byPath = { id: 'ws-1', sessionIds: ['s-a'] }
+  const resolving = {
+    resolveByPath: async (path) => (path === 'C:/w/pet' ? byPath : undefined),
+    list: () => [{ id: 'ws-stale', path: 'C:/w/pet' }],
+  }
+  assert.deepEqual(await findWorkspaceByPath(resolving, 'C:/w/pet'), byPath, '命中 resolveByPath 就不读 list')
+  assert.equal(await findWorkspaceByPath(resolving, 'C:/w/none'), undefined, '两边都没有 = undefined')
+  // 目录被手删：realpath 抛 ENOENT → 回退 list（登记仍可能留着，正是要清的那种残留）
+  const throwing = {
+    resolveByPath: async () => { throw new Error('ENOENT') },
+    list: () => [{ id: 'ws-2', path: 'C:\\w\\pet\\' }],
+  }
+  const found = await findWorkspaceByPath(throwing, 'C:/w/pet')
+  assert.equal(found?.id, 'ws-2', '退回 list 后按归一化路径命中')
+  // 只有 list（老宿主 / 只给了只读面）
+  const listing = { list: () => [{ id: 'ws-3', path: 'C:/w/pet' }] }
+  assert.equal((await findWorkspaceByPath(listing, 'C:/w/pet'))?.id, 'ws-3')
+  assert.equal(await findWorkspaceByPath(undefined, 'C:/w/pet'), undefined, '服务缺席 = undefined')
+  assert.equal(await findWorkspaceByPath(listing, ''), undefined, 'cwd 为空 = undefined')
+})

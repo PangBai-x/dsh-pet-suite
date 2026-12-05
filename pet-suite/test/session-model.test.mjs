@@ -19,7 +19,7 @@ import { sessionMapKey } from '../package/dist/model.js'
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 const CHAIN = { provider: 'milionseek', model: 'deepseek-v4.1-flash-free' }
 
-function setup({ failSelect = false, visionModel } = {}) {
+function setup({ failSelect = false, visionModel, onMapped } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-model-'))
   const store = seededStore(T0, dir)
   const controller = {
@@ -45,6 +45,7 @@ function setup({ failSelect = false, visionModel } = {}) {
     agentPreset: () => '',
     modelDefault: () => CHAIN,
     visionModel: () => visionModel,
+    onMapped,
     log: (level, message) => logs.push([level, message]),
     now: () => T0 + 1000,
   })
@@ -181,4 +182,39 @@ test('普通聊天入口不受视觉模型影响（仍走档绑定）', async (t
   assert.deepEqual(controller.selects.at(-1), {
     sessionId: 'session-new-1', provider: 'chat-provider', model: 'chat-1',
   })
+})
+test('D120：映射落盘后立即通知绑定（onMapped）——新建 (id, true)、已存在 (id, false)；通知时映射已可查', async (t) => {
+  const calls = []
+  const seen = []
+  // 宿主在 sessionController.create() 内部就宣告 agent（那时映射还没写）——core 靠这次通知
+  // 按 sessionId 绑已存活的 agent，所以通知必须晚于映射落盘、早于任何 prompt。
+  const { store, map, cleanup } = setup({
+    onMapped: (sessionId, created) => {
+      calls.push([sessionId, created])
+      seen.push(Object.values(store.get().sessionMap).some((rec) => rec.sessionId === sessionId))
+    },
+  })
+  t.after(cleanup)
+  const first = await map.resolve('pet-shot')
+  assert.equal(first.created, true)
+  assert.deepEqual(calls, [['session-new-1', true]])
+  assert.deepEqual(seen, [true], '通知时映射已落盘')
+  const again = await map.resolve('pet-shot')
+  assert.equal(again.created, false)
+  assert.deepEqual(calls, [
+    ['session-new-1', true],
+    ['session-new-1', false],
+  ])
+})
+
+test('D120：onMapped 抛错不拖垮会话解析，显式 warn 留痕', async (t) => {
+  const { map, logs, cleanup } = setup({
+    onMapped: () => {
+      throw new Error('bind exploded')
+    },
+  })
+  t.after(cleanup)
+  const r = await map.resolve('pet-shot')
+  assert.equal(r.sessionId, 'session-new-1')
+  assert.ok(logs.some(([level, message]) => level === 'warn' && message.includes('agent 绑定失败')), '绑定失败显式留痕（红线 7）')
 })

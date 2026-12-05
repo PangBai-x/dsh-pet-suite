@@ -11,7 +11,7 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 
-import { bindAgent, onPreStep, disposeAllBindings, isLiveSlot } from '../package/dist/agentbind.js'
+import { bindAgent, disposeAllBindings, bindLiveAgent, isLiveSlot, onPreStep, replyLimitRuleFor } from '../package/dist/agentbind.js'
 import { PetStore } from '../package/dist/store.js'
 import { seededStore } from './fixtures.mjs'
 import { MemoryStore, wrapUntrusted } from '../package/dist/memory.js'
@@ -33,6 +33,8 @@ function makeAgent(sessionId) {
     selections: [],
     restricts: [],
     personaRegistrations: [],
+    sectionRegistrations: [],
+    sectionDisposersCalled: 0,
     injects: [],
   }
   const agent = {
@@ -48,6 +50,13 @@ function makeAgent(sessionId) {
         context: (reg) => {
           captured.personaRegistrations.push(reg)
           return () => {}
+        },
+        // D119：真正的 system 段（回复长度规则走这里）
+        section: (reg) => {
+          captured.sectionRegistrations.push(reg)
+          return () => {
+            captured.sectionDisposersCalled += 1
+          }
         },
       },
       tools: {
@@ -103,7 +112,7 @@ test('通道配置 auto：搜索工具进 allow（可用性再由宿主凭据门
   try {
     const store = makeStore(dir)
     const { agent, captured } = makeAgent('sess-p')
-    bindAgent(agent, makeDeps(store, { 'qq-onebot': { search: 'auto', reasoning: 'default' } }))
+    bindAgent(agent, makeDeps(store, { qq: { search: 'auto', reasoning: 'default' } }))
     const sel = captured.selections.at(-1)
     assert.equal(sel.reasoningEffort, undefined, 'default = 不传 reasoningEffort')
     const r = captured.restricts.at(-1)
@@ -123,7 +132,7 @@ test('档级显式 reasoningEffort 压过通道默认（D49 语义不变）', ()
       draft.slots.default.chatModel = { provider: 'deepseek-account', model: 'deepseek-flash', reasoningEffort: 'high' }
     })
     const { agent, captured } = makeAgent('sess-g')
-    bindAgent(agent, makeDeps(store, { 'qq-onebot': { search: 'auto', reasoning: 'low' } }))
+    bindAgent(agent, makeDeps(store, { qq: { search: 'auto', reasoning: 'low' } }))
     assert.equal(captured.selections.at(-1).reasoningEffort, 'high', '档级显式 high 赢通道 low')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
@@ -630,4 +639,196 @@ test('D108：档绑定模型上下文不足 → 异步 select 回退链首（禁
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
   }
+})
+
+// ── D118/D119/D121：回复长度规则（只认档级上限；system 段为主，persona 末尾留兜底副本） ──
+
+/** 取某会话注册的回复长度 system 段（makeAgent 的替身把 section 注册都记在 captured.sectionRegistrations）。 */
+const replySectionOf = (captured) => captured.sectionRegistrations.find((reg) => reg.name === 'pet-suite:reply-length')
+
+const PRIORITY = /这条限制的优先级最高：哪怕对方要求「详细 \/ 展开 \/ 分点 \/ 举例 \/ 长文」，也只回最核心的内容。/
+const NO_META = /回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。/
+
+test('D118/D119/D121 replyLimitRuleFor：只认档级上限（未设 = 不加）；按通道写成带优先级的硬性限制', () => {
+  const qq = replyLimitRuleFor('qq-private', { replyCharLimit: 50 })
+  assert.match(qq, /^【回复长度·硬性限制】这个入口发出的每条回复最多 50 字（含标点），超出的部分会被直接丢弃、对方只能看到前 50 字——写长了等于白写。/)
+  for (const entry of ['qq-group:42', 'qq-official-group:9', 'dm:2001']) {
+    assert.equal(replyLimitRuleFor(entry, { replyCharLimit: 50 }), qq, `${entry} 与私聊同一措辞`)
+  }
+  const live = replyLimitRuleFor('live:1234:p2', { replyCharLimit: 80 })
+  assert.match(live, /^【回复长度·硬性限制】直播间里你的每条回复都会被原样显示并朗读，总长不得超过 80 字（含标点）。/)
+  assert.match(live, /称呼观众用昵称，不要念出方括号里的 ID。/)
+  assert.doesNotMatch(live, /50 字/, '直播入口不串别的上限')
+  for (const entry of ['live:1234:p0', 'live:1234:p1']) assert.equal(replyLimitRuleFor(entry, { replyCharLimit: 80 }), live, entry)
+  // 共同部分（活宿主实测逼出来的）：优先级声明 + 不报字数 / 不指路 + 发出前自查
+  for (const rule of [qq, live]) {
+    assert.match(rule, PRIORITY)
+    assert.match(rule, /不要用标题、不要分点列表。/, '上限 < 100 字禁标题分点')
+    assert.match(rule, NO_META, '用户 QQ 实测：模型会回「本条限30字…长文请到别的入口问」——规则本身要封住')
+    assert.match(rule, /发出前自查一遍：超过 \d+ 字就删到 \d+ 字以内。$/)
+    assert.doesNotMatch(rule, /^\n/, 'system 段文本不带前导换行')
+  }
+  // 上限 ≥ 100：不再禁标题 / 分点（长回复允许有结构），其余照旧
+  const long = replyLimitRuleFor('qq-private', { replyCharLimit: 200 })
+  assert.doesNotMatch(long, /不要用标题/)
+  assert.match(long, NO_META)
+  assert.match(long, /发出前自查一遍：超过 200 字就删到 200 字以内。$/)
+
+  // 桌宠入口：措辞不说「会截」（那边没有发送侧截断）
+  const petRule = replyLimitRuleFor('pet-ai', { replyCharLimit: 30 })
+  assert.equal(
+    petRule,
+    '【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 30 字（含标点）。这条限制的优先级最高：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。不要用标题、不要分点列表。回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。发出前自查一遍：超过 30 字就删到 30 字以内。',
+  )
+  assert.doesNotMatch(petRule, /丢弃|截/, '桌宠入口没有发送侧截断，不谎称会截')
+
+  // D121：档未设 = 不限制——桌宠 / QQ / 直播 / Web 全一样，不再有「通道默认 50」
+  for (const entry of ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen', 'qq-private', 'qq-group:42', 'dm:2001', 'live:1234:p0', 'live:1234:p2']) {
+    assert.equal(replyLimitRuleFor(entry, undefined), '', `${entry} 档未设 = 不限制`)
+    assert.equal(replyLimitRuleFor(entry, {}), '', `${entry} 档未设 = 不限制`)
+  }
+  // 档级脏值（越界 / 非数字）= 当未设
+  assert.equal(replyLimitRuleFor('qq-private', { replyCharLimit: 5 }), '')
+  assert.equal(replyLimitRuleFor('qq-private', { replyCharLimit: '200' }), '')
+  assert.equal(replyLimitRuleFor('pet-ai', { replyCharLimit: 0 }), '')
+})
+
+test('D119/D121：回复长度规则注册为 system 段（不是 persona context）——档未设空串、改档现读、卸载时释放', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    const { agent, captured } = makeAgent('sess-g')
+    bindAgent(agent, makeDeps(store))
+    const section = replySectionOf(captured)
+    assert.ok(section, '注册了 pet-suite:reply-length system 段')
+    assert.equal(section.order, 10150, '排在 WEB_SURFACE(10100) 与部署人设后缀(10200) 之间 = system 消息靠末尾')
+    assert.equal(section.interpolate, false, '不参与 {{变量}} 插值')
+    assert.equal(section.text(), '', '档未设 = 空串（不限制，D121：QQ 入口不再默认 50）')
+    store.mutate((d) => { d.slots.default.replyCharLimit = 50 })
+    assert.match(section.text(), /^【回复长度·硬性限制】这个入口发出的每条回复最多 50 字/, 'QQ 入口按档级上限')
+    // persona 尾部那份兜底副本与 system 段逐字一致（同一条规则，不出现两个口径）
+    assert.ok(captured.personaRegistrations.at(-1).text().endsWith(`\n${section.text()}`))
+    store.mutate((d) => { d.slots.default.replyCharLimit = 120 })
+    assert.match(section.text(), /最多 120 字/, '上限每次组装现读')
+    store.mutate((d) => { delete d.slots.default.replyCharLimit })
+    assert.equal(section.text(), '', '清除档级 = 不限制')
+    assert.doesNotMatch(captured.personaRegistrations.at(-1).text(), /【回复长度/, 'persona 尾部副本一并消失')
+
+    // 卸载：section 的卸载器被调用（不留悬空注册）
+    assert.equal(captured.sectionDisposersCalled, 0)
+    disposeAllBindings()
+    assert.equal(captured.sectionDisposersCalled, 1)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D119/D121：档未设时任何入口都不加规则（不限制）；档设上限后桌宠 / QQ 入口的 system 段与 persona 尾部同时出现', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    store.mutate((d) => {
+      const cardId = Object.keys(d.cards)[0]
+      d.bindings['pet-ai'] = { slotId: 'default', cardId }
+      d.sessionMap['pet-ai|default'] = { sessionId: 'sess-pet', createdAt: Date.now(), cardId }
+    })
+    const fakeLog = { recent: () => [{ at: 1, sessionId: 'sess-g', entry: 'qq-group:42', role: 'user', text: '在吗', seq: 1 }] }
+    const deps = { ...makeDeps(store), conversationLogOf: () => fakeLog, conversationWindow: () => 100 }
+
+    const pet = makeAgent('sess-pet')
+    bindAgent(pet.agent, deps)
+    const qq = makeAgent('sess-g')
+    bindAgent(qq.agent, deps)
+    assert.equal(replySectionOf(pet.captured).text(), '', '桌宠入口档未设 = system 段空串')
+    assert.equal(replySectionOf(qq.captured).text(), '', 'QQ 入口档未设 = 也是空串（D121：没有通道默认）')
+    assert.doesNotMatch(qq.captured.personaRegistrations.at(-1).text(), /【回复长度/, 'persona 也不加')
+
+    store.mutate((d) => { d.slots.default.replyCharLimit = 30 })
+    assert.match(replySectionOf(pet.captured).text(), /^【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 30 字/)
+    assert.match(pet.captured.personaRegistrations.at(-1).text(), /\n【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 30 字/)
+    assert.match(replySectionOf(qq.captured).text(), /^【回复长度·硬性限制】这个入口发出的每条回复最多 30 字/)
+    assert.ok(
+      qq.captured.personaRegistrations.at(-1).text().indexOf('【回复长度·硬性限制】') > qq.captured.personaRegistrations.at(-1).text().indexOf('【本档对话】'),
+      '兜底副本排在记忆 / 对话日志之后',
+    )
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D119：宿主 systemPrompt 没有 section()（更老版本）→ 绑定照常，规则只剩 persona 末尾那份，并显式留痕', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    store.mutate((d) => { d.slots.default.replyCharLimit = 50 })
+    const { agent, captured } = makeAgent('sess-g')
+    // 摘掉 section
+    const legacy = { ...agent, ctx: { ...agent.ctx, systemPrompt: { context: agent.ctx.systemPrompt.context } } }
+    const logs = []
+    bindAgent(legacy, { ...makeDeps(store), log: (level, message) => logs.push(`${level} ${message}`) })
+    assert.match(captured.personaRegistrations.at(-1).text(), /\n【回复长度·硬性限制】这个入口发出的每条回复最多 50 字/, 'persona 末尾兜底副本仍在')
+    assert.equal(captured.sectionRegistrations.length, 0)
+    assert.ok(logs.some((l) => l.startsWith('warn') && l.includes('无 section()')), '显式留痕（红线 7）')
+    // section 注册抛错 = 不拖垮绑定，persona / 工具照常
+    disposeAllBindings()
+    const throwing = makeAgent('sess-g')
+    const ctx2 = { ...throwing.agent.ctx, systemPrompt: { context: throwing.agent.ctx.systemPrompt.context, section: () => { throw new Error('section unavailable') } } }
+    const logs2 = []
+    bindAgent({ ...throwing.agent, ctx: ctx2 }, { ...makeDeps(store), log: (level, message) => logs2.push(`${level} ${message}`) })
+    assert.ok(throwing.captured.personaRegistrations.length === 1 && throwing.captured.restricts.length === 1, 'persona 与工具绑定不受影响')
+    assert.ok(logs2.some((l) => l.startsWith('error') && l.includes('回复长度 system 段注册失败')), '注册失败显式留痕')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+// ── D120：新会话第一回合就绑定（映射落盘后立即绑已存活的 agent） ─────────────
+
+test('D120 bindLiveAgent：按 sessionId 找存活 agent 立即绑定（第一回合就带 persona 与回复长度规则）；幂等；缺席 / 抛错不炸', () => {
+  disposeAllBindings()
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    store.mutate((d) => { d.slots.default.replyCharLimit = 50 })
+    const deps = makeDeps(store)
+    const g = makeAgent('sess-g')
+    const other = makeAgent('sess-other')
+    const agents = { list: () => [other.agent, g.agent] }
+    assert.equal(bindLiveAgent(agents, 'sess-g', deps), true)
+    assert.equal(g.captured.personaRegistrations.length, 1, 'persona 已注册（不必等 pre-step）')
+    assert.match(replySectionOf(g.captured).text(), /这个入口发出的每条回复最多 50 字/, '回复长度 system 段已注册')
+    assert.equal(g.captured.restricts.length, 1, '工具白名单在第一回合的 tools.resolve 之前应用')
+    assert.equal(other.captured.personaRegistrations.length, 0, '只绑指定会话的 agent')
+    // 幂等：再调一次不重复注册（已绑定的会话直接返回，连 agent 列表都不读）
+    let listed = 0
+    assert.equal(bindLiveAgent({ list: () => { listed += 1; return agents.list() } }, 'sess-g', deps), true)
+    assert.equal(listed, 0, '已绑定 = 不再查 agent 列表')
+    assert.equal(g.captured.personaRegistrations.length, 1)
+    assert.equal(g.captured.restricts.length, 1)
+    // agent 尚未创建（宿主惰性创建）= false，交给 agent/created 监听
+    assert.equal(bindLiveAgent(agents, 'sess-not-yet', deps), false)
+    assert.equal(bindLiveAgent(undefined, 'sess-other', deps), false, 'agents 服务缺席')
+    // 列表读取抛错 = false + 显式留痕（红线 7）
+    const logs = []
+    const throwing = { list: () => { throw new Error('registry unavailable') } }
+    assert.equal(bindLiveAgent(throwing, 'sess-other', { ...deps, log: (level, message) => logs.push(`${level} ${message}`) }), false)
+    assert.ok(logs.some((l) => l.startsWith('warn') && l.includes('读取 agent 列表失败')), '读取失败显式留痕')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D120 接线护栏：core 在会话映射落盘后立即绑定（onMapped → bindLiveAgent）；agent/created 监听带 global', () => {
+  const core = fs.readFileSync(new URL('../package/src/core.ts', import.meta.url), 'utf8')
+  // 宿主在 sessionController.create() 内部就宣告 agent（那时映射还没写），pre-step 又晚于
+  // 提示词组装——少了这条接线，插件新建的会话第一回合没有人格 / 白名单 / 回复长度规则。
+  assert.match(core, /onMapped: \(sessionId\) => \{\s*bindLiveAgent\(agents, sessionId, bindDeps\(\)\)\s*\}/, '映射就绪即绑定')
+  // D121：通道默认已取消——core 不得再给 agentbind 喂 qqReplyLimit / liveReplyLimit。
+  assert.doesNotMatch(core, /qqReplyLimit|liveReplyLimit/, '回复长度不再有通道默认数据源')
+  // agent/created 在 agent 作用域发射、监听按作用域过滤；同类事件（assistant-stream）实测
+  // 不带 global 收不到——显式 global，不赌可见性。
+  assert.match(core, /'agent\/created',[\s\S]{0,400}?\}, \{ global: true \}\)/, 'agent/created 必须 global')
 })

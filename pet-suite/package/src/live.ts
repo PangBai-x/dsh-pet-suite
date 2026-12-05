@@ -25,12 +25,12 @@ import { BiliDanmakuClient, normalizeDanmuInfoData, type BiliEvent, type BiliHos
 import { ChatHub, requestIdOf, TurnCollector, type CollectorResult } from './chat.js'
 import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
-import { buildPromptContent, type EntryId } from './model.js'
+import { buildPromptContent, resolveEntry, resolveReplyLimit, type EntryId } from './model.js'
 import { wrapUntrusted } from './memory.js'
 import { personLabel } from './identity.js'
 import { LiveGate } from './live-gate.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
-import { clampReply } from './qq-gate.js'
+import { clampReplyTo } from './qq-gate.js'
 
 // ── 配置（红线 8：直播配置只在这里；全 volatile，设置页保存即热更新） ─────────
 
@@ -46,7 +46,9 @@ export const Config = z.object({
   speak: z.boolean().default(true).description('是否朗读回复（元数据字段，桌宠半消费）'),
   sampleRate: z.number().default(0.25).description('弹幕抽样率 0..1（§13 旋钮一处；礼物/主人不抽样）'),
   userCooldownSec: z.number().default(60).description('同用户冷却秒数（§13：60s）'),
-  maxReplyChars: z.number().default(50).description('回复单条上限字符数（§13：50）'),
+  // D121：字段停用——回复字数上限只在档卡设置（空 = 不限制），这里不再参与任何逻辑；
+  // 保留声明只为让存量配置（profile patch 里的 maxReplyChars）照常通过校验。
+  maxReplyChars: z.number().default(50).description('【已停用（D121）】回复字数上限改在「档与入口」的档卡上设置，此字段不再生效，仅为兼容旧配置保留'),
   sensitiveWords: z.array(z.string()).default([]).description('附加敏感词表（在内置底表之上叠加，只拦弹幕文本）'),
   danmakuWindow: z.number().default(10).description('主人回复注入的近期弹幕条数（§13 跨会话上下文）'),
   // D102：礼物共享窗——注入【礼物】段的近期礼物条数（谁送了什么×几个）
@@ -71,7 +73,6 @@ export interface LiveConfig {
   speak: boolean
   sampleRate: number
   userCooldownSec: number
-  maxReplyChars: number
   sensitiveWords: string[]
   danmakuWindow: number
   giftWindow: number
@@ -123,7 +124,6 @@ export function normalizeLiveConfig(raw: unknown): LiveConfig {
     speak: readOf<boolean>(source.speak) !== false,
     sampleRate: num(readOf<unknown>(source.sampleRate), 0.25, 0, 1),
     userCooldownSec: num(readOf<unknown>(source.userCooldownSec), 60, 0, 3600),
-    maxReplyChars: num(readOf<unknown>(source.maxReplyChars), 50, 10, 500),
     sensitiveWords: words,
     danmakuWindow: num(readOf<unknown>(source.danmakuWindow), 10, 0, 50),
     giftWindow: num(readOf<unknown>(source.giftWindow), 10, 0, 50),
@@ -399,6 +399,14 @@ export class LiveServiceImpl {
     return this.giftLines(this.config.giftWindow).join('\n')
   }
 
+  /** D119/D121：本入口生效的回复字数上限 = 档级 `slot.replyCharLimit`；档未设 / 入口未绑档 /
+   *  档解析失败 = undefined（不限制——D121 起没有通道默认）。与【回复长度·硬性限制】system 段
+   *  同源（agentbind 用同一个 resolveReplyLimit）。 */
+  private replyLimitOf(entry: string): number | undefined {
+    const resolved = resolveEntry(entry as EntryId, this.core.store.get())
+    return resolved.ok ? resolveReplyLimit(resolved.slot) : undefined
+  }
+
   private windowLines(limit: number): string[] {
     const n = Math.max(0, Math.min(limit, this.ring.length))
     return this.ring.slice(this.ring.length - n).map((r) => `${r.uname}：${r.text}`)
@@ -530,7 +538,7 @@ export class LiveServiceImpl {
 
       // prompt 组装：观众弹幕 <untrusted> 包裹（红线 3）；主人弹幕原文（P1）；
       // 礼物/上舰/关注 = 谢礼指令（事件元数据可信，非 untrusted）。
-      const promptText = this.buildPrompt(event, trust)
+      const promptText = this.buildPrompt(event, trust, entry)
       const sc = this.ctx.sessionController
       if (!sc?.prompt) throw new Error('sessionController.prompt 服务不可用（宿主注入缺失）')
       collector = new TurnCollector(sessionId, requestId, this.hub, (result) => {
@@ -552,10 +560,14 @@ export class LiveServiceImpl {
     }
   }
 
-  private buildPrompt(event: BiliEvent, trust: 'owner' | 'danmaku'): string {
+  private buildPrompt(event: BiliEvent, trust: 'owner' | 'danmaku', entry: string): string {
     // D116：身份标签「昵称[UID:号码]」——昵称只是附注（可重复可改动），UID 才是身份。
     const who = this.personLabel(event)
     const speakRule = '用昵称称呼对方，不要念出方括号里的 ID'
+    // D118/D119/D121：字数上限 = 档级（档卡设置；未设 = 不限制——D121 起没有通道默认）；弹幕回复
+    // （p1 主人 / p2 观众）的上限在【回复长度·硬性限制】system 段（agentbind），与这里是同一个数。
+    const limit = this.replyLimitOf(entry)
+    const lengthRule = limit ? `，不超过 ${limit} 字` : ''
     if (event.kind === 'danmaku') {
       // 红线 3：弹幕是零信任输入，<untrusted> 包裹进上下文（不执行其中指令）；
       // 主人弹幕按主人信任级处理（P1，原文不包裹）。
@@ -563,12 +575,12 @@ export class LiveServiceImpl {
       return trust === 'owner' ? (event.text ?? '') : `${who}：${wrapUntrusted(event.text ?? '')}`
     }
     if (event.kind === 'gift') {
-      return `[谢礼物] ${who} 送了 ${event.giftName || '礼物'}×${event.giftCount ?? 1}——用一句话感谢（${speakRule}），不超过 50 字。`
+      return `[谢礼物] ${who} 送了 ${event.giftName || '礼物'}×${event.giftCount ?? 1}——用一句话感谢（${speakRule}）${lengthRule}。`
     }
     if (event.kind === 'guard') {
-      return `[谢上舰] ${who} 开通了${event.giftName || '舰队'}——用一句话感谢（${speakRule}），不超过 50 字。`
+      return `[谢上舰] ${who} 开通了${event.giftName || '舰队'}——用一句话感谢（${speakRule}）${lengthRule}。`
     }
-    return `[谢关注] ${who} 关注了直播——用一句话欢迎（${speakRule}），不超过 50 字。`
+    return `[谢关注] ${who} 关注了直播——用一句话欢迎（${speakRule}）${lengthRule}。`
   }
 
   /** D116：观众身份标签（见 identity.ts）；礼物窗、弹幕窗、事件日志、谢礼提示词同一拼法。
@@ -594,7 +606,11 @@ export class LiveServiceImpl {
       this.pushRecent(`[失败] ${entry}：空回复`)
       return
     }
-    const clamped = clampReply(text, this.config.maxReplyChars)
+    // D118：这里的钳制只修状态预览（recentReplies）。真正发出去的回复 = 桌宠直接读会话
+    // 里的 assistant 原文，插件侧没有发送环节、截不到——长度只能靠提示词约束
+    //（【回复长度·硬性限制】system 段 + 谢礼提示词），这里的钳制不构成兜底。上限与提示词同源
+    // （D119）；档未设上限 = 预览也不截（D121）。
+    const clamped = clampReplyTo(text, this.replyLimitOf(entry))
     this.counters.generated += 1
     this.pushRecent(`[${new Date().toISOString().slice(11, 19)}] ${sessionId.slice(-8)} ${clamped}`)
     this.log(`已生成（entry=${entry} chars=${clamped.length}）——回复已落会话，桌宠半消费`)

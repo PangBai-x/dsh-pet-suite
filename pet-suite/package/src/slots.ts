@@ -17,8 +17,19 @@ import type {
   Slot,
   TtsBinding,
 } from './model.js'
-import { isValidEntryId, sessionMapKey } from './model.js'
+import { CAPABILITIES, isValidEntryId, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, sessionMapKey } from './model.js'
 import type { PetStore } from './store.js'
+
+/** D129：新建档时随 create 一次落盘的可选配置（设置页「配完点保存即建档」）。 */
+export interface SlotInitial {
+  /** 直接按卡 id 指定主卡；比 mainCardName 优先。 */
+  mainCardId?: string
+  chatModel?: ModelBinding | null
+  ttsBinding?: TtsBinding | null
+  capabilities?: Partial<Record<Capability, CapabilityPolicy>>
+  replyCharLimit?: number | null
+  distillEnabled?: boolean
+}
 
 export interface MutationOutcome<T = undefined> {
   ok: boolean
@@ -42,8 +53,14 @@ export interface SlotManagerDeps {
   archiveSession?(sessionId: string): Promise<void>
   /** D64：删档级联清 L2/L3 记忆文件（原由命令层调用方做，内聚进 deleteSlot）。 */
   memory?: { clear(slotId: string): void }
-  /** D113：删档级联清该档对话日志（蒸馏喂料来源）；失败不阻塞删档。 */
-  conversations?: { clear(slotId: string): void }
+  /** D113：删档级联清该档对话日志（蒸馏喂料来源）；失败不阻塞删档。
+   *  D122：`pruneSession` 供入口会话重置——只摘掉那一个会话的行（可选，老实现没有就不摘）。 */
+  conversations?: { clear(slotId: string): void; pruneSession?(slotId: string, sessionId: string): number }
+  /** D127：删档顺手注销 DSH 工作区登记（只摘登记，不删文件夹、不动会话）。
+   *  第二个参数是本次随档归档的会话 id——实现方据此判定「登记里只剩本档的会话」。
+   *  同一目录被别的档共用时不该调用（登记是目录级的，摘掉会把别的档的会话一起从侧栏弄丢）。
+   *  异步尽力而为：返回 false / 抛错都不阻塞删档（实现方负责显式日志，红线 7）。 */
+  releaseWorkspace?(slot: Pick<Slot, 'name' | 'workspaceFolder'>, archivedSessionIds: readonly string[]): Promise<boolean>
 }
 
 export class SlotManager {
@@ -186,7 +203,7 @@ export class SlotManager {
 
   // ── 档 CRUD（显式操作；删除高危二次确认） ────────────────────────────────
 
-  createSlot(name: string, mainCardName?: string, actor = 'admin', workspaceFolder?: string, entries: readonly string[] = []): MutationOutcome<Slot> {
+  createSlot(name: string, mainCardName?: string, actor = 'admin', workspaceFolder?: string, entries: readonly string[] = [], initial: SlotInitial = {}): MutationOutcome<Slot> {
     const trimmed = name.trim()
     if (!trimmed) return { ok: false, error: '档名不能为空' }
     if (this.findSlotByName(trimmed)) return { ok: false, error: `档「${trimmed}」已存在` }
@@ -195,7 +212,11 @@ export class SlotManager {
     const invalid = boundEntries.filter((e) => !isValidEntryId(e))
     if (invalid.length) return { ok: false, error: `入口 id 不合法：${invalid.join('、')}` }
     let mainCardId: string
-    if (mainCardName) {
+    if (initial.mainCardId) {
+      const card = this.store.card(initial.mainCardId)
+      if (!card) return { ok: false, error: `主卡不存在：${initial.mainCardId}` }
+      mainCardId = card.id
+    } else if (mainCardName) {
       const card = this.findCardByName(mainCardName)
       if (!card) return { ok: false, error: `主卡不存在：${mainCardName}` }
       mainCardId = card.id
@@ -209,13 +230,23 @@ export class SlotManager {
     // 真正的路径穿越防护在 sessionmap.sanitizeWorkspaceFolder）。空 = 用档名。
     const folder = String(workspaceFolder ?? '').trim()
     const now = this.deps.now()
+    // D129：能力未给的项沿用出厂值（全不限），其余配置由 admin 层校验后一次落盘。
+    const capabilities = this.factoryCapabilities()
+    for (const key of CAPABILITIES) {
+      const policy = initial.capabilities?.[key]
+      if (policy) capabilities[key] = { ...policy }
+    }
     const slot: Slot = {
       id: `slot-${now.toString(36)}`,
       name: trimmed,
       mainCardId,
-      capabilities: this.factoryCapabilities(),
+      capabilities,
       createdAt: now,
       ...(folder ? { workspaceFolder: folder } : {}),
+      ...(initial.chatModel ? { chatModel: { ...initial.chatModel } } : {}),
+      ...(initial.ttsBinding ? { ttsBinding: { ...initial.ttsBinding, voiceIds: [...initial.ttsBinding.voiceIds] } } : {}),
+      ...(initial.replyCharLimit != null ? { replyCharLimit: initial.replyCharLimit } : {}),
+      ...(initial.distillEnabled === true ? { distillEnabled: true } : {}),
     }
     this.store.mutate((d) => {
       d.slots[slot.id] = slot
@@ -224,10 +255,16 @@ export class SlotManager {
       }
     })
     this.deps.audit(actor, 'global', 'slot.create', 'ok', `${slot.id}${folder ? ` · 目录 ${folder}` : ''}${boundEntries.length ? ` · 入口 ${boundEntries.join(',')}` : ''}`)
+    const configured = Object.keys(initial).filter((key) => {
+      if (key === 'replyCharLimit' || key === 'chatModel' || key === 'ttsBinding') return initial[key as keyof SlotInitial] != null
+      if (key === 'capabilities') return Object.keys(initial.capabilities || {}).length > 0
+      if (key === 'distillEnabled') return initial.distillEnabled === true
+      return true
+    })
     return {
       ok: true,
       value: slot,
-      note: `已新建档「${trimmed}」（空白人生，不继承任何记忆${folder ? `；会话目录 ${folder}` : ''}${boundEntries.length ? `；绑定入口 ${boundEntries.length} 个` : ''}）`,
+      note: `已新建档「${trimmed}」（空白人生，不继承任何记忆${folder ? `；会话目录 ${folder}` : ''}${boundEntries.length ? `；绑定入口 ${boundEntries.length} 个` : ''}${configured.length ? '；全套配置已写入' : ''}）`,
     }
   }
 
@@ -286,6 +323,46 @@ export class SlotManager {
   }
 
   /**
+   * D122：重置入口会话——归档该入口当前的 DSH 会话、清掉映射、摘掉它在档内对话日志里的行。
+   * 入口回到「从没用过」的状态：绑定 / 当前卡 / 档 / 记忆都不动（记忆按档存，与单个会话无关），
+   * 下一条消息自动新建会话。高危二次确认（同删档 / 删卡）：对话历史归档后不可由插件恢复。
+   *
+   * 用途：① 清掉测试 / 作废的会话；② 补上「连着 DSH 时没法清空对话」的缺口（D103 起桌宠侧的
+   * 新建 / 清空在连上 DSH 后停用）。注意：直接在 DSH 界面删会话**不走这里**——映射会继续
+   * 指着已归档的会话，该入口随后发消息报「发送失败」；要清对话请用这个操作。
+   */
+  forgetSession(entry: EntryId, confirmCode: string | undefined, expectedCode: string, actor = 'admin'): MutationOutcome<{ sessionId: string }> {
+    const binding = this.store.binding(entry)
+    if (!binding) return { ok: false, error: `入口未绑定档：${entry}` }
+    if (confirmCode !== expectedCode) {
+      return { ok: false, error: `高危操作需二次确认：确认码不匹配（60 秒内回复 ${expectedCode}）` }
+    }
+    const key = sessionMapKey(entry, binding.slotId)
+    const rec = this.store.get().sessionMap[key]
+    if (!rec) return { ok: true, note: `入口 ${entry} 还没有会话，无需重置`, value: { sessionId: '' } }
+    const sessionId = rec.sessionId
+    this.store.mutate((d: PetData) => {
+      delete d.sessionMap[key]
+    })
+    this.deps.audit(actor, entry, 'session.forget', 'ok', sessionId)
+    // 与删档级联同一口径：DSH 侧会话归档（stopActivity 先停回合），异步尽力而为。
+    void Promise.resolve()
+      .then(() => this.deps.archiveSession?.(sessionId))
+      .catch(() => {})
+    // 它在档内对话日志里的行一并摘掉——否则已归档会话的对话还会进【本档对话】注入与蒸馏喂料。
+    try {
+      this.deps.conversations?.pruneSession?.(binding.slotId, sessionId)
+    } catch {
+      /* 摘行失败不阻塞重置（红线 7 由实现方留痕） */
+    }
+    return {
+      ok: true,
+      note: `入口会话已重置：${sessionId} 已归档，下一条消息会新建会话（绑定 / 档 / 记忆不变）`,
+      value: { sessionId },
+    }
+  }
+
+  /**
    * 删档：高危二次确认（confirmCode 60 秒内有效由调用方生成/校验）。
    * 删除 = 档 + 该档全部会话映射 + 频次计数 + 解绑所有绑定该档的入口（解绑后不可用）
    * + 蒸馏状态/隐藏蒸馏会话 + 对话日志 + L2/L3 记忆（D64/D113）。
@@ -332,6 +409,12 @@ export class SlotManager {
         .then(() => this.deps.archiveSession?.(sessionId))
         .catch(() => {})
     }
+    // D127：档的会话文件夹在 DSH 里是一条「工作区」登记——只归档会话不摘登记，侧栏会留一个
+    // 空项目（D122 连带发现）。只摘登记、不动文件夹与会话文件；同目录被别的档共用时由
+    // 实现方跳过。异步尽力而为，失败不阻塞删档。
+    void Promise.resolve()
+      .then(() => this.deps.releaseWorkspace?.({ name: slot.name, workspaceFolder: slot.workspaceFolder }, removedSessions))
+      .catch(() => {})
     // L2/L3 记忆文件随档清理（D64 内聚；映射/频次/绑定在上面的事务里级联）
     try {
       this.deps.memory?.clear(slotId)
@@ -344,23 +427,35 @@ export class SlotManager {
     } catch {
       /* 同上：清理失败不阻塞删档 */
     }
-    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条；蒸馏状态已清）`)
-    return { ok: true, note: `档「${slot.name}」已删除（档记忆与蒸馏随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条，失败见审计日志）` }
+    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条；蒸馏状态已清；工作区登记注销: 已请求）`)
+    return { ok: true, note: `档「${slot.name}」已删除（档记忆与蒸馏随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条、工作区登记随档注销，失败见审计日志）` }
   }
 
   // ── 卡 CRUD ─────────────────────────────────────────────────────────────
 
-  createCard(name: string, personaPrompt = '', actor = 'admin'): MutationOutcome<Card> {
+  createCard(
+    name: string,
+    personaPrompt = '',
+    actor = 'admin',
+    extra: { style?: string; taboos?: string; examples?: string } = {},
+  ): MutationOutcome<Card> {
     const trimmed = name.trim()
     if (!trimmed) return { ok: false, error: '卡名不能为空' }
     if (this.findCardByName(trimmed)) return { ok: false, error: `卡「${trimmed}」已存在` }
     const now = this.deps.now()
-    const card: Card = { id: `card-${now.toString(36)}`, name: trimmed, personaPrompt, version: 1, createdAt: now, updatedAt: now }
+    // D129：新建卡即全字段编辑——配完点保存直接落盘，不再建完再补。
+    const card: Card = {
+      id: `card-${now.toString(36)}`, name: trimmed, personaPrompt,
+      ...(extra.style !== undefined ? { style: extra.style } : {}),
+      ...(extra.taboos !== undefined ? { taboos: extra.taboos } : {}),
+      ...(extra.examples !== undefined ? { examples: extra.examples } : {}),
+      version: 1, createdAt: now, updatedAt: now,
+    }
     this.store.mutate((d) => {
       d.cards[card.id] = card
     })
     this.deps.audit(actor, 'global', 'card.create', 'ok', card.id)
-    return { ok: true, value: card, note: `已新建卡「${trimmed}」（提示词为空，编辑后再 /角色 切换生效）` }
+    return { ok: true, value: card, note: `已新建卡「${trimmed}」（${personaPrompt ? '提示词已写入，' : '提示词为空，'}下一轮对话生效）` }
   }
 
   /** 卡编辑（D64，§9.2「设置页编辑、版本化发布」）：全文本字段，version+1。 */
@@ -483,6 +578,28 @@ export class SlotManager {
       note: clean
         ? `档「${slot.name}」会话目录：${clean}（仅新会话生效，老会话留在原工作区）`
         : `档「${slot.name}」会话目录已清空（新会话用档名）`,
+    }
+  }
+
+  /** D119：档级回复字数上限（10–500 的整数；undefined = 清除 = 不限制，D121 起没有通道默认）。
+   *  提示词（【回复长度·硬性限制】system 段）与 QQ 发送侧截断同读 `resolveReplyLimit`。 */
+  setReplyCharLimit(slotId: string, limit: number | undefined, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    if (limit !== undefined && normalizeReplyCharLimit(limit) !== limit) {
+      return { ok: false, error: `回复字数上限必须是 ${REPLY_CHAR_LIMIT_MIN}–${REPLY_CHAR_LIMIT_MAX} 的整数（收到：${limit}）` }
+    }
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (limit === undefined) delete target.replyCharLimit
+      else target.replyCharLimit = limit
+    })
+    this.deps.audit(actor, 'global', 'slot.reply-char-limit', 'ok', limit === undefined ? '(不限制)' : String(limit))
+    return {
+      ok: true,
+      note: limit === undefined
+        ? `档「${slot.name}」回复字数上限已清除：本档所有入口（桌宠 / QQ / 直播 / Web）不限制`
+        : `档「${slot.name}」回复字数上限：${limit} 字（本档所有入口——桌宠 / QQ / 直播——的提示词同步，QQ 发送侧按它截断）`,
     }
   }
 

@@ -67,7 +67,7 @@ test('/pet 搜索|推理：scope 覆盖粘性 + 清除回通道默认 + 留痕�
   const store = seededStore(Date.now(), dir)
   const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
   const memory = new MemoryStore()
-  const channelDefaults = { 'qq-onebot': { search: 'off', reasoning: 'low' } }
+  const channelDefaults = { qq: { search: 'off', reasoning: 'low' } }
   const injects = []
   const agent = {
     id: 'agent-1',
@@ -99,8 +99,14 @@ test('/pet 搜索|推理：scope 覆盖粘性 + 清除回通道默认 + 留痕�
   slots.setEntryBinding('qq-group:42', { slotId: 'default', cardId }, 'test')
   const run = async (input) => (await petCmd.handler({ agent, rawInput: input })).text
 
-  // 出厂兜底没走到：通道配置了 qq-onebot off/low → 默认即此（来源=通道）
+  // 出厂兜底没走到：通道配置了 qq（官方 Bot / OneBot 共用）off/low → 默认即此（来源=通道）
   assert.match(await run('状态'), /搜索：off（通道默认）· 推理：low（通道默认）/)
+  // D119/D121：档级回复字数上限随状态可见——未设 = 不限制（D121 起没有通道默认）
+  assert.match(await run('状态'), /回复上限：未设（不限制）/)
+  slots.setReplyCharLimit('default', 200, 'test')
+  assert.match(await run('状态'), /回复上限：200 字（档级，本档所有入口同一口径）/)
+  slots.setReplyCharLimit('default', undefined, 'test')
+  assert.match(await run('状态'), /回复上限：未设/, '清除后回「未设」')
 
   // scope 覆盖：搜索开 + 推理拉高（群成本闸门被显式解锁，粘性）
   assert.match(await run('搜索 自动'), /联网搜索：自动（按需搜索）（来源 本入口覆盖/)

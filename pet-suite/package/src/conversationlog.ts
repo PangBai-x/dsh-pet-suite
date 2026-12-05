@@ -120,6 +120,18 @@ export class ConversationLog {
     this.cache.delete(slotId)
     atomicWriteJson(this.pathFor(slotId), { rows: [] })
   }
+
+  /** D122：移除某个会话在该档日志里的全部行（入口会话被重置 / 归档后，它的对话不该再进
+   *  【本档对话】注入或蒸馏喂料）。返回移除的条数。 */
+  pruneSession(slotId: string, sessionId: string): number {
+    const doc = this.load(slotId)
+    const kept = doc.rows.filter((r) => r.sessionId !== sessionId)
+    const removed = doc.rows.length - kept.length
+    if (removed === 0) return 0
+    doc.rows = kept
+    this.persist(slotId, doc)
+    return removed
+  }
 }
 
 export interface ConversationLogDeps {

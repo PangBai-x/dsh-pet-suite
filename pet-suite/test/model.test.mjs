@@ -14,7 +14,9 @@ import {
   factoryCapabilities,
   factoryData,
   intersectKnownTools,
+  normalizeReplyCharLimit,
   resolveEntry,
+  resolveReplyLimit,
   sessionMapKey,
 } from '../package/dist/model.js'
 
@@ -137,4 +139,24 @@ test('intersectKnownTools: 白名单 ∩ 宿主已知工具（restrict 未知名
   })
   // 宿主零工具 → 零交集
   assert.deepEqual(intersectKnownTools(['memory'], []), { allow: [], dropped: ['memory'] })
+})
+
+/* ------------------------------------------------- D119：回复字数上限解析 */
+
+test('D119 normalizeReplyCharLimit：只认 10–500 的有限数（向下取整）；其余 = 未设', () => {
+  assert.equal(normalizeReplyCharLimit(50), 50)
+  assert.equal(normalizeReplyCharLimit(10), 10, '下边界')
+  assert.equal(normalizeReplyCharLimit(500), 500, '上边界')
+  assert.equal(normalizeReplyCharLimit(480.9), 480, '浮点向下取整')
+  for (const bad of [9, 501, 0, -5, NaN, Infinity, '50', null, undefined, {}]) {
+    assert.equal(normalizeReplyCharLimit(bad), undefined, `非法值 ${String(bad)} = 未设`)
+  }
+})
+
+test('D119/D121 resolveReplyLimit：只认档级上限，未设 = 不限制（没有通道默认）', () => {
+  assert.equal(resolveReplyLimit({ replyCharLimit: 200 }), 200, '档级生效')
+  assert.equal(resolveReplyLimit({}), undefined, '档未设 = 不限制')
+  assert.equal(resolveReplyLimit(undefined), undefined)
+  assert.equal(resolveReplyLimit({ replyCharLimit: 5 }), undefined, '档级脏值 = 当未设')
+  assert.equal(resolveReplyLimit({ replyCharLimit: 480.9 }), 480)
 })

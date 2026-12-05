@@ -111,3 +111,22 @@ test('D110 estimateTokens：只数指定会话的行，2 字符≈1 token，空�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('D122 pruneSession：只摘掉指定会话的行（其余会话与档不动，落盘可读）', () => {
+  const dir = tmpDir()
+  try {
+    const log = new ConversationLog(join(dir, 'conv'))
+    log.record('default', row('s1', 1, '甲'))
+    log.record('default', row('s2', 1, '乙', 'assistant', 'qq-private', 2000))
+    log.record('default', row('s1', 2, '丙', 'assistant', 'pet-ai', 3000))
+    log.record('other', row('s1', 3, '丁'))
+    assert.equal(log.pruneSession('default', 's1'), 2, '摘掉 s1 在 default 档的两行')
+    assert.deepEqual(log.recent('default', 10).map((r) => r.text), ['乙'], '别的会话保留')
+    assert.deepEqual(log.recent('other', 10).map((r) => r.text), ['丁'], '别的档不动')
+    assert.equal(log.pruneSession('default', 's1'), 0, '没有可摘的 = 0')
+    const reopened = new ConversationLog(join(dir, 'conv'))
+    assert.deepEqual(reopened.recent('default', 10).map((r) => r.text), ['乙'], '落盘可读')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

@@ -15,7 +15,7 @@ import { spawn } from 'node:child_process'
 import { accessSync, constants } from 'node:fs'
 import { delimiter, join } from 'node:path'
 
-import { decode as silkDecode, encode as silkEncode, getDuration, isSilk } from 'silk-wasm'
+import { decode as silkDecode, encode as silkEncode, isSilk } from 'silk-wasm'
 
 export { isSilk }
 
@@ -41,11 +41,6 @@ export async function silkToPcm(silk: Uint8Array, sampleRate = SILK_DEFAULT_RATE
   }
   const result = await silkDecode(silk, sampleRate)
   return result.data
-}
-
-/** silk 时长（毫秒；按 20ms 帧计）。 */
-export function silkDurationMs(silk: Uint8Array): number {
-  return getDuration(silk)
 }
 
 // ── 重采样 / WAV ─────────────────────────────────────────────────────────────
