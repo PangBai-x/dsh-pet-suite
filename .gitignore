@@ -15,6 +15,8 @@ refs/
 
 # 临时工作目录（诊断脚本/试验件，不做长期记录）
 .tmp-*/
+# 全量 pytest 的 basetemp（--basetemp 指到工作区根时留下的上万个小文件）
+.pytest_tmp_*/
 
 # 运行期产物（logs/ 含宿主日志与设置页截图等诊断产物，一律不入库）
 *.log
@@ -23,6 +25,7 @@ logs/
 # 助手工作目录（计划/草稿/会话记忆，不入库）
 .zcode/
 .workbuddy-ai/
+.workbuddy/
 
 # 系统杂项
 Thumbs.db
