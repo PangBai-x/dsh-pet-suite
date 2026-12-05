@@ -40,7 +40,7 @@ import {
 } from './model.js'
 import { MAX_STT_BYTES, STT_FORM_HINT, SttChain, parseWavHeader } from './stt.js'
 import { LOCAL_STT_PROTOCOL, SENSEVOICE_ID, downloadModel, modelStatus } from './localstt.js'
-import { SlotNotConfiguredError, sessionTitleFor } from './sessionmap.js'
+import { SlotNotConfiguredError, entryLabel, sessionTitleFor } from './sessionmap.js'
 import type { SessionMap } from './sessionmap.js'
 import type { PetStore } from './store.js'
 import type { MemoryStore } from './memory.js'
@@ -108,6 +108,12 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
       chatModel: slot.chatModel ?? null,
       ttsBinding: slot.ttsBinding ?? null,
       capabilities: slot.capabilities,
+      /** D109：档会话目录（相对 workspace 根路径；空 = 用档名）。 */
+      workspaceFolder: slot.workspaceFolder ?? '',
+      /** D101/D115：档级蒸馏总开关（含老字段，前端开关据此回显；此前漏下发导致永远勾不上）。 */
+      distillEnabled: slot.distillEnabled === true,
+      distillGroups: slot.distillGroups === true,
+      /** D112：仅存量旧数据的历史标记，新档不再产出；旧出厂档同样可删。 */
       factory: Boolean(slot.factory),
       entries,
       sessions,
@@ -162,12 +168,35 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
       return []
     }
   })()
+  // D113/D114：入口中文标签与会话标题同源（sessionmap.entryLabel），并带上存量绑定/
+  // 会话里的群/直播入口；D114 再补当前配置的直播三窗（未绑也要能选）——设置页
+  // 不再直接显示 pet-ai、qq-group:123 这类原始 id。
+  let liveRoom = ''
+  try {
+    liveRoom = String(getLiveService()?.status().roomId ?? '').trim()
+  } catch {
+    /* 直播组件未装载：候选里就不含直播窗 */
+  }
+  const knownEntries = [...new Set<string>([
+    ...PET_ENTRIES,
+    'qq-private',
+    ...(liveRoom ? ['p0', 'p1', 'p2'].map((phase) => `live:${liveRoom}:${phase}`) : []),
+    ...Object.keys(data.bindings ?? {}),
+    ...Object.keys(data.sessionMap ?? {}).map((key) => {
+      const bar = key.lastIndexOf('|')
+      return bar < 0 ? key : key.slice(0, bar)
+    }),
+  ])]
+  const entryLabels: Record<string, string> = Object.fromEntries(
+    knownEntries.map((entry) => [entry, entryLabel(entry as EntryId)]),
+  )
   return {
     slots,
     cards,
     components,
     bindings: data.bindings,
-    knownEntries: [...PET_ENTRIES, 'qq-private'],
+    knownEntries,
+    entryLabels,
     ttsChannels,
     counts: {
       slots: Object.keys(data.slots).length,
@@ -901,6 +930,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         return {
           entry,
           slotId,
+          // D109：档名独立返回，桌宠侧按档分组不再依赖标题格式
+          slotName,
           sessionId: rec.sessionId,
           createdAt: rec.createdAt,
           cardId: rec.cardId,

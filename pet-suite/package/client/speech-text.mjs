@@ -6,9 +6,11 @@
  * 标题/引用/列表记号剥、表格分隔线删、强调记号剥、尖括号标签删、空白压缩；
  * **不去 emoji**（桌宠同口径）。切句丢弃纯标点碎片，避免空串白跑一次网络往返。
  *
- * 切段（splitSpeechChunks）：先按句末标点断句，再按句边界聚合成 ≤max 字的段——
- * 落实设计稿 §11.2「超长文本按句切段合成后拼接」，绕开服务端单次 600 字截断
- * （tts.ts MAX_TTS_CHARS），长回复不丢内容；缓存键按段内容哈希，重播命中缓存。
+ * 切段（splitSpeechChunks）：按句末标点断句，**逐句独立**（不聚合），单句超过
+ * max 字再按就近标点/硬切拆。逐字对齐桌宠 `split_sentences`（D97+）：两者发给
+ * `/pet/v1/tts` 的文本必须完全一致，才能命中同一份服务端内容哈希缓存——
+ * 否则 DSH Web 朗读过的那条，桌宠再点会另算一次（跨端重复合成）。
+ * 80 字远小于服务端单次 600 字截断（tts.ts MAX_TTS_CHARS），不聚合也不触发截断。
  */
 
 const CODE_BLOCK_RE = /```[\s\S]*?```|~~~[\s\S]*?~~~/g
@@ -66,37 +68,24 @@ function hardSplit(piece, maxChars) {
 }
 
 /**
- * 清洗 → 按句断句 → 句边界聚合成 ≤maxChars 的段。
+ * 清洗 → 按句断句 → 逐句独立（超长句再拆），与桌宠 split_sentences 逐字同口径。
  * 纯空白 / 纯标点（无任何字母数字）的碎片丢弃；空文本返回 []。
+ *
+ * 默认 80 = 桌宠 chat_reply_voice.MAX_SENTENCE_CHARS。两端同文同段 ⇒ 服务端
+ * ttsCacheKey（协议+地址+模型+音色+语速+文本）命中同一份缓存，跨端不重复合成。
  */
-export function splitSpeechChunks(text, maxChars = 500) {
-  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 500
+export function splitSpeechChunks(text, maxChars = 80) {
+  const limit = Number.isFinite(maxChars) && maxChars > 0 ? Math.floor(maxChars) : 80
   const cleaned = cleanForSpeech(text)
   if (!cleaned) return []
-  const pieces = []
+  const chunks = []
   for (const raw of cleaned.split(SENTENCE_SPLIT_RE)) {
     for (const paragraph of raw.split(/\r?\n/)) {
       const piece = paragraph.trim()
       if (!piece) continue
       if (![...piece].some((ch) => /[0-9a-zA-Z\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]/.test(ch))) continue
-      pieces.push(piece)
-    }
-  }
-  const chunks = []
-  let current = ''
-  const flush = () => {
-    if (current) chunks.push(current)
-    current = ''
-  }
-  for (const piece of pieces) {
-    if (piece.length > limit) {
-      flush()
       for (const part of hardSplit(piece, limit)) chunks.push(part)
-      continue
     }
-    if (current && current.length + piece.length + 1 > limit) flush()
-    current = current ? `${current} ${piece}` : piece
   }
-  flush()
   return chunks
 }

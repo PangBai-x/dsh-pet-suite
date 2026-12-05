@@ -10,10 +10,11 @@
 
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
 import type { EntryId } from './model.js'
-import { SessionMap, entryLabel } from './sessionmap.js'
+import { SessionMap, entryLabel, slotWorkspacePath } from './sessionmap.js'
 import { SlotManager, auditOf } from './slots.js'
 import { PetStore } from './store.js'
 import { MemoryStore } from './memory.js'
+import { ConversationLog, bindConversationLog } from './conversationlog.js'
 import { registerApi } from './api.js'
 import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
@@ -23,7 +24,9 @@ import { installTts } from './tts.js'
 import { getLiveService } from './live.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
-import type { PetAgentLike, HostContext } from './hostservices.js'
+import type { PetAgentLike, HostContext, LlmServiceLike } from './hostservices.js'
+import { getService } from './hostservices.js'
+import { ModelPolicy } from './modelpolicy.js'
 
 // ── petCore 服务（子行依赖面；cordis Service 类形态，教程 03） ───────────────
 
@@ -44,6 +47,8 @@ export interface PetCoreService {
   clients(ttlSec: number, now?: number): Array<{ id: string; lastSeen: number; version?: string }>
   /** M1.5 蒸馏服务（D65 上服务面：QQ 通道 owner 私聊 `/pet 记忆 提炼` 用）。 */
   readonly distill?: DistillService
+  /** D104 档内对话日志（同档所有会话共享；persona【本档对话】段 + 手工回查）。 */
+  readonly conversations?: ConversationLog
 }
 
 class PetCoreServiceImpl {
@@ -59,6 +64,8 @@ class PetCoreServiceImpl {
     private readonly rev: () => number,
     /** M1.5 蒸馏服务（D65 上服务面：QQ 通道命令 `/pet 记忆 提炼` 用）。 */
     public readonly distill?: DistillService,
+    /** D104 档内对话日志。 */
+    public readonly conversations?: ConversationLog,
   ) {}
 
   config(): CoreConfig {
@@ -120,6 +127,19 @@ export const inject = ['sessionController', 'workspaceController', 'commands', '
 
 export function apply(ctx: HostContext, rawConfig: unknown): void {
   const cfg = normalizeConfig(rawConfig)
+  // volatile 配置快照：设置页改字段不重挂 fiber —— loader/volatile-update 时更新。
+  let currentConfig = cfg
+  const cfgRef = () => currentConfig
+  // D104 档内对话日志（提前建：D110 门槛要按本会话已有上下文动态判定）
+  const conversations = new ConversationLog()
+  // D108/D110：模型上下文最小限制（按 DSH llm.resolveModelInfo 的容量 +
+  // 本会话已有上下文是否与模型的 80% 压缩阈值相撞来判定，新对话一律放行）
+  const modelPolicy = new ModelPolicy({
+    minContextWindow: () => cfgRef().minContextWindow,
+    llm: getService(ctx, 'llm') as LlmServiceLike | undefined,
+    currentTokensOf: (slotId, sessionId) => conversations.estimateTokens(slotId, sessionId),
+    log: (level, message) => logger?.[level]?.(message),
+  })
   // 红线 7：日志不可静默丢失 —— 插件 ctx.logger 缺失时回退 console（boot.log 可见）
   const hostLogger = ctx.logger
   const logger = hostLogger ?? {
@@ -136,6 +156,10 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     // D64：删档级联清 L2/L3 记忆文件（内聚进 deleteSlot；命令层不再外调）
     memory: {
       clear: (slotId) => memory.clear(slotId),
+    },
+    // D113：删档级联清蒸馏喂料（本档对话日志）
+    conversations: {
+      clear: (slotId) => conversations.clear(slotId),
     },
     // M2.3：删档级联的 DSH 会话清理（归档 + 停回合）；失败显式日志，不阻塞删档
     archiveSession: async (sessionId) => {
@@ -157,6 +181,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     modelDefault: () => cfgRef().chatChain[0],
     // D83：视觉入口（截图提问/看看屏幕）优先落设置页的视觉模型
     visionModel: () => cfgRef().visionModel,
+    // D108：最小上下文门槛（低于门槛的候选跳过，按链序回退）
+    modelPolicy,
     log: (level, message) => logger?.[level]?.(message),
     now: () => Date.now(),
   })
@@ -164,14 +190,14 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // volatile 配置：设置页改字段不重挂 fiber —— loader/volatile-update 时更新快照。
   // revision = store.version + volatileBump：store 变更与配置变更两个单调源之和，
   // agentbind 据此感知"任何影响模型/工具的变更"（单一口径，无接线遗漏）。
-  let currentConfig = cfg
-  const cfgRef = () => currentConfig
   let volatileBump = 0
   ctx.on('loader/volatile-update', () => {
     currentConfig = normalizeConfig(rawConfig)
     volatileBump += 1
+    modelPolicy.invalidate() // D108：门槛或模型目录变了，容量缓存作废
     logger?.info?.('[pet-suite] 配置更新（volatile），volatileBump → %d', volatileBump)
   })
+  ctx.on?.('llm/models-changed', () => modelPolicy.invalidate())
   const revision = (): number => store.version + volatileBump
 
   // 聊天流式管道（M2.2）：全局 session/event 监听 → hub 分发 → SSE 订阅；
@@ -179,6 +205,18 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   // D60：hub 前移进 petCore 服务面 —— qq/live 子行 register 非 HTTP 收集器，
   // 与 SSE 共用同一分发与 turn/start 仲裁（ChatSink 泛型面）。
   const chat = new ChatHub()
+
+  // D104 档内对话日志：全局 session/event 监听 → 按 sessionId 反查档 → 落档日志。
+  // 蒸馏隐藏会话不在 sessionMap 里 → resolve 不到 → 天然排除，不污染档对话。
+  const resolveConversationSession = (sessionId: string): { slotId: string; entry: string } | undefined => {
+    for (const [key, rec] of Object.entries(store.get().sessionMap)) {
+      if (rec.sessionId !== sessionId) continue
+      const entry = key.slice(0, key.indexOf('|')) as EntryId
+      const binding = store.binding(entry)
+      return binding ? { slotId: binding.slotId, entry } : undefined
+    }
+    return undefined
+  }
 
   // agent 列表句柄（distillDeps 与 agent 生命周期共用；缺失 = 绑定/蒸馏降级面见各自日志）
   const agents = ctx.agents
@@ -193,8 +231,14 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     sessionController: ctx.sessionController!,
     workspaceController: ctx.workspaceController,
     workspacePath: () => cfgRef().workspacePath,
+    // D109：蒸馏隐藏会话也落档自己的文件夹
+    workspacePathForSlot: (slotId) => {
+      const slot = store.slot(slotId)
+      return slot ? slotWorkspacePath(cfgRef().workspacePath, slot) : cfgRef().workspacePath
+    },
     agentPreset: () => cfgRef().agentPreset,
     chainDefault: () => cfgRef().chatChain[0],
+    modelPolicy, // D108
     config: () => cfgRef().distill,
     sessionQuery: ctx.sessionQuery as DistillDeps['sessionQuery'],
     chat,
@@ -209,7 +253,7 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
 
   // petCore 服务提供（同进程模块单例：coreregistry；子行经 getPetCore() 读取，
   // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
-  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill)
+  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill, conversations)
   setPetCore(service)
 
   // D74：TTS 服务随 core 常驻（tts row 退役）——installTts 自带 volatile bump 与
@@ -230,12 +274,18 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     chainDefault: () => cfgRef().chatChain[0],
     // D83：视觉入口（pet-shot / pet-screen）优先用设置页的视觉模型
     visionModel: () => cfgRef().visionModel,
+    modelPolicy, // D108
     // §9.4 通道旋钮默认矩阵（D62）：agentbind 按入口解析（scope 覆盖存 store.knobs）
     channelDefaults: () => cfgRef().channelDefaults,
     // M1.5 记忆注入面（§10.1）：persona 区【记忆】段
     memoryOf: () => memory,
-    // D66 直播弹幕窗口（§13 跨会话上下文）：persona 区【弹幕】段（只 live:* 入口）
+    // D66/D105 直播弹幕窗口（§13 跨会话上下文）：persona 区【弹幕】段（D105 起档级门控，见 agentbind）
     liveWindowOf: () => getLiveService()?.danmakuWindow() ?? '',
+    // D102/D105 礼物共享窗：与弹幕窗同注入门控（见 agentbind.personaTextFor）
+    giftWindowOf: () => getLiveService()?.giftWindow() ?? '',
+    // D104 档内对话日志：同档所有会话共享的持久对话（persona【本档对话】段）
+    conversationLogOf: () => conversations,
+    conversationWindow: () => cfgRef().conversationWindow,
     log: (level, message) => {
       if (level === 'info') logger?.info?.(message)
       else if (level === 'warn') logger?.warn?.(message)
@@ -308,11 +358,21 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, store),
       // M1.5：手动蒸馏（/pet 记忆 提炼）走同一 DistillService
       distill,
+      // D104：/pet 记忆 对话 <关键词> 回查本档对话日志
+      conversations,
     }) as unknown as () => void,
   )
 
   // 聊天流式管道（M2.2）：全局事件监听 → hub 分发 → SSE 订阅
   disposers.push(bindChatListeners(ctx, chat, (m) => logger?.info?.(m)) as unknown as () => void)
+
+  // D104 档内对话日志写入（conversationWindow 配置只门控注入，日志始终落盘）
+  disposers.push(bindConversationLog(ctx, {
+    log: conversations,
+    resolve: resolveConversationSession,
+    enabled: () => true,
+    logWarn: (m) => logger?.warn?.(m),
+  }) as unknown as () => void)
 
   // /pet/v1 API
   disposers.push(

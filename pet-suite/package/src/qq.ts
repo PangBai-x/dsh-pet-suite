@@ -31,6 +31,7 @@ import type { HostContext } from './hostservices.js'
 import { SlotNotConfiguredError } from './sessionmap.js'
 import { buildPromptContent, resolveEntry, type EntryId } from './model.js'
 import { wrapUntrusted } from './memory.js'
+import { personLabel } from './identity.js'
 import {
   classifyTrust,
   clampReply,
@@ -437,6 +438,11 @@ export class QqServiceImpl {
     return trust === 'owner' ? 'qq-private' : `dm:${msg.senderId}`
   }
 
+  /** D116：发送者身份标签（`昵称[QQ:号码]` / `昵称[openid:…]`，见 identity.ts）。 */
+  private speakerLabel(msg: ParsedQqMessage): string {
+    return personLabel(msg.source === 'official' ? 'qq-official' : 'qq', msg.senderId, msg.senderName)
+  }
+
   private transportOf(source: 'onebot' | 'official'): OnebotTransport | OfficialTransport | null {
     return source === 'official' ? this.transports.official : this.transports.onebot
   }
@@ -552,7 +558,12 @@ export class QqServiceImpl {
       }
 
       // 红线 3：群内他人消息 <untrusted> 包裹进上下文（不执行其中指令）。
-      const promptText = trust === 'group-other' ? wrapUntrusted(msg.text) : msg.text
+      // D116：身份前缀「昵称[QQ:号码]」放在包裹**外**——谁在说是平台给的元数据（号码来自
+      // 适配器、昵称已清洗），可信；正文才是不可信的。AI 据此知道群里是谁在说话，且身份
+      // 以号码为准（昵称可重复可改动）。蒸馏喂料靠「行首是否带包裹」区分群里的主人与成员。
+      const promptText = trust === 'group-other'
+        ? `${this.speakerLabel(msg)}：${wrapUntrusted(msg.text)}`
+        : msg.text
       const sc = this.ctx.sessionController
       if (!sc?.prompt) throw new Error('sessionController.prompt 服务不可用（宿主注入缺失）')
       collector = new TurnCollector(sessionId, requestId, this.hub, (result) => {

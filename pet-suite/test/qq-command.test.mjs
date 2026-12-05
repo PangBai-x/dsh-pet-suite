@@ -20,6 +20,7 @@ import { ChatHub } from '../package/dist/chat.js'
 import { matchPetCommandText, runPetCommand } from '../package/dist/commands.js'
 import { MemoryStore } from '../package/dist/memory.js'
 import { PetStore } from '../package/dist/store.js'
+import { seededStore } from './fixtures.mjs'
 import { SlotManager } from '../package/dist/slots.js'
 import { QqServiceImpl, normalizeQqConfig } from '../package/dist/qq.js'
 
@@ -65,7 +66,7 @@ function makeDeps(store, slots, memory, { distill } = {}) {
 test('runPetCommand：entry 直传 + notify 缺省不炸 + 未知子命令回用法', () => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-qq-cmd-'))
   try {
-    const store = new PetStore(Date.parse('2026-11-22T10:00:00+08:00'))
+    const store = seededStore(Date.parse('2026-11-22T10:00:00+08:00'), dir)
     const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
     const memory = new MemoryStore(join(dir, 'mem'))
     slots.setEntryBinding('qq-private', { slotId: 'default', cardId: 'card-mingyue' })
@@ -121,10 +122,12 @@ const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 
 async function makeHarness({ adminQqs = [10000], distill = undefined } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-qq-cmd-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   const slots = new SlotManager(store, { now: () => T0, audit: () => store.audit })
   const memory = new MemoryStore(join(dir, 'mem'))
   slots.setEntryBinding('qq-private', { slotId: 'default', cardId: 'card-mingyue' })
+  // D101：手动蒸馏命令要求档已勾「启用蒸馏」
+  slots.setDistillEnabled('default', true, 'test')
   const prompts = []
   const logs = []
   const core = {

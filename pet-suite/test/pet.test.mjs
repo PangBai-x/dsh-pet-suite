@@ -81,6 +81,7 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
           name: '默认档',
           mainCardId: 'card-1',
           capabilities: { stt: { enabled: true, cooldownSec: 0, dailyLimit: 0 } },
+          distillEnabled: true,
           factory: true,
         },
       },
@@ -88,6 +89,7 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
       bindings: {
         'pet-ai': { slotId: '_default', cardId: 'card-1' },
         'qq-private': { slotId: '_default', cardId: 'card-1', restoredFrom: { slotId: 'work', cardId: 'card-1' } },
+        'qq-official-group:abc': { slotId: 'ghost-slot', cardId: 'card-1' },
       },
       sessionMap: {
         'pet-ai|_default': { sessionId: 's1', createdAt: 1, cardId: 'card-1' },
@@ -117,6 +119,15 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
   assert.equal(slot.entries.length, 2)
   assert.equal(slot.entries.find((e) => e.entry === 'qq-private').temporary, true)
   assert.equal(slot.sessions.length, 3) // 同档三条对话（含群）
+  // D115：蒸馏总开关必须下发，否则设置页 checkbox 永远读不到、勾不上
+  assert.equal(slot.distillEnabled, true)
+  assert.equal(slot.distillGroups, false)
+  // D113：入口中文标签与会话标题同源，存量群入口也进绑定列表
+  assert.equal(out.entryLabels['pet-ai'], '桌宠·对话')
+  assert.equal(out.entryLabels['qq-private'], 'QQ 私聊')
+  assert.equal(out.entryLabels['qq-group:1'], 'QQ 群 1')
+  assert.equal(out.entryLabels['qq-official-group:abc'], 'QQ 群 abc（官方）')
+  assert.ok(out.knownEntries.includes('qq-group:1'))
   // 已知组件清单打底 + 实测行覆盖：可选组件即使禁用也在列（设置页要显示开关状态）
   assert.deepEqual(
     out.components.map((c) => [c.id, c.enabled]),

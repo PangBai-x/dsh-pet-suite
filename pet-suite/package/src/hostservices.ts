@@ -163,6 +163,12 @@ export interface LlmServiceLike {
   listProviders(): readonly LlmProviderInfoLike[]
   /** 可能触网（适配器的模型发现）；调用方必须加超时并降级。 */
   listModels(provider: string): Promise<readonly LlmModelInfoLike[]>
+  /** D108：精确路由的元数据（含配置的 contextWindow）；缺失 = 无法判定。 */
+  resolveModelInfo?(
+    provider: string,
+    model: string,
+    signal?: AbortSignal,
+  ): Promise<{ context?: { contextWindow?: number } }>
 }
 
 /** cordis Context 的最小面（运行时服务全部经 ctx.get 宽容读取或 inject）。 */

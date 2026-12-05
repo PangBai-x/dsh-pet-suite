@@ -25,6 +25,9 @@ export interface ParsedQqMessage {
   selfId: number | null
   /** OneBot = QQ 号（数字）；官方传输 = openid（字符串，每 appid 独立但稳定）。 */
   senderId: number | string | null
+  /** 发送者显示名（D116，仅为提示词里的附注；身份一律以 senderId 为准）：
+   *  OneBot = 群名片 > 昵称 > 匿名昵称；官方 = author.username（常缺）。缺省 = 空串。 */
+  senderName?: string
   /** OneBot = 群号（数字）；官方传输 = group_openid（字符串）。 */
   groupId: number | string | null
   /** 纯文本正文（CQ 码剥离 / segment 拼接）；纯语音消息为空串。 */
@@ -121,6 +124,11 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
   const messageId = typeof f.message_id === 'number' || typeof f.message_id === 'string'
     ? String(f.message_id)
     : ''
+  // D116：显示名（匿名消息用匿名昵称，不外露真名片/昵称）；只是附注，身份看 senderId。
+  const sender = (f.sender && typeof f.sender === 'object' ? f.sender : {}) as Record<string, unknown>
+  const anonymous = (f.anonymous && typeof f.anonymous === 'object' ? f.anonymous : null) as Record<string, unknown> | null
+  const nameOf = (v: unknown): string => (typeof v === 'string' ? v.trim() : '')
+  const senderName = nameOf(anonymous?.name) || nameOf(sender.card) || nameOf(sender.nickname)
   return {
     kind: 'message',
     self,
@@ -129,6 +137,7 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
     messageId,
     selfId,
     senderId,
+    ...(senderName ? { senderName } : {}),
     groupId,
     text,
     atMe,
@@ -140,8 +149,9 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
 
 /**
  * 来源信任：owner = 发送者 ∈ admin_qqs（只看 QQ 号，群聊私聊同判）；
- * 群内非 owner = group-other（<untrusted> 包裹、不进 L2/L3）；
- * 私聊非 owner = dm-other（按人独立入口，M1.5 时不进 L2/L3）。
+ * 群内非 owner = group-other（<untrusted> 包裹进上下文；蒸馏时只记成带身份 ID 的
+ * 「关于别人」记录，不记成主人的事——D116）；
+ * 私聊非 owner = dm-other（按人独立入口，原文进上下文；蒸馏时同样只记成「关于别人」）。
  */
 export function classifyTrust(senderId: number | string | null, adminQqs: readonly number[], isGroup: boolean): MessageTrust {
   if (senderId !== null && adminQqs.includes(senderId as number)) return 'owner'

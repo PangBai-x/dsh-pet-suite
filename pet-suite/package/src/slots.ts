@@ -17,7 +17,7 @@ import type {
   Slot,
   TtsBinding,
 } from './model.js'
-import { sessionMapKey } from './model.js'
+import { isValidEntryId, sessionMapKey } from './model.js'
 import type { PetStore } from './store.js'
 
 export interface MutationOutcome<T = undefined> {
@@ -42,6 +42,8 @@ export interface SlotManagerDeps {
   archiveSession?(sessionId: string): Promise<void>
   /** D64：删档级联清 L2/L3 记忆文件（原由命令层调用方做，内聚进 deleteSlot）。 */
   memory?: { clear(slotId: string): void }
+  /** D113：删档级联清该档对话日志（蒸馏喂料来源）；失败不阻塞删档。 */
+  conversations?: { clear(slotId: string): void }
 }
 
 export class SlotManager {
@@ -98,6 +100,16 @@ export class SlotManager {
     const note = `人设于 ${at} 切换为「${card.name}」（记忆不变）`
     this.deps.audit(actor, entry, 'card.switch', 'ok', `${old?.name ?? '?'} → ${card.name}`)
     return { ok: true, note }
+  }
+
+  /** D114：显式解绑入口（功能区「未绑定」选项）；幂等。 */
+  unbindEntry(entry: EntryId, actor = 'admin'): MutationOutcome {
+    if (!this.store.binding(entry)) return { ok: true, note: `入口 ${entry} 本来就没有绑定` }
+    this.store.mutate((d) => {
+      delete d.bindings[entry]
+    })
+    this.deps.audit(actor, entry, 'entry.unbind', 'ok', '解除绑定')
+    return { ok: true, note: `入口 ${entry} 已解除绑定（消息将按 D22 静默丢弃，直到重新绑档）` }
   }
 
   // ── /档位：入口换绑档（人格+记忆整体换，粘性） ──────────────────────────
@@ -174,19 +186,28 @@ export class SlotManager {
 
   // ── 档 CRUD（显式操作；删除高危二次确认） ────────────────────────────────
 
-  createSlot(name: string, mainCardName?: string, actor = 'admin'): MutationOutcome<Slot> {
+  createSlot(name: string, mainCardName?: string, actor = 'admin', workspaceFolder?: string, entries: readonly string[] = []): MutationOutcome<Slot> {
     const trimmed = name.trim()
     if (!trimmed) return { ok: false, error: '档名不能为空' }
     if (this.findSlotByName(trimmed)) return { ok: false, error: `档「${trimmed}」已存在` }
+    // D114：建档时可直接绑定入口；非法 id 显式拒绝（不静默丢弃）。
+    const boundEntries = [...new Set(entries.map((e) => String(e).trim()).filter(Boolean))]
+    const invalid = boundEntries.filter((e) => !isValidEntryId(e))
+    if (invalid.length) return { ok: false, error: `入口 id 不合法：${invalid.join('、')}` }
     let mainCardId: string
     if (mainCardName) {
       const card = this.findCardByName(mainCardName)
       if (!card) return { ok: false, error: `主卡不存在：${mainCardName}` }
       mainCardId = card.id
     } else {
-      mainCardId = this.store.get().slots.default?.mainCardId ?? ''
-      if (!mainCardId) return { ok: false, error: '没有可用主卡，先建卡' }
+      // D112：出厂没有 default 档可继承；优先兼容旧数据的 default 主卡，
+      // 否则取卡库首卡。没有卡时显式报错，不静默建档（红线 7）。
+      mainCardId = this.store.get().slots.default?.mainCardId || this.listCards()[0]?.id || ''
+      if (!mainCardId) return { ok: false, error: '没有可用主卡，先到卡库建卡' }
     }
+    // D112：新建档时可指定会话目录（单级相对名；清洗规则与 set-workspace-folder 一致，
+    // 真正的路径穿越防护在 sessionmap.sanitizeWorkspaceFolder）。空 = 用档名。
+    const folder = String(workspaceFolder ?? '').trim()
     const now = this.deps.now()
     const slot: Slot = {
       id: `slot-${now.toString(36)}`,
@@ -194,15 +215,47 @@ export class SlotManager {
       mainCardId,
       capabilities: this.factoryCapabilities(),
       createdAt: now,
+      ...(folder ? { workspaceFolder: folder } : {}),
     }
     this.store.mutate((d) => {
       d.slots[slot.id] = slot
+      for (const entry of boundEntries) {
+        d.bindings[entry as EntryId] = { slotId: slot.id, cardId: mainCardId }
+      }
     })
-    this.deps.audit(actor, 'global', 'slot.create', 'ok', slot.id)
-    return { ok: true, value: slot, note: `已新建档「${trimmed}」（空白人生，不继承任何记忆）` }
+    this.deps.audit(actor, 'global', 'slot.create', 'ok', `${slot.id}${folder ? ` · 目录 ${folder}` : ''}${boundEntries.length ? ` · 入口 ${boundEntries.join(',')}` : ''}`)
+    return {
+      ok: true,
+      value: slot,
+      note: `已新建档「${trimmed}」（空白人生，不继承任何记忆${folder ? `；会话目录 ${folder}` : ''}${boundEntries.length ? `；绑定入口 ${boundEntries.length} 个` : ''}）`,
+    }
   }
 
-  /** 改名（D64）：出厂档可改名不可删（deleteSlot 承诺）；重名拒绝；审计 slot.rename。 */
+  /** D114：编辑档时一次性设置该档的入口绑定（新增/解绑，保持已有入口的当前卡不变）。 */
+  setSlotEntries(slotId: string, entries: readonly string[], actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const next = [...new Set(entries.map((e) => String(e).trim()).filter(Boolean))]
+    const invalid = next.filter((e) => !isValidEntryId(e))
+    if (invalid.length) return { ok: false, error: `入口 id 不合法：${invalid.join('、')}` }
+    const current = Object.entries(this.store.get().bindings)
+      .filter(([, b]) => b.slotId === slotId)
+      .map(([entry]) => entry)
+    const added = next.filter((e) => !current.includes(e))
+    const removed = current.filter((e) => !next.includes(e))
+    if (!added.length && !removed.length) return { ok: true, note: `档「${slot.name}」入口绑定未变化` }
+    this.store.mutate((d) => {
+      for (const entry of removed) delete d.bindings[entry as EntryId]
+      for (const entry of added) d.bindings[entry as EntryId] = { slotId, cardId: slot.mainCardId }
+    })
+    this.deps.audit(actor, 'global', 'slot.entries', 'ok', `${slotId}: +${added.join(',') || '无'} -${removed.join(',') || '无'}`)
+    return {
+      ok: true,
+      note: `档「${slot.name}」入口绑定已更新（新增 ${added.length} 个、解除 ${removed.length} 个）`,
+    }
+  }
+
+  /** 改名（D64）：重名拒绝；审计 slot.rename。D112 起旧出厂档同样可删。 */
   renameSlot(slotId: string, name: string, actor = 'admin'): MutationOutcome {
     const slot = this.store.slot(slotId)
     if (!slot) return { ok: false, error: `档不存在：${slotId}` }
@@ -234,18 +287,23 @@ export class SlotManager {
 
   /**
    * 删档：高危二次确认（confirmCode 60 秒内有效由调用方生成/校验）。
-   * 删除 = 档 + 该档全部会话映射 + 频次计数 + 解绑所有绑定该档的入口（解绑后不可用）。
+   * 删除 = 档 + 该档全部会话映射 + 频次计数 + 解绑所有绑定该档的入口（解绑后不可用）
+   * + 蒸馏状态/隐藏蒸馏会话 + 对话日志 + L2/L3 记忆（D64/D113）。
    */
   deleteSlot(slotId: string, confirmCode: string | undefined, expectedCode: string, actor = 'admin'): MutationOutcome {
     const slot = this.store.slot(slotId)
     if (!slot) return { ok: false, error: `档不存在：${slotId}` }
-    if (slot.factory) return { ok: false, error: '出厂预置档 default 不可删除（可改名/改配置）' }
+    // D112：出厂预设可删（旧 factory 标记只是存量元数据，不再享有保护）；
+    // 高危二次确认照旧，级联清理照旧。
     if (confirmCode !== expectedCode) {
       return { ok: false, error: `高危操作需二次确认：确认码不匹配（60 秒内回复 ${expectedCode}）` }
     }
     const affectedEntries = Object.entries(this.store.get().bindings)
       .filter(([, b]) => b.slotId === slotId)
       .map(([entry]) => entry)
+    // D113：蒸馏游标/运行留痕与它那条例外会话都按档存，删档必须一并清；
+    // 否则重建同名档会继承旧游标，DSH 侧还会留一个「鲸鱼娘｜记忆蒸馏」。
+    const distillSessionId = this.store.get().distill[slotId]?.distillSessionId
     const removedSessions: string[] = []
     this.store.mutate((d: PetData) => {
       delete d.slots[slotId]
@@ -258,10 +316,14 @@ export class SlotManager {
       for (const key of Object.keys(d.frequency)) {
         if (key.startsWith(`${slotId}|`)) delete d.frequency[key]
       }
+      delete d.distill[slotId]
       for (const entry of affectedEntries) {
         delete d.bindings[entry as EntryId]
       }
     })
+    if (distillSessionId && !removedSessions.includes(distillSessionId)) {
+      removedSessions.push(distillSessionId)
+    }
     // DSH 会话清理（M2.3）：映射已删，DSH 侧会话同步归档（stopActivity 先停回合）。
     // 异步尽力而为：实现方应自行 catch + 显式日志（红线 7）；这里再兜一层防
     // unhandledRejection（钩子实现质量不可控）。
@@ -276,8 +338,14 @@ export class SlotManager {
     } catch {
       /* 清理失败不阻塞删档（文件残留可手工删，红线 7 由实现方日志兜） */
     }
-    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条）`)
-    return { ok: true, note: `档「${slot.name}」已删除（档记忆随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条，失败见审计日志）` }
+    // D113：蒸馏喂料来源（本档对话日志）随档清空，避免旧对话继续喂下一次蒸馏
+    try {
+      this.deps.conversations?.clear(slotId)
+    } catch {
+      /* 同上：清理失败不阻塞删档 */
+    }
+    this.deps.audit(actor, 'global', 'slot.delete', 'ok', `${slotId}（解绑入口: ${affectedEntries.join(',') || '无'}；DSH 会话归档: ${removedSessions.length} 条；蒸馏状态已清）`)
+    return { ok: true, note: `档「${slot.name}」已删除（档记忆与蒸馏随档清理、不可恢复；解绑入口：${affectedEntries.join('、') || '无'}；DSH 会话归档 ${removedSessions.length} 条，失败见审计日志）` }
   }
 
   // ── 卡 CRUD ─────────────────────────────────────────────────────────────
@@ -372,6 +440,49 @@ export class SlotManager {
       note: binding
         ? `档「${slot.name}」TTS 绑定：${binding.channelId}（音色 ${binding.voiceIds.join('/') || '链默认'}）`
         : `档「${slot.name}」TTS 绑定已清除（回到链首）`,
+    }
+  }
+
+  /** D102：档级蒸馏总开关。关（默认）= 该档一律不蒸馏；
+   *  开 = 该档所有会话（桌宠 / QQ 私聊 / QQ 群 / dm / live:p0|p1|p2）都参与蒸馏，
+   *  来源群号写进 prompt 供蒸馏器区分同名人物。进不进完全由这个开关决定，
+   *  代码里没有按入口的额外排除。D100 老字段 distillGroups 同步清理（迁移到 distillEnabled）。 */
+  setDistillEnabled(slotId: string, enabled: boolean, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (enabled) target.distillEnabled = true
+      else delete target.distillEnabled
+      // 老字段一并归一：开时清掉避免双源；关时必须清掉（否则兼容读取仍视为开）
+      delete target.distillGroups
+    })
+    this.deps.audit(actor, 'global', 'slot.distill-enabled', 'ok', enabled ? 'on' : 'off')
+    return {
+      ok: true,
+      note: enabled
+        ? `档「${slot.name}」蒸馏已开启：本档所有会话（桌宠/QQ私聊/QQ群/他人私聊/直播）参与记忆蒸馏（别人的话带身份 ID，只记成关于那个人的记录）`
+        : `档「${slot.name}」蒸馏已关闭：本档不再参与任何记忆蒸馏`,
+    }
+  }
+
+  /** D109：档工作区子目录名（单级相对路径；空 = 回退用档名）。
+   *  只影响**新建**会话：老会话已在旧 workspace 注册，切目录不迁移历史。 */
+  setWorkspaceFolder(slotId: string, folder: string, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const clean = folder.trim()
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (clean) target.workspaceFolder = clean
+      else delete target.workspaceFolder
+    })
+    this.deps.audit(actor, 'global', 'slot.workspace-folder', 'ok', clean || '(跟随档名)')
+    return {
+      ok: true,
+      note: clean
+        ? `档「${slot.name}」会话目录：${clean}（仅新会话生效，老会话留在原工作区）`
+        : `档「${slot.name}」会话目录已清空（新会话用档名）`,
     }
   }
 

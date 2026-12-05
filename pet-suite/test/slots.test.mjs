@@ -7,6 +7,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
+import { legacyFactoryData, seededStore } from './fixtures.mjs'
 import { SlotManager } from '../package/dist/slots.js'
 import { resolveEntry, sessionMapKey } from '../package/dist/model.js'
 
@@ -14,7 +15,7 @@ const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   let clock = T0
   const audits = []
   const mgr = new SlotManager(store, {
@@ -116,8 +117,16 @@ test('删档：二次确认 + 级联清理会话映射/频次/解绑入口（高
   assert.equal(store.get().bindings['qq-group:10001'], undefined)
   assert.equal(store.get().sessionMap[sessionMapKey('qq-group:10001', slotId)], undefined)
   assert.equal(store.get().frequency[`${slotId}|tts`], undefined)
-  // 出厂档不可删
-  assert.match(mgr.deleteSlot('default', 'CODE123', 'CODE123').error, /出厂预置/)
+  // D112：旧出厂档同样可删（仍走二次确认 + 级联）
+  const factoryDel = mgr.deleteSlot('default', 'CODE123', 'CODE123')
+  assert.equal(factoryDel.ok, true)
+  assert.equal(store.slot('default'), undefined)
+  assert.equal(store.get().bindings['pet-ai'], undefined, '删旧出厂档解绑其入口')
+  // 后续用例仍以 default 为固定夹具 id —— 原位恢复避免串扰
+  store.mutate((d) => {
+    d.slots.default = legacyFactoryData(T0).slots.default
+    d.bindings['pet-ai'] = legacyFactoryData(T0).bindings['pet-ai']
+  })
 })
 
 test('档级能力开关与模型绑定 setter（D20/D22）+ 审计', (t) => {
@@ -137,7 +146,7 @@ test('档级能力开关与模型绑定 setter（D20/D22）+ 审计', (t) => {
 test('删档级联：DSH 会话归档钩子逐条触发（M2.3），失败不阻塞删档', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   const archived = []
   const mgr = new SlotManager(store, {
     now: () => T0,
@@ -201,7 +210,7 @@ test('renameSlot：改名 + 重名/空名拒绝 + 同名 no-op + factory 可改�
   const same = mgr.renameSlot(slotId, '新名')
   assert.equal(same.ok, true)
   assert.match(same.note, /未变化/)
-  // 出厂档：可改名、不可删（D64 文案承诺）
+  // 旧出厂档：可改名（D112 起也可删）
   assert.equal(mgr.renameSlot('default', '主档').ok, true)
   assert.equal(store.get().slots.default.name, '主档')
 })
@@ -261,7 +270,7 @@ test('updateCard：全字段编辑 version+1 + 审计 card.update（D64）', (t)
 test('deleteSlot 内聚记忆清理：deps.memory.clear 随删档触发（D64）', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   const cleared = []
   const mgr = new SlotManager(store, {
     now: () => T0,
@@ -283,4 +292,118 @@ test('deleteSlot 内聚记忆清理：deps.memory.clear 随删档触发（D64）
   const slotId2 = mgr2.findSlotByName('清理失败的档').id
   assert.equal(mgr2.deleteSlot(slotId2, 'CODE77', 'CODE77').ok, true)
   assert.equal(store.get().slots[slotId2], undefined)
+})
+
+test('D113：删档清蒸馏状态 + 归档隐藏蒸馏会话 + 清本档对话日志', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-slots-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = seededStore(T0, dir)
+  const archived = []
+  const clearedLogs = []
+  const mgr = new SlotManager(store, {
+    now: () => T0,
+    audit: () => {},
+    archiveSession: async (sessionId) => { archived.push(sessionId) },
+    conversations: { clear: (slotId) => clearedLogs.push(slotId) },
+  })
+  const slot = mgr.createSlot('蒸馏档').value
+  store.mutate((d) => {
+    d.sessionMap[`pet-ai|${slot.id}`] = { sessionId: 's-normal', createdAt: T0, cardId: 'card-x' }
+    d.distill[slot.id] = { cursors: { 's-normal#0': 12 }, distillSessionId: 's-distill', lastStatus: 'ok' }
+  })
+  const r = mgr.deleteSlot(slot.id, 'CODE88', 'CODE88')
+  assert.equal(r.ok, true)
+  assert.equal(store.get().distill[slot.id], undefined, '蒸馏游标/留痕随档删除')
+  assert.deepEqual(clearedLogs, [slot.id], '本档对话日志（蒸馏喂料）随档清空')
+  assert.match(r.note, /蒸馏随档清理/)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(archived.sort(), ['s-distill', 's-normal'], '隐藏蒸馏会话与档内会话一并归档')
+})
+
+test('D114：建档带入口绑定 / setSlotEntries 批量换绑 / unbindEntry 幂等解绑', (t) => {
+  const { mgr, store, cleanup } = setup()
+  t.after(cleanup)
+  const created = mgr.createSlot('直播档', undefined, 'admin', 'live-room', ['live:123:p0', 'live:123:p1', 'live:123:p2', 'qq-group:42'])
+  assert.equal(created.ok, true)
+  assert.match(created.note, /绑定入口 4 个/)
+  const slotId = created.value.id
+  assert.equal(store.get().bindings['live:123:p0'].slotId, slotId)
+  assert.equal(store.get().bindings['qq-group:42'].cardId, created.value.mainCardId)
+  // 批量：保留一条、解掉其余、新增一条（从别的档抢过来）
+  const changed = mgr.setSlotEntries(slotId, ['live:123:p0', 'pet-ai'])
+  assert.equal(changed.ok, true)
+  assert.equal(store.get().bindings['live:123:p1'], undefined)
+  assert.equal(store.get().bindings['pet-ai'].slotId, slotId)
+  assert.equal(store.get().bindings['live:123:p0'].cardId, created.value.mainCardId, '已在档内的入口当前卡不动')
+  // 非法 id 显式拒绝，不静默写入
+  assert.match(mgr.setSlotEntries(slotId, ['bad entry']).error, /入口 id 不合法/)
+  assert.equal(mgr.createSlot('坏档', undefined, 'admin', '', ['bad|id']).ok, false)
+  // 解绑幂等
+  assert.equal(mgr.unbindEntry('pet-ai').ok, true)
+  assert.equal(store.get().bindings['pet-ai'], undefined)
+  assert.equal(mgr.unbindEntry('pet-ai').ok, true)
+})
+
+// ── D101：档级蒸馏总开关 ─────────────────────────────────────────────────
+test('D101：setDistillEnabled 开关持久化 + 审计留痕 + 清老字段；默认关', (t) => {
+  const { mgr, store, audits, cleanup } = setup()
+  t.after(cleanup)
+  assert.equal(store.slot('default')?.distillEnabled, undefined, '默认关（老数据无字段）')
+
+  // 老字段置上，开关变更时同步归一
+  store.mutate((d) => { d.slots['default'].distillGroups = true })
+  const on = mgr.setDistillEnabled('default', true)
+  assert.equal(on.ok, true)
+  assert.equal(store.slot('default').distillEnabled, true)
+  assert.equal(store.slot('default').distillGroups, undefined, '老字段同步清掉')
+  assert.match(on.note, /蒸馏已开启/)
+  assert.equal(audits.at(-1).action, 'slot.distill-enabled')
+  assert.equal(audits.at(-1).detail, 'on')
+
+  const off = mgr.setDistillEnabled('default', false)
+  assert.equal(off.ok, true)
+  assert.equal(store.slot('default').distillEnabled, undefined, '关闭 = 删字段（不是写 false）')
+  assert.equal(audits.at(-1).detail, 'off')
+
+  const bad = mgr.setDistillEnabled('nope', true)
+  assert.equal(bad.ok, false)
+  assert.match(bad.error, /档不存在/)
+})
+
+test('D109 setWorkspaceFolder：档工作区子目录落盘/清空 + 审计', (t) => {
+  const { mgr, store, audits, cleanup } = setup()
+  t.after(cleanup)
+  const set = mgr.setWorkspaceFolder('default', '工作档', 'tester')
+  assert.equal(set.ok, true)
+  assert.equal(store.slot('default').workspaceFolder, '工作档')
+  assert.equal(audits.at(-1).action, 'slot.workspace-folder')
+  assert.equal(audits.at(-1).detail, '工作档')
+  const clear = mgr.setWorkspaceFolder('default', '  ')
+  assert.equal(clear.ok, true)
+  assert.equal(store.slot('default').workspaceFolder, undefined, '空值删字段（回退用档名）')
+  assert.equal(audits.at(-1).detail, '(跟随档名)')
+  assert.equal(mgr.setWorkspaceFolder('nope', 'x').ok, false)
+})
+
+test('D112 新建档即带会话目录 + 无 default 时主卡回退卡库首卡', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-create-folder-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = new PetStore(T0, dir) // 出厂空白：无档无卡
+  assert.deepEqual(store.get().slots, {})
+  const mgr = new SlotManager(store, { now: () => T0, audit: () => {} })
+  // 没有卡 → 显式拒绝，不静默建档
+  assert.match(mgr.createSlot('空卡档').error, /先到卡库建卡/)
+  const card = mgr.createCard('起步卡', '你是起步卡。')
+  assert.equal(card.ok, true)
+  // 主卡省略：没有 default 档时取卡库首卡
+  const created = mgr.createSlot('工作档', undefined, 'admin', ' work-room ')
+  assert.equal(created.ok, true)
+  assert.equal(created.value.mainCardId, card.value.id)
+  assert.equal(created.value.workspaceFolder, 'work-room')
+  assert.match(created.note, /会话目录 work-room/)
+  assert.equal(store.slot(created.value.id).workspaceFolder, 'work-room')
+  // 空目录 = 不写字段（回退用档名）
+  const plain = mgr.createSlot('创作档', '起步卡', 'admin', '  ')
+  assert.equal(plain.ok, true)
+  assert.equal(plain.value.workspaceFolder, undefined)
 })

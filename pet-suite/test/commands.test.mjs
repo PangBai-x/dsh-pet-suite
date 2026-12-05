@@ -6,6 +6,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { routePetInput, entryOfSessionFromStore } from '../package/dist/commands.js'
+import { seededStore } from './fixtures.mjs'
 
 test('routePetInput: 中文子命令 → kind + 余参', () => {
   assert.deepEqual(routePetInput('角色 溟月'), { kind: 'role', rest: '溟月' })
@@ -63,7 +64,7 @@ test('/pet 搜索|推理：scope 覆盖粘性 + 清除回通道默认 + 留痕�
   const fs = await import('node:fs')
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-knobs-'))
-  const store = new PetStore(Date.now(), dir)
+  const store = seededStore(Date.now(), dir)
   const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
   const memory = new MemoryStore()
   const channelDefaults = { 'qq-onebot': { search: 'off', reasoning: 'low' } }
@@ -148,7 +149,7 @@ test('/pet 记忆 提炼：手动蒸馏启动（async 注入留痕）+ 群入口
   const fs = await import('node:fs')
 
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-memory-distill-'))
-  const store = new PetStore(Date.now(), dir)
+  const store = seededStore(Date.now(), dir)
   const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
   const memory = new MemoryStore(dir)
   const injects = []
@@ -190,8 +191,15 @@ test('/pet 记忆 提炼：手动蒸馏启动（async 注入留痕）+ 群入口
   const petCmd = registered.find((d) => d.name === 'pet')
   const run = async (input) => (await petCmd.handler({ agent, rawInput: input })).text
 
+  // D101：档没勾「启用蒸馏」时手动命令显式拒绝
+  assert.match(await run('记忆 提炼'), /未开启蒸馏/)
+  slots.setDistillEnabled('default', true, 'test')
   // 未运行过：状态行显示引导
   assert.match(await run('记忆'), /蒸馏：未运行过/)
+  // D116：他人相关事实在状态里单列条数（主人看得出记忆里有多少不是自己的事）
+  memory.putFact('default', '喜好', '蓝色', true, 'f1')
+  memory.putFact('default', 'QQ 群 42·张三[QQ:123456]', '说他喜欢猫', false, 'f2')
+  assert.match(await run('记忆'), /长期事实：2 条（其中关于别人的 1 条，注入时单独成组）/)
   // 手动提炼：立即 ack（异步运行）
   assert.match(await run('记忆 提炼'), /已启动档「.+」蒸馏/)
   // 等异步 runSlot 收尾（无新内容 → empty 注入留痕）
@@ -200,7 +208,7 @@ test('/pet 记忆 提炼：手动蒸馏启动（async 注入留痕）+ 群入口
   assert.ok(injects.some((m) => noteText(m).includes('【记忆蒸馏】')), '完成/失败以系统注释留痕')
   assert.match(await run('记忆'), /蒸馏：/)
 
-  // 群入口：显式拒绝（红线 3——群里不蒸馏）
+  // 群入口：显式拒绝（红线 3——群聊/直播里不解析管理指令；蒸哪些会话另由档开关决定）
   const [groupCardId] = Object.keys(store.get().cards)
   slots.setEntryBinding('qq-group:42', { slotId: 'default', cardId: groupCardId }, 'test')
   const groupCtx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
@@ -233,4 +241,100 @@ test('/pet 记忆 提炼：手动蒸馏启动（async 注入留痕）+ 群入口
 
   dispose()
   fs.rmSync(dir, { recursive: true, force: true })
+})
+
+test('D104 /pet 记忆 对话 <关键词>：回查本档对话日志；服务缺失显式报错', async () => {
+  const { registerCommands } = await import('../package/dist/commands.js')
+  const { PetStore } = await import('../package/dist/store.js')
+  const { SlotManager } = await import('../package/dist/slots.js')
+  const { MemoryStore } = await import('../package/dist/memory.js')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-conv-cmd-'))
+  try {
+    const store = seededStore(Date.now(), dir)
+    const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
+    const memory = new MemoryStore(dir)
+    const agent = { id: 'a', session: { id: 's' }, model: { select() {}, current() { return undefined } }, status: 'idle', ctx: {}, inject() {} }
+    const registered = []
+    const ctx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+    const conversations = {
+      search: (slotId, q, limit) => {
+        assert.equal(slotId, 'default')
+        assert.equal(limit, 20)
+        if (q !== '火箭') return []
+        return [{ at: Date.now(), sessionId: 's2', entry: 'qq-private', role: 'user', text: '昨天送了个火箭', seq: 1 }]
+      },
+    }
+    const dispose = registerCommands(ctx, {
+      store, slots, memory, conversations,
+      revision: () => store.version,
+      toolWhitelist: () => ['memory'],
+      channelDefaults: () => ({}),
+      entryOfSession: () => 'pet-ai',
+    })
+    const petCmd = registered.find((d) => d.name === 'pet')
+    const run = async (input) => (await petCmd.handler({ agent, rawInput: input })).text
+    const hit = await run('记忆 对话 火箭')
+    assert.match(hit, /命中 1 条/)
+    assert.match(hit, /\[QQ 私聊\].*火箭/)
+    const miss = await run('记忆 对话 不存在')
+    assert.match(miss, /没有包含/)
+    dispose()
+    // 服务缺失显式报错
+    const bareCtx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+    registerCommands(bareCtx, {
+      store, slots, memory,
+      revision: () => store.version,
+      toolWhitelist: () => ['memory'],
+      channelDefaults: () => ({}),
+      entryOfSession: () => 'pet-ai',
+    })
+    const bareCmd = registered.filter((d) => d.name === 'pet').at(-1)
+    const bareResult = await bareCmd.handler({ agent, rawInput: '记忆 对话 x' })
+    assert.match(bareResult.text, /对话日志不可用/)
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D106 /pet 记忆 对话 <关键词>：回查直播事件行显示为「事件」（下播复盘），不误标助手', async () => {
+  const { registerCommands } = await import('../package/dist/commands.js')
+  const { PetStore } = await import('../package/dist/store.js')
+  const { SlotManager } = await import('../package/dist/slots.js')
+  const { MemoryStore } = await import('../package/dist/memory.js')
+  const os = await import('node:os')
+  const path = await import('node:path')
+  const fs = await import('node:fs')
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pet-d106-cmd-'))
+  try {
+    const store = seededStore(Date.now(), dir)
+    const slots = new SlotManager(store, { now: () => Date.now(), audit: () => {} })
+    const memory = new MemoryStore(dir)
+    const agent = { id: 'a', session: { id: 's' }, model: { select() {}, current() { return undefined } }, status: 'idle', ctx: {}, inject() {} }
+    const registered = []
+    const ctx = { commands: { register: (def) => (registered.push(def), () => {}) }, logger: { warn: () => {} } }
+    const conversations = {
+      search: (slotId, q, limit) => {
+        assert.equal(slotId, 'default')
+        if (q !== '火箭') return []
+        return [{ at: Date.now(), sessionId: 'live-event:live:1:p0', entry: 'live:1:p0', role: 'event', text: '[礼物] 老板 送了 火箭×1', seq: 1 }]
+      },
+    }
+    registerCommands(ctx, {
+      store, slots, memory, conversations,
+      revision: () => store.version,
+      toolWhitelist: () => ['memory'],
+      channelDefaults: () => ({}),
+      entryOfSession: () => 'pet-ai',
+    })
+    const petCmd = registered.find((d) => d.name === 'pet')
+    const hit = (await petCmd.handler({ agent, rawInput: '记忆 对话 火箭' })).text
+    assert.match(hit, /命中 1 条/)
+    assert.match(hit, /\[直播 1·礼物\] 事件: \[礼物\] 老板 送了 火箭/)
+    assert.doesNotMatch(hit, /助手: /, '事件行不误标为助手')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

@@ -15,11 +15,13 @@ function tmpStore() {
   return { dir, store: new PetStore(T0, dir) }
 }
 
-test('首启：无数据文件 → 出厂预置并落盘', () => {
+test('首启：无数据文件 → 空白出厂数据并落盘（D112 无预设）', () => {
   const { dir, store } = tmpStore()
   try {
     assert.ok(existsSync(join(dir, 'pet-data.json')))
-    assert.equal(store.get().slots.default?.factory, true)
+    assert.deepEqual(store.get().slots, {})
+    assert.deepEqual(store.get().cards, {})
+    assert.deepEqual(store.get().bindings, {})
     assert.equal(store.get().audit.length, 0)
   } finally {
     rmSync(dir, { recursive: true, force: true })

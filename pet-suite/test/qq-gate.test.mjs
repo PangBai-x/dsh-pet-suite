@@ -91,6 +91,17 @@ test('解析：meta 心跳 / 其它 post_type / 非对象 → meta / other / oth
   assert.deepEqual(parseOnebotFrame('x'), { kind: 'other' })
 })
 
+test('D116 解析：senderName = 匿名昵称 > 群名片 > 昵称；都没有就不带该字段（身份以 senderId 为准）', () => {
+  assert.equal(parseOnebotFrame(frame({ sender: { card: '群名片张三', nickname: '张三' } })).senderName, '群名片张三', '群名片优先')
+  assert.equal(parseOnebotFrame(frame({ sender: { card: '', nickname: '张三' } })).senderName, '张三', '空名片回退昵称')
+  assert.equal(parseOnebotFrame(frame({ sender: { nickname: '张三' }, anonymous: { name: '匿名者', id: 'a1' } })).senderName, '匿名者',
+    '匿名消息用匿名昵称，不外露真昵称')
+  assert.equal(parseOnebotFrame(frame()).senderName, undefined, '没有 sender 对象 = 不带字段')
+  assert.equal(parseOnebotFrame(frame({ sender: { card: '', nickname: '  ' } })).senderName, undefined, '全空白 = 不带字段')
+  assert.equal(parseOnebotFrame(frame({ sender: { card: 123 } })).senderName, undefined, '非字符串忽略')
+  assert.equal(parseOnebotFrame(frame({ sender: { card: 'x' } })).senderId, 10000, 'senderId 仍只来自 user_id')
+})
+
 /* ------------------------------------------------- classifyTrust */
 
 test('trust 分级：adminQqs = owner（群私同判）；群内非 owner / 私聊非 owner', () => {

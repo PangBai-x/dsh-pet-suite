@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
+import { legacyFactoryData, seededStore } from './fixtures.mjs'
 import { SlotManager } from '../package/dist/slots.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings } from '../package/dist/admin.js'
 import { issueConfirmCode, takeConfirmCode } from '../package/dist/confirm.js'
@@ -20,7 +21,7 @@ const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-admin-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   let clock = T0
   const mgr = new SlotManager(store, {
     now: () => (clock += 1000),
@@ -44,6 +45,14 @@ test('slots create：成功落盘 + 缺字段 400 + 未知 op 400（D64）', (t)
   const r2 = handleAdminSlots(deps, { op: 'create', name: '创作档', mainCardName: '溟月' })
   assert.equal(r2.ok, true)
   assert.equal(mgr.findSlotByName('创作档').mainCardId, mgr.findCardByName('溟月').id)
+  // D112：新建档即可带会话目录；folder 别名同样收（兼容手写请求）
+  const r3 = handleAdminSlots(deps, { op: 'create', name: '直播档', workspaceFolder: 'live-room' })
+  assert.equal(r3.ok, true)
+  assert.equal(mgr.findSlotByName('直播档').workspaceFolder, 'live-room')
+  assert.match(r3.note, /会话目录 live-room/)
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '群档', folder: 'qq-room' }).ok, true)
+  assert.equal(mgr.findSlotByName('群档').workspaceFolder, 'qq-room')
+  assert.equal(handleAdminSlots(deps, { op: 'create', name: '超长目录', workspaceFolder: 'x'.repeat(121) }).status, 400)
   // 校验错 = 400（空名在 HTTP 层被 need() 拦下：缺字段）
   assert.equal(handleAdminSlots(deps, { op: 'create' }).status, 400)
   assert.match(handleAdminSlots(deps, { op: 'create', name: '  ' }).error, /缺少字段：name/)
@@ -97,7 +106,7 @@ test('slots set-chat-model / set-tts-binding / set-capability：校验 400 面�
 })
 
 test('slots delete：确认码三态 + 码空间与 /pet 命令同源（D64）', (t) => {
-  const { mgr, deps, cleanup } = setup()
+  const { mgr, store, deps, cleanup } = setup()
   t.after(cleanup)
   handleAdminSlots(deps, { op: 'create', name: '短命档' })
   const slotId = mgr.findSlotByName('短命档').id
@@ -122,13 +131,20 @@ test('slots delete：确认码三态 + 码空间与 /pet 命令同源（D64）',
   assert.equal(done.ok, true)
   assert.match(done.note, /已删除/)
   assert.equal(mgr.findSlotByName('短命档'), undefined)
-  // 出厂档：同样走确认码，但删档本体拒绝（409）
+  // D112：旧出厂档同样走确认码两段式，对码即可删（与新建档同待遇）
   const factory = handleAdminSlots(deps, { op: 'delete', slotId: 'default' })
   assert.equal(factory.code, 'confirm-required')
   const factoryDone = handleAdminSlots(deps, { op: 'delete', slotId: 'default', confirmCode: factory.confirmCode })
-  assert.equal(factoryDone.ok, false)
-  assert.equal(factoryDone.status, 409)
-  assert.match(factoryDone.error, /出厂预置/)
+  assert.equal(factoryDone.ok, true)
+  assert.match(factoryDone.note, /已删除/)
+  assert.equal(store.slot('default'), undefined)
+  // 后续用例仍以 default 为固定夹具 id —— 这里原位恢复，避免测试间串扰
+  const legacy = legacyFactoryData(T0)
+  store.mutate((d) => {
+    d.slots.default = legacy.slots.default
+    d.bindings['pet-ai'] = legacy.bindings['pet-ai']
+    d.bindings['qq-private'] = legacy.bindings['qq-private']
+  })
 })
 
 /* ── /pet/v1/admin/cards ─────────────────────────────────────────────────── */
@@ -200,7 +216,45 @@ test('bindings rebind/switch-card/temp-rebind/restore（D64）', (t) => {
   assert.equal(badRestore.ok, false)
   assert.equal(badRestore.status, 409)
   assert.match(badRestore.error, /不在临时换档中/)
-  // 缺字段 400 + 未知 op 400
+  // D114：unbind 显式解绑（幂等），未知 op 才 400
+  const ub = handleAdminBindings(deps, { op: 'unbind', entry: 'pet-ai' })
+  assert.equal(ub.ok, true)
+  assert.equal(store.get().bindings['pet-ai'], undefined)
+  assert.equal(handleAdminBindings(deps, { op: 'unbind', entry: 'pet-ai' }).ok, true)
   assert.equal(handleAdminBindings(deps, { op: 'rebind', entry: 'pet-ai' }).status, 400)
-  assert.equal(handleAdminBindings(deps, { op: 'unbind', entry: 'pet-ai' }).status, 400)
+  assert.equal(handleAdminBindings(deps, { op: 'no-such-op', entry: 'pet-ai' }).status, 400)
+})
+
+test('D101 admin slots set-distill-enabled：boolean 校验 + 落盘 + 清老字段', (t) => {
+  const { deps, store, cleanup } = setup()
+  t.after(cleanup)
+  // 老字段先置上，开/关都要清掉（避免兼容读取造成双源）
+  store.mutate((d) => { d.slots['default'].distillGroups = true })
+  const on = handleAdminSlots(deps, { op: 'set-distill-enabled', slotId: 'default', enabled: true })
+  assert.equal(on.ok, true)
+  assert.equal(store.slot('default').distillEnabled, true)
+  assert.equal(store.slot('default').distillGroups, undefined, '老字段同步清掉')
+  const off = handleAdminSlots(deps, { op: 'set-distill-enabled', slotId: 'default', enabled: false })
+  assert.equal(off.ok, true)
+  assert.equal(store.slot('default').distillEnabled, undefined)
+  const bad = handleAdminSlots(deps, { op: 'set-distill-enabled', slotId: 'default', enabled: 'yes' })
+  assert.equal(bad.status, 400)
+  assert.match(bad.error, /boolean/)
+  const missing = handleAdminSlots(deps, { op: 'set-distill-enabled', enabled: true })
+  assert.equal(missing.status, 400)
+})
+
+test('D109 admin slots set-workspace-folder：校验 + 持久化', (t) => {
+  const { deps, store, cleanup } = setup()
+  t.after(cleanup)
+  const ok = handleAdminSlots(deps, { op: 'set-workspace-folder', slotId: 'default', folder: 'live-room' })
+  assert.equal(ok.ok, true)
+  assert.equal(store.slot('default').workspaceFolder, 'live-room')
+  const cleared = handleAdminSlots(deps, { op: 'set-workspace-folder', slotId: 'default', folder: '' })
+  assert.equal(cleared.ok, true)
+  assert.equal(store.slot('default').workspaceFolder, undefined)
+  const tooLong = handleAdminSlots(deps, { op: 'set-workspace-folder', slotId: 'default', folder: 'x'.repeat(121) })
+  assert.equal(tooLong.status, 400)
+  const missing = handleAdminSlots(deps, { op: 'set-workspace-folder', folder: 'x' })
+  assert.equal(missing.status, 400)
 })

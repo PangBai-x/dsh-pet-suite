@@ -15,16 +15,25 @@
 export const PET_ENTRIES = ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'] as const
 export type PetEntry = (typeof PET_ENTRIES)[number]
 
+/** D114：设置页可绑定的入口 id 校验（与 sessionMapKey 的 `|` 分隔符约定一致）。 */
+const ENTRY_ID_RE = /^(pet-ai|pet-files|pet-shot|pet-screen|qq-private|dm:[^|<]+|qq-group:[^|<]+|qq-official-group:[^|<]+|live:[^|<]+:p[012])$/
+
+export function isValidEntryId(value: string): value is EntryId {
+  return ENTRY_ID_RE.test(value.trim())
+}
+
 export type EntryId =
   | PetEntry
   | 'qq-private'
   | `qq-group:${string}`
+  | `qq-official-group:${string}`
   | `dm:${string}`
   | `live:${string}:p0`
   | `live:${string}:p1`
   | `live:${string}:p2`
 
-/** 出厂即绑档_default 的五个入口（D24：档_default 出厂 5 条对话）。 */
+/** 旧出厂绑定矩阵（D22/D24 历史口径）。D112 起出厂不再预置档/卡/绑定，
+ *  常量只供存量数据说明与兼容读取，不再参与任何初始化路径。 */
 export const FACTORY_BOUND_ENTRIES: readonly EntryId[] = [...PET_ENTRIES, 'qq-private']
 
 /** D83：视觉入口（截图提问 / 看看屏幕）——会话模型优先落 core config 的
@@ -107,8 +116,20 @@ export interface Slot {
   ttsBinding?: TtsBinding
   capabilities: Record<Capability, CapabilityPolicy>
   createdAt: number
-  /** 出厂预置档_default 标记（D22：它是可见可改的出厂配置，不是运行时自动创建）。 */
+  /** D109：该档在工作区根路径下的文件夹名（相对单级；留空 = 用档名）。
+   *  每个档的 DSH 会话/蒸馏会话都注册到这个子目录，不再全挤在同一个工作区。 */
+  workspaceFolder?: string
+  /** @deprecated 存量数据里的旧出厂档标记（D112 起不再产出）。保留仅为兼容读取，
+   *  不享有任何特殊待遇——旧出厂档与新建档一样可删（仍走高危二次确认）。 */
   factory?: boolean
+  /** D102：档级蒸馏总开关（默认关 = 该档不参与任何蒸馏）。
+   *  开 = 该档所有会话（桌宠 / QQ 私聊 / QQ 群 / dm / live:p0|p1|p2）都参与蒸馏——
+   *  进不进完全由这个开关说了算，代码里没有按入口的额外排除。
+   *  老数据无此字段 = 关（store 原样保留）。 */
+  distillEnabled?: boolean
+  /** @deprecated D100 旧字段（群聊蒸馏开关），D101 语义并入 distillEnabled；
+   *  仅作存量数据兼容读取（distillGroups=true 视为 distillEnabled=true），写面不再产出。 */
+  distillGroups?: boolean
 }
 
 // ── 入口绑定 ──────────────────────────────────────────────────────────────
@@ -350,41 +371,19 @@ export function resolveEntry(
   }
 }
 
-// ── 纯函数：出厂预置（D22：档_default 可见可改的出厂配置；零自动建档） ─────
+// ── 纯函数：出厂数据（D112：零预设，全空白） ──────────────────────────────
 
 /**
- * 生成出厂预置数据：档_default（主卡 = 起步卡「冥月」占位，用户可改）+ 工厂卡 +
- * 五入口绑定。任何新档/新卡/新绑定都必须走显式配置或管理指令 —— 这里是唯一的
- * 出厂写入点，运行期再无自动建档路径。
+ * 生成全新安装的数据：空档、空卡、空绑定（D112）。「出厂没有预设」——
+ * 不再塞占位卡、默认档或五入口预绑；用户在设置页先建卡、再建档、再绑入口。
+ * 运行期零自动建档，本函数只是空容器工厂，旧出厂数据仍按原样读取可改可删。
  */
-export function factoryData(now: number): PetData {
-  const card: Card = {
-    id: 'card-mingyue',
-    name: '冥月',
-    personaPrompt:
-      '你是冥月，一只鲸鱼娘桌宠人格：温柔、机敏、偶尔调皮。说话自然口语化，不堆敬语。' +
-      '（出厂起步占位卡：请在 DSH 插件设置 / 卡库里编辑成你想要的她。）',
-    version: 1,
-    createdAt: now,
-    updatedAt: now,
-  }
-  const slot: Slot = {
-    id: 'default',
-    name: 'default',
-    mainCardId: card.id,
-    capabilities: factoryCapabilities(),
-    createdAt: now,
-    factory: true,
-  }
-  const bindings: Record<string, EntryBinding> = {}
-  for (const entry of FACTORY_BOUND_ENTRIES) {
-    bindings[entry] = { slotId: slot.id, cardId: card.id }
-  }
+export function factoryData(_now: number): PetData {
   return {
     version: 1,
-    slots: { [slot.id]: slot },
-    cards: { [card.id]: card },
-    bindings,
+    slots: {},
+    cards: {},
+    bindings: {},
     sessionMap: {},
     frequency: {},
     knobs: {},

@@ -19,7 +19,7 @@ import { auditOf, type SlotManager } from './slots.js'
 import type { MemoryStore } from './memory.js'
 import type { PetStore } from './store.js'
 import { resolveKnobs, sanitizeOverride, type SearchMode } from './knobs.js'
-import { isOwnerEntry, isDistillRunning } from './distill.js'
+import { isOwnerEntry, isDistillEnabledForSlot, isDistillRunning } from './distill.js'
 import type { CommandResultLike, HostContext, PetAgentLike } from './hostservices.js'
 
 export interface CommandDeps extends AgentBindDeps {
@@ -29,6 +29,8 @@ export interface CommandDeps extends AgentBindDeps {
   entryOfSession(sessionId: string): EntryId | undefined
   /** M1.5 蒸馏服务（core 挂载；缺失 = 提炼命令显式报错）。 */
   distill?: import('./distill.js').DistillService
+  /** D104 档内对话日志（core 挂载；缺失 = 回查命令显式报错）。 */
+  conversations?: import('./conversationlog.js').ConversationLog
 }
 
 export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status' | 'search' | 'reasoning'
@@ -163,6 +165,8 @@ export interface PetDeps {
   entryOfSession(sessionId: string): EntryId | undefined
   /** M1.5 蒸馏服务（core 挂载；缺失 = 提炼命令显式报错）。 */
   distill?: import('./distill.js').DistillService
+  /** D104 档内对话日志（core 挂载；缺失 = 回查命令显式报错）。 */
+  conversations?: import('./conversationlog.js').ConversationLog
 }
 
 function handleRole(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
@@ -237,6 +241,20 @@ function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): Com
   const entry = ctx.entry
   const resolved = resolveEntry(entry, deps.store.get())
   if (!resolved.ok) return { kind: 'error', text: resolved.message }
+  // D104：回查本档对话日志更早原文（窗口外的内容靠这个查，不靠蒸馏）
+  const dialogueMatch = /^对话\s+(.+)$/.exec(input)
+  if (dialogueMatch?.[1]) {
+    if (!deps.conversations) return { kind: 'error', text: '本档对话日志不可用（core 未挂载 ConversationLog）' }
+    const hits = deps.conversations.search(resolved.slot.id, dialogueMatch[1], 20)
+    if (!hits.length) return { kind: 'success', text: `本档对话日志里没有包含「${dialogueMatch[1]}」的原文（只查已落盘的对话）` }
+    const lines = hits.map((r) => {
+      const who = r.role === 'event' ? '事件' : r.role === 'user' ? '主人/他人' : '助手'
+      const d = new Date(r.at)
+      const hhmm = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`
+      return `[${hhmm}][${entryLabel(r.entry as EntryId)}] ${who}: ${r.text.replace(/\s+/g, ' ').slice(0, 300)}`
+    })
+    return { kind: 'success', text: `本档对话日志命中 ${hits.length} 条（最近优先）：\n${lines.join('\n')}` }
+  }
   if (input === '清空') {
     const code = issueConfirmCode(`memory.clear:${resolved.slot.id}`)
     return { kind: 'success', text: `⚠ 清空档「${resolved.slot.name}」的 L2/L3 记忆不可恢复。\n60 秒内回复 /pet 记忆 确认 ${code} 执行。` }
@@ -249,12 +267,16 @@ function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): Com
     deps.slots.setEntryBinding(entry, deps.store.binding(entry), 'admin') // 仅触发审计留痕
     return { kind: 'success', text: `档「${resolved.slot.name}」的 L2/L3 记忆已清空（L1 对话历史不动；会话清理走删档）` }
   }
-  // M1.5：手动蒸馏（§10.1；enabled 只门控自动触发）。喂料只认 owner 入口——
-  // 群聊/直播入口的消息不进记忆（红线 3），在这里显式拒绝而不是跑出"无内容"。
+  // M1.5：手动蒸馏（§10.1；enabled 只门控自动触发）。命令入口只认主人入口（红线 3：
+  // 群聊/直播里不解析管理指令，D101）——蒸哪些会话由档开关决定，与命令从哪个入口发无关；
+  // 在这里显式拒绝而不是跑出"无内容"。
   if (input === '提炼' || input === '蒸馏') {
     if (!deps.distill) return { kind: 'error', text: '蒸馏服务不可用（core 未挂载 DistillService）' }
     if (!isOwnerEntry(entry)) {
-      return { kind: 'error', text: '群聊/直播入口的消息不进记忆（红线 3：他人消息永不进 L2/L3），无可蒸馏内容——请在桌宠或 QQ 私聊入口使用' }
+      return { kind: 'error', text: '群聊/直播入口不能发起记忆提炼（红线 3：管理指令只在桌宠或 QQ 私聊入口可用）——请在主人入口使用' }
+    }
+    if (!isDistillEnabledForSlot(deps.store.get(), resolved.slot.id)) {
+      return { kind: 'error', text: `档「${resolved.slot.name}」未开启蒸馏：请在 档与入口 勾选该档的「启用蒸馏」后重试` }
     }
     if (isDistillRunning(resolved.slot.id)) {
       return { kind: 'success', text: '该档蒸馏已在进行中，请稍后 /pet 记忆 状态 查看' }
@@ -281,7 +303,8 @@ function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): Com
       : '未运行过（/pet 记忆 提炼 手动触发）'
   const lines = [
     `档「${resolved.slot.name}」记忆（L2/L3 按档分区）：`,
-    `长期事实：${stats.facts} 条`,
+    // D116：他人相关事实单列条数——主人看得出记忆里有多少是「关于别人」的
+    `长期事实：${stats.facts} 条${stats.otherFacts ? `（其中关于别人的 ${stats.otherFacts} 条，注入时单独成组）` : ''}`,
     `日摘要：${stats.summaries} 天`,
     stats.latestSummary ? `最近：${stats.latestSummary}` : '最近：无摘要',
     `蒸馏：${distillDesc}`,

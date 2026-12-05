@@ -8,6 +8,8 @@
  * （OP=2，人气回包 OP=3）→ 消息帧 OP=5（ver=0 JSON / ver=2 zlib 递归拆包）。
  *
  * - 断线重连：指数退避 1/2/5/10/30/60s（qq-onebot 同款）；auth 回复成功后清零。
+ * - D107 未开播守候：连接前先看 room_init 的 live_status，未开播 = 不建 ws、不撞
+ *   断线退避表，改低频开播轮询（默认 60s）；开播后下一轮自动接上。
  * - 事件归一：DANMU_MSG→danmaku / SEND_GIFT→gift / GUARD_BUY→guard /
  *   INTERACT_WORD(msg_type=2)→follow；未知命令忽略并计数（红线 7：留痕不静默）。
  * - fetch / WebSocket 可注入（测试假件；生产 = Node ≥22 内建全局 WebSocket）。
@@ -33,7 +35,7 @@ const UA =
 const API_BASE = 'https://api.live.bilibili.com'
 const MAX_DECODE_DEPTH = 3
 
-export type BiliState = 'disconnected' | 'connecting' | 'connected' | 'error'
+export type BiliState = 'disconnected' | 'connecting' | 'connected' | 'error' | 'idle'
 
 export interface BiliEvent {
   kind: 'danmaku' | 'gift' | 'guard' | 'follow'
@@ -84,6 +86,8 @@ export interface BiliClientOptions extends BiliApiOpts {
   onStateChange?: (state: BiliState, detail?: string) => void
   WebSocketImpl?: (new (url: string) => BiliWsLike) | null
   backoffMs?: readonly number[]
+  /** D107 未开播轮询间隔（默认 60s）：live_status=0 时不建 ws、按此低频复查。 */
+  offlinePollMs?: number
   /** D75 守候模式：-352 风控的分钟级退避表（默认 1/2/5/10/15 分钟）。 */
   riskBackoffMs?: readonly number[]
   heartbeatMs?: number
@@ -335,9 +339,10 @@ async function biliApi<T>(url: string, opts: BiliApiOpts, what: string): Promise
   return payload.data
 }
 
-/** 短号 → 真实房间号（room_init，blivedm 同款；真实号传入同样返回 room_id）。 */
-export async function resolveRoomId(roomId: number, opts: BiliApiOpts = {}): Promise<number> {
-  const data = await biliApi<{ room_id?: unknown }>(
+/** room_init 一次取到真实房号 + 开播态（D107）。`live_status` 缺省 = 1（兼容
+ *  老接口/测试假件；真房间未开播时 B 站返回 0）。 */
+export async function resolveRoomInfo(roomId: number, opts: BiliApiOpts = {}): Promise<{ roomId: number; live: boolean }> {
+  const data = await biliApi<{ room_id?: unknown; live_status?: unknown }>(
     `${opts.apiBase ?? API_BASE}/room/v1/Room/room_init?id=${roomId}`,
     opts,
     '房间信息 API',
@@ -345,7 +350,14 @@ export async function resolveRoomId(roomId: number, opts: BiliApiOpts = {}): Pro
   if (typeof data.room_id !== 'number' || data.room_id <= 0) {
     throw new Error(`房间信息 API 未返回有效 room_id（roomId=${roomId}）`)
   }
-  return data.room_id
+  // 0 = 未开播；1 = 直播中；2 = 轮播中（也有弹幕）——非 0 一律视为链上。
+  const live = data.live_status === undefined ? true : data.live_status !== 0
+  return { roomId: data.room_id, live }
+}
+
+/** 短号 → 真实房间号（room_init，blivedm 同款；真实号传入同样返回 room_id）。 */
+export async function resolveRoomId(roomId: number, opts: BiliApiOpts = {}): Promise<number> {
+  return (await resolveRoomInfo(roomId, opts)).roomId
 }
 
 /**
@@ -416,6 +428,10 @@ export class BiliDanmakuClient {
   state: BiliState = 'disconnected'
   lastError = ''
   reconnects = 0
+  /** D107：未开播轮询次数（与断线重连分账，不算 reconnects）。 */
+  offlinePolls = 0
+  /** D107：未开播复查间隔（毫秒）——配置热更新时由 live.ts 直接改这里。 */
+  offlinePollMs: number
   popularity = 0
   lastHeartbeatAt = 0
   unknownCommands = 0
@@ -430,6 +446,7 @@ export class BiliDanmakuClient {
   private authTimer: unknown = null
   private backoffIndex = 0
   private brotliWarned = false
+  private idleNoted = false
   /** D75 守候模式：-352 风控失败后切分钟级慢速退避（不打高频撞墙，保 IP 信用；
    *  ws 一旦建立即长连接不再受指纹风控）。auth 成功或非风控失败即退出守候。
    *  patrolling/nextRetryAt 公开只读（live.ts status 投影）。 */
@@ -445,7 +462,9 @@ export class BiliDanmakuClient {
   /** 最近一次 bridge 喂入时间戳（clock 口径；0 = 从未喂过）。 */
   bridgeAt = 0
 
-  constructor(private readonly opts: BiliClientOptions) {}
+  constructor(private readonly opts: BiliClientOptions) {
+    this.offlinePollMs = opts.offlinePollMs ?? 60_000
+  }
 
   /** 有无在用/待用的接力 key（status 投影）。 */
   get bridgeActive(): boolean {
@@ -501,6 +520,7 @@ export class BiliDanmakuClient {
     this.ws = null
     this.patrolling = false
     this.nextRetryAt = 0
+    this.idleNoted = false
     this.bridgeInfo = null
     this.setState('disconnected')
   }
@@ -517,11 +537,19 @@ export class BiliDanmakuClient {
 
   private async connect(): Promise<void> {
     if (this.stopped) return
-    this.setState('connecting', '解析房间…')
+    this.setState('connecting')
     let realRoomId: number
     let info: { token: string; hosts: BiliHost[] }
     try {
-      realRoomId = await resolveRoomId(this.opts.roomId, this.opts)
+      const room = await resolveRoomInfo(this.opts.roomId, this.opts)
+      realRoomId = room.roomId
+      // D107：没开播就不碰 getDanmuInfo / ws —— 那两处才是 -352 风控与断线
+      // 退避的来源。低频轮询等到 live_status=1 再走常规链。
+      if (!room.live) {
+        this.scheduleOfflinePoll()
+        return
+      }
+      this.idleNoted = false
       // D76：有接力 key 优先用（绕开 getDanmuInfo 指纹风控）；房号不匹配显式弃用。
       if (this.bridgeInfo) {
         if (this.bridgeInfo.roomIdReal === 0) {
@@ -626,6 +654,30 @@ export class BiliDanmakuClient {
     } catch (error) {
       this.opts.log?.(`[pet-suite:live] 发送失败（close 分支接管重连）：${msg(error)}`)
     }
+  }
+
+  /** D107：房间未开播——低频轮询，不进断线退避表、不计 reconnects、不打风控墙。 */
+  private scheduleOfflinePoll(): void {
+    if (this.reconnectTimer !== null) {
+      const clearOld = this.opts.clearTimeoutImpl ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>))
+      clearOld(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    const clock = this.opts.clock ?? Date.now
+    const delay = Math.max(100, this.offlinePollMs)
+    this.setState('idle')
+    this.nextRetryAt = clock() + delay
+    this.offlinePolls += 1
+    if (!this.idleNoted) {
+      this.idleNoted = true
+      this.opts.log?.(`[pet-suite:live] 房间 ${this.opts.roomId} 未开播——不建弹幕连接，每 ${delay / 1000}s 复查一次（D107）`)
+    }
+    const setT = this.opts.setTimeoutImpl ?? ((cb: () => void, ms: number) => setTimeout(cb, ms))
+    this.reconnectTimer = setT(() => {
+      this.reconnectTimer = null
+      this.nextRetryAt = 0
+      if (!this.stopped) void this.connect()
+    }, delay)
   }
 
   private scheduleReconnect(reason: string): void {

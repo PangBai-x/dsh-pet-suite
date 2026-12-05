@@ -3,7 +3,8 @@
  *
  * 口径必须与桌宠 pet/chat_reply_voice.py 的 clean_for_speech / split_sentences
  * 同源（D53「念出回复」）：代码块占位、链接保文字、记号剥除、纯标点丢弃；
- * 切段按句边界聚合 ≤max 字——长回复不因服务端 600 字截断丢内容（设计稿 §11.2）。
+ * 切段逐句独立、单句超长按就近标点拆——与桌宠 split_sentences 逐字同口径，
+ * 两端同文同段方能命中同一份服务端缓存（D97+，跨端不重复合成）。
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
@@ -54,16 +55,33 @@ test('splitSpeechChunks：空/纯标点输入', () => {
   assert.deepEqual(splitSpeechChunks('。。。！！'), [], '纯标点碎片丢弃，不白跑请求')
 })
 
-test('splitSpeechChunks：按句断句并聚合（≤500 字）', () => {
+test('splitSpeechChunks：跨端固定向量与桌宠 split_sentences 逐字一致', () => {
+  // D97+：这组输入实测两端（JS splitSpeechChunks / Python split_sentences）
+  // 输出逐字相同。钉住契约——两端同文同段才能命中同一份服务端内容哈希缓存。
+  const md = '看这段：\n```python\nprint("hi")\n```\n![截图](https://x/y.png) 再看[文档](https://dsh.dev) 与 `code here`。'
+  assert.deepEqual(splitSpeechChunks(md), [
+    '看这段：',
+    '代码略',
+    '再看文档 与 code here。',
+  ])
+  assert.deepEqual(splitSpeechChunks('这是第一句。这是第二句，带个逗号。这是第三句？第四句！'), [
+    '这是第一句。', '这是第二句，带个逗号。', '这是第三句？', '第四句！',
+  ])
+  assert.deepEqual(splitSpeechChunks('短句无标点也成段'), ['短句无标点也成段'])
+})
+
+test('splitSpeechChunks：逐句独立，不聚合（与桌宠 split_sentences 同口径）', () => {
+  const sentences = ['第一句。', '第二句！', '第三句？']
+  assert.deepEqual(splitSpeechChunks(sentences.join('')), sentences,
+    '每句独立成段：跨端发给 /pet/v1/tts 的文本必须逐字一致才能命中同一缓存')
+})
+
+test('splitSpeechChunks：30 句逐句成段，句序与内容零丢失', () => {
   const sentences = Array.from({ length: 30 }, (_, i) => `这是第${i + 1}句，内容足够长一些以便聚合测试。`)
-  const text = sentences.join('')
-  const chunks = splitSpeechChunks(text)
-  assert.ok(chunks.length > 1, '30 句必须切成多段')
-  for (const chunk of chunks) {
-    assert.ok(chunk.length <= 500, `每段 ≤500 字，实际 ${chunk.length}`)
-    assert.ok(!chunk.endsWith('，') || chunk.includes('。'), '段以句为单位拼装')
-  }
-  const joined = chunks.join(' ')
+  const chunks = splitSpeechChunks(sentences.join(''))
+  assert.equal(chunks.length, 30, '30 句 = 30 段，不再聚合')
+  for (const chunk of chunks) assert.ok(chunk.length <= 80, `每段 ≤80 字，实际 ${chunk.length}`)
+  const joined = chunks.join('')
   for (const s of sentences) assert.ok(joined.includes(s), '句序与内容零丢失')
 })
 

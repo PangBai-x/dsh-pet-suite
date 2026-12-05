@@ -12,6 +12,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
+import { seededStore } from './fixtures.mjs'
 import { SessionMap } from '../package/dist/sessionmap.js'
 import { sessionMapKey } from '../package/dist/model.js'
 
@@ -20,7 +21,7 @@ const CHAIN = { provider: 'milionseek', model: 'deepseek-v4.1-flash-free' }
 
 function setup({ failSelect = false, visionModel } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-model-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   const controller = {
     created: 0,
     selects: [],

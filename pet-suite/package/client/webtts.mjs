@@ -6,7 +6,8 @@
  *
  * 行为：
  * - 点击 🔊：取该条回复文字（useChat 快照优先，DOM 兜底）→ cleanForSpeech +
- *   splitSpeechChunks（按句切段，长回复不丢内容）→ 逐段 `POST /pet/v1/tts`
+ *   splitSpeechChunks（逐句独立、≤80 字，与桌宠 split_sentences 逐字同口径 →
+ *   两端同文同段命中同一份服务端缓存，D97+）→ 逐段 `POST /pet/v1/tts`
  *   （同源 cookie 鉴权，session_id 拿得到就带 → 该档 D22 闸门与计次；缓存命中
  *   不计次）→ 依次 GET mp3 → Audio 连播；段间 ended 接力。
  * - 再点同一消息 = 停止（pause + revokeObjectURL）。二次点击 <200ms 验收由

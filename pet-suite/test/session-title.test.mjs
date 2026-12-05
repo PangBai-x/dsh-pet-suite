@@ -8,19 +8,23 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
-import { SessionMap, sessionTitleFor } from '../package/dist/sessionmap.js'
+import { seededStore } from './fixtures.mjs'
+import {
+  SessionMap, registerWorkspace, sessionTitleFor, slotWorkspacePath, sanitizeWorkspaceFolder,
+} from '../package/dist/sessionmap.js'
 import { sessionMapKey } from '../package/dist/model.js'
 
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
-const CANONICAL = '鲸鱼娘｜default｜桌宠·对话'
+const CANONICAL = '鲸鱼娘｜桌宠·对话'
+const LEGACY = '鲸鱼娘｜default｜桌宠·对话'
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-title-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   const controller = {
     created: 0,
     renames: [],
@@ -124,7 +128,7 @@ test('liveTitle list 抛错 → undefined（回退规范标题，非致命）', 
 
 test('liveTitle 宿主无 list 服务 → undefined', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-title-'))
-  const store = new PetStore(T0, dir)
+  const store = seededStore(T0, dir)
   try {
     const map = new SessionMap(store, {
       sessionController: {
@@ -144,3 +148,155 @@ test('liveTitle 宿主无 list 服务 → undefined', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+/* ── D109：按档分文件夹 + 标题不带档名 ────────────────────────────────────── */
+
+test('D109：slotWorkspacePath 每档一个子目录（含中文/安全清洗/空根路径）', () => {
+  assert.equal(slotWorkspacePath('C:/Users/me/whale-workspace', { name: '工作' }), 'C:/Users/me/whale-workspace/工作')
+  assert.equal(slotWorkspacePath('/tmp/whale/', { name: 'default', workspaceFolder: 'live-room' }), '/tmp/whale/live-room')
+  assert.equal(slotWorkspacePath('/tmp/whale', { name: '../evil', workspaceFolder: '..\\evil' }), '/tmp/whale/_evil', '路径分隔符+前导点被清洗，不能穿越')
+  assert.equal(slotWorkspacePath('/tmp/whale', { name: '', workspaceFolder: 'a/b' }), '/tmp/whale/a_b', '单级目录，分隔符改下划线')
+  assert.equal(slotWorkspacePath('  ', { name: '工作' }), '', '根路径空 → 交给 createSession 显式报错')
+  assert.equal(sanitizeWorkspaceFolder('  ..工作  '), '工作')
+})
+
+test('D109：新建会话落在档文件夹，标题只写功能名', async (t) => {
+  const { store, controller, map, cleanup } = setup()
+  t.after(cleanup)
+  store.mutate((d) => { d.slots.default.workspaceFolder = 'default-room' })
+  // 捕获 create 请求（setup 的 controller.create 不记参数，这里直接包一层）
+  const created = []
+  const originalCreate = controller.create.bind(controller)
+  controller.create = (req) => { created.push(req); return originalCreate(req) }
+  const r = await map.resolve('pet-screen')
+  assert.equal(r.title, '鲸鱼娘｜桌宠·看看屏幕', '标题不带档名')
+  assert.equal(created.length, 1)
+  assert.deepEqual(created[0], { cwd: '/tmp/whale-workspace/default-room' })
+})
+
+/* ── D117：档文件夹不存在 → 建目录后重试（活宿主实测发现的回归） ───────────── */
+
+/** 复刻活宿主 DSH 的行为：只肯在**已存在**的目录上建 workspace。 */
+function dshLikeWorkspace() {
+  const calls = []
+  return {
+    calls,
+    controller: {
+      create: async ({ path }) => {
+        calls.push(path)
+        if (!existsSync(path)) throw new Error(`cannot create a Workspace at "${path}": ENOENT: no such file or directory`)
+        return { workspace: { workspaceId: `ws-${path.length}` } }
+      },
+    },
+  }
+}
+
+test('D117：新建档的会话文件夹磁盘上还没有 → 建目录后重试，会话创建成功（此前桌宠/QQ/直播全部建不了会话）', async (t) => {
+  const { dir, store, cleanup } = setup()
+  t.after(cleanup)
+  const root = mkdtempSync(join(tmpdir(), 'pet-suite-d117-'))
+  t.after(() => rmSync(root, { recursive: true, force: true }))
+  const ws = dshLikeWorkspace()
+  const map = new SessionMap(store, {
+    sessionController: { create: async () => ({ sessionId: 'session-d117' }), rename: async () => ({}) },
+    workspaceController: ws.controller,
+    workspacePath: () => root,
+    agentPreset: () => '',
+    now: () => T0,
+  })
+  store.mutate((d) => { d.slots.default.workspaceFolder = '你好' })
+  // slotWorkspacePath 用正斜杠拼子目录（根路径保留系统分隔符）
+  const cwd = `${root}/你好`
+  assert.equal(existsSync(cwd), false, '前提：档文件夹还不存在')
+  const r = await map.resolve('pet-ai')
+  assert.equal(r.created, true)
+  assert.equal(existsSync(cwd), true, '档文件夹已建出来')
+  assert.deepEqual(ws.calls, [cwd, cwd], '第一次被 DSH 拒绝 → 建目录 → 重试一次')
+})
+
+test('D117：registerWorkspace——目录已存在仍失败 / 重试仍失败 / 无 workspace 服务，都不吞不静默', async () => {
+  const root = mkdtempSync(join(tmpdir(), 'pet-suite-d117b-'))
+  try {
+    const existing = join(root, 'exists')
+    mkdirSync(existing)
+    const deep = join(root, 'missing', 'deep')
+    assert.equal(await registerWorkspace(undefined, existing), undefined, '宿主没有 workspace 服务 = 交给 cwd 直建')
+    assert.equal(existsSync(join(root, 'missing')), false, '没有 workspace 服务时不建目录')
+    // 目录已存在：失败原样抛出，不多试
+    let n = 0
+    await assert.rejects(
+      registerWorkspace({ create: async () => { n += 1; throw new Error('boom') } }, existing),
+      /boom/,
+    )
+    assert.equal(n, 1)
+    // 目录不存在：建目录后重试；重试还失败 = 失败原样抛出（红线 7）
+    let m = 0
+    await assert.rejects(
+      registerWorkspace({ create: async () => { m += 1; throw new Error('EACCES') } }, deep),
+      /EACCES/,
+    )
+    assert.equal(m, 2)
+    assert.equal(existsSync(deep), true, '目录确实建了（失败来自 DSH，不是目录）')
+  } finally {
+    rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('D109：旧规范标题自动迁移；用户手改的标题保留', async (t) => {
+  const { store, controller, map, cleanup } = setup()
+  t.after(cleanup)
+  store.mutate((d) => {
+    d.sessionMap[sessionMapKey('pet-ai', 'default')] = {
+      sessionId: 'old-1', createdAt: T0, cardId: 'card-mingyue', title: LEGACY,
+    }
+    d.sessionMap[sessionMapKey('pet-files', 'default')] = {
+      sessionId: 'old-2', createdAt: T0, cardId: 'card-mingyue', title: '我自己的名字',
+    }
+  })
+  assert.equal((await map.resolve('pet-ai')).title, CANONICAL)
+  assert.equal(store.sessionRecord(sessionMapKey('pet-ai', 'default')).title, CANONICAL)
+  assert.ok(controller.renames.some((r) => r.sessionId === 'old-1' && r.title === CANONICAL), '旧标题在 DSH 同步改名')
+  assert.equal((await map.resolve('pet-files')).title, '我自己的名字')
+  assert.ok(!controller.renames.some((r) => r.sessionId === 'old-2'), '用户改名不覆盖')
+})
+
+test('D108：SessionMap 选模型走最小上下文门槛（档绑定不足 → 链首）', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'pet-suite-policy-'))
+  t.after(() => rmSync(dir, { recursive: true, force: true }))
+  const store = seededStore(T0, dir)
+  const selected = []
+  store.mutate((d) => {
+    d.slots.default.chatModel = { provider: 'supplier1', model: 'small' }
+  })
+  const map = new SessionMap(store, {
+    sessionController: {
+      async create() { return { sessionId: 'sess-policy' } },
+      async rename() { return {} },
+      async selectModel(req) { selected.push(req) },
+    },
+    workspacePath: () => '/tmp/whale-workspace',
+    agentPreset: () => '',
+    modelDefault: () => ({ provider: 'supplier2', model: 'big' }),
+    modelPolicy: {
+      eligible: async (candidates) => candidates.find((c) => c.provider === 'supplier2'),
+    },
+    now: () => T0,
+  })
+  await map.resolve('pet-ai')
+  assert.deepEqual(selected, [{ sessionId: 'sess-policy', provider: 'supplier2', model: 'big' }])
+})
+
+test('D111：旧标题中段是档 id（档名≠档 id）也能迁移成短标题', async (t) => {
+  const { store, controller, map, cleanup } = setup()
+  t.after(cleanup)
+  // 真实数据：档名="桌宠"、档 id="default"，旧标题里写的是 default
+  store.mutate((d) => {
+    d.slots.default.name = '桌宠'
+    d.sessionMap[sessionMapKey('pet-ai', 'default')] = {
+      sessionId: 'legacy-by-id', createdAt: T0, cardId: 'card-mingyue', title: '鲸鱼娘｜default｜桌宠·对话',
+    }
+  })
+  const r = await map.resolve('pet-ai')
+  assert.equal(r.title, CANONICAL, '短标题生效')
+  assert.ok(controller.renames.some((x) => x.sessionId === 'legacy-by-id' && x.title === CANONICAL), 'DSH 同步改名')
+})
+

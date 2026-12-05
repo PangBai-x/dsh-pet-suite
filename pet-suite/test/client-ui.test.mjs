@@ -187,15 +187,20 @@ test('QQ 语音链配置面（D61）：群语音转写上限 + ffmpeg 路径 + �
   assert.match(source, /voiceGroups\.length > 0 \? `群语音窗口：/, '状态卡展示群语音窗口（D21）')
 })
 
-test('记忆蒸馏（M1.5/D79）：聊天配置子页签 + 开关/时刻/条数字段 + 保存落 distill 路径', () => {
+test('记忆蒸馏（M1.5/D79/D101）：聊天配置子页签 + 开关/时刻/条数/模型字段 + 保存落 distill 路径', () => {
   assert.match(source, /id: 'distill',/, '蒸馏子页签必须在聊天配置里')
   assert.match(source, /function DistillFields/, 'DistillFields 组件必须存在')
   assert.match(source, /modelTab === 'distill'\) return h\(DistillFields, \{ snapshot, mutate \}\)/, '子页签切换必须接上 DistillFields')
-  assert.match(source, /自动蒸馏（每日定时 \/ 攒够条数）/, '自动触发开关字段（出厂关，用户裁定）')
+  assert.match(source, /自动蒸馏（每日定时 \/ 攒够条数，只作用于已启用蒸馏的档）/, '自动触发开关字段（出厂关，用户裁定）')
   assert.match(source, /每日触发时刻（HH:MM）/, 'dailyAt 字段')
   assert.match(source, /攒够条数（提前触发）/, 'everyMessages 字段')
   assert.match(source, /path: \['distill'\]/, '保存写 config.distill（volatile 热更新）')
-  assert.match(source, /永不进蒸馏（红线 3）/, '喂料边界口径写进页面文案')
+  assert.match(source, /绝不记成主人的事（红线 3）/, '喂料归属口径写进页面文案（D116）')
+  // D101：蒸馏专用模型选择（同 DSH 目录 + 跟随聊天链清空）
+  assert.match(source, /蒸馏模型（D101）/, '蒸馏模型配置区块可见')
+  assert.match(source, /fetch\('\/pet\/v1\/admin\/models'\)[\s\S]*distill/, '蒸馏页签拉 DSH 模型目录')
+  assert.match(source, /path: \['distill'\]/, '模型随 distill 路径一起保存')
+  assert.match(source, /contextWindow（当前 400k）/, '上下文/压缩遵循 DSH 模型的口径写进页面')
 })
 
 /* ---------------------------------------------------------------- D64 档卡编辑器 */
@@ -206,7 +211,8 @@ test('档卡编辑器（D64/D79）：SlotsEditor/SlotCard/CardRow 组件与聊�
   assert.match(source, /function CardRow/, '卡库行编辑器必须存在')
   assert.match(source, /h\(SlotsEditor\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
   assert.doesNotMatch(source, /SlotsOverview/, '旧只读 SlotsOverview 已退役（不留死代码）')
-  assert.match(source, /可编辑档\/卡\/模型与 TTS 绑定\/能力开关\/入口绑定/, '子页签 desc 必须声明可编辑')
+  assert.match(source, /可编辑档\/卡\/模型与 TTS 绑定\/能力开关/, '子页签 desc 必须声明可编辑')
+  assert.match(source, /入口绑定在各自功能区/, '子页签 desc 必须指路功能区')
   assert.match(source, /卡库（全局角色卡，任意档可引用）/, '卡库区必须存在')
 })
 
@@ -221,14 +227,61 @@ test('档卡编辑器：三个 admin 写端点 + 数据源（overview/models）�
   assert.doesNotMatch(editor, /h\('select'/, '档编辑器不得手搓 select（统一 selectInput）')
 })
 
+test('档卡编辑器 D101：档级蒸馏总开关接线（勾=全参与，不勾=不蒸馏）', () => {
+  assert.match(source, /op: 'set-distill-enabled'/, 'set-distill-enabled op 必须接上')
+  assert.match(source, /slot\.distillEnabled === true \|\| slot\.distillGroups === true/, '开关读档级字段（兼容老 distillGroups，无字段=关）')
+  // D115：本地乐观态——勾选立即回显，失败回滚，不被异步 reload 弹回
+  assert.match(source, /setDistillOn\(next\)/, '勾选即时回显')
+  assert.match(source, /if \(!data\?\.ok\) setDistillOn\(/, '保存失败回滚')
+  assert.match(source, /checked: distillOn/, 'checkbox 绑定本地状态')
+  assert.match(source, /启用蒸馏（勾选后本档所有会话/, '开关文案必须可见')
+  // D116：身份口径进页面；「直播弹幕永不蒸馏」与代码相反（D102 起由档开关决定），不得复活
+  assert.match(source, /认人只看 ID/, 'D116 身份口径文案在位')
+  assert.match(source, /绝不记成主人的喜好或约定/, '他人话只记成「关于别人」记录的口径在位')
+  assert.doesNotMatch(source, /永不蒸馏|永不进蒸馏/, '与代码相反的旧红线文案已清')
+})
+
 test('档卡编辑器：确认码两段式显式可见（红线 7，D64）', () => {
   assert.match(source, /function ConfirmPanel/, '确认面板组件必须存在')
   assert.match(source, /confirm-required/, '第一段：无码请求识别 confirm-required')
   assert.match(source, /confirmCode: pending\.code/, '第二段：带码重发')
   assert.match(source, /60 秒内有效/, '确认码时效文案必须显式')
   assert.match(source, /执行失败：\$\{data\.error/, '服务端拒绝必须回显到状态区（红线 7）')
-  // 出厂档不可删：按钮禁用（服务端仍兜底拒绝）
-  assert.match(source, /disabled: slot\.factory/, 'factory 档删档按钮必须禁用')
+  // D112：旧出厂档与新建档同待遇——删档按钮不再禁用（服务端不再拒绝）
+  assert.doesNotMatch(source, /disabled: slot\.factory/, 'factory 档删档按钮不得禁用')
+  assert.match(source, /旧出厂档同样可删/, '旧档标记文案必须说明可删')
+})
+
+test('档卡编辑器 D112：新建档即可设会话目录 + 卡库建卡 + 入口显式绑定', () => {
+  assert.match(source, /workspaceFolder: ''/, '新建档草稿含会话目录')
+  assert.match(source, /op: 'create', name,[\s\S]{0,240}workspaceFolder: folder/, 'create 请求带 workspaceFolder')
+  assert.match(source, /field\('会话文件夹（空 = 用档名）'/, '新建档表单有会话目录输入框')
+  assert.match(source, /op: 'create', name, personaPrompt/, '卡库可直接新建卡（出厂无卡）')
+  assert.match(source, /入口绑定已按通道归位/, '档与入口页不再堆绑定区，只留指路文案')
+  assert.match(source, /出厂无预设/, '页面说明必须写明出厂无预设')
+})
+
+test('D113/D114：入口绑定一律显示中文名（不再露 pet-ai 等原始 id）', () => {
+  assert.match(source, /const entryName = \(entry, labels\)/, '总览标签 → 中文名回退函数必须存在')
+  assert.match(source, /const labelOf = \(entry\) => \{[\s\S]{0,80}labels\[entry\]/, '功能区绑定行显示中文名')
+  assert.match(source, /entryName\(entry\.entry, entryLabels\)/, '档卡入口徽标显示中文名')
+  assert.match(source, /option\.label \?\? option\.value/, '下拉支持中文标签')
+  assert.doesNotMatch(source, /h\('code', \{ style: \{ fontSize: 12 \} \}, entry\)/, '入口绑定不得再直接渲染原始 id')
+})
+
+test('D114：入口绑定按通道分散到各自功能区（档与入口页不再长列表）', () => {
+  assert.match(source, /function EntryBindingSection/, '共用绑定控件必须存在')
+  assert.match(source, /title: '入口绑定（桌宠四窗）'/, '桌宠连接页含桌宠四窗')
+  assert.match(source, /title: '入口绑定（QQ 私聊 \/ 群聊）'/, 'QQ 页含私聊 + 群聊')
+  assert.match(source, /title: '入口绑定（直播礼物 \/ 主人 \/ 弹幕）'/, '直播页含三窗')
+  assert.match(source, /base\.roomId[\s\S]{0,160}live:\$\{String\(base\.roomId\)\.trim\(\)\}:\$\{p\}/, '直播三窗按当前房号生成候选')
+  assert.match(source, /allowCustomGroup: true/, 'QQ 页可加未出现过的群号')
+  assert.match(source, /op: 'unbind'/, '「未绑定」走显式解绑')
+  assert.match(source, /h\(QqConfigPage[\s\S]{0,220}overview: overviewOf\(\)/, 'QQ 页拿到总览数据')
+  assert.match(source, /h\(LiveConfigPage[\s\S]{0,220}overview: overviewOf\(\)/, '直播页拿到总览数据')
+  assert.match(source, /h\(PetConnection, \{ enabled: petEnabled, overview: overviewOf\(\)/, '桌宠页拿到总览数据')
+  const slotsEditor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function ComponentsOverview'))
+  assert.doesNotMatch(slotsEditor, /op: 'rebind'/, '档与入口页不得再出现换绑操作')
 })
 
 test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名修复）', () => {
@@ -363,4 +416,17 @@ test('TTS edge-tts（D84）：协议下拉两项，edge 环只留音色/语速',
   assert.match(source, /id: 'edge-tts', label: 'Edge TTS/, '协议下拉含 Edge TTS')
   assert.match(source, /ring\.id === 'edge-tts' && ring\.voice/, 'edge 环只填音色也允许保存')
   assert.match(source, /protocol\.id !== 'edge-tts'[\s\S]*?凭据名/, 'edge 环隐藏凭据字段')
+})
+
+test('必备配置（D108/D110）：模型上下文最小限制字段与保存路径', () => {
+  assert.match(source, /模型上下文最小限制（token；0 = 不限制，如 400000）/, '必备配置里有最小上下文输入框')
+  assert.match(source, /path: \['minContextWindow'\]/, '保存写 config.minContextWindow（volatile 热更新）')
+  assert.match(source, /窗口×80%.*压缩阈值.*新对话一律放行/, '动态判定口径写进页面文案')
+})
+
+test('档与入口（D109/D110）：会话文件夹字段、保存接线与草稿同步', () => {
+  assert.match(source, /会话文件夹（在 workspace 下；空 = 用档名）/, '档卡里有会话文件夹输入框')
+  assert.match(source, /op: 'set-workspace-folder'/, '保存基本信息时写档目录')
+  assert.match(source, /标题只写功能名，不再带档名/, '标题口径写进页面文案')
+  assert.match(source, /useEffect\(\(\) => \{ setFolderDraft\(slot\.workspaceFolder \|\| ''\) \}, \[slot\.workspaceFolder\]\)/, 'reload 后草稿跟随服务端字段同步（保存后不再显示空）')
 })

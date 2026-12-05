@@ -61,6 +61,11 @@ export interface CoreConfig {
   /** D74：TTS 供应商链（自 tts row 归并——服务随 core 常驻，组件清单不再出现）。
    *  环形状与 tts.ts TtsRingConfig 同源（id/channelId/baseUrl/apiKey/apiKeyEnv/model/voice/speed）。 */
   ttsChain: TtsRingConfig[]
+  /** D104：档内对话日志注入条数（persona【本档对话】段，0 = 不注入）。日志仍完整落盘可查。 */
+  conversationWindow: number
+  /** D108/D110：模型上下文最小限制（token，0 = 不启用）。低于此值的模型只在
+   *  当前会话上下文已达其 80% 压缩阈值时跳过；新/短对话放行。 */
+  minContextWindow: number
   /** D14：/pet/v1 管理级 token。空 = 同机开发开放；跨机/组网场景必须配（D14 硬基线）。 */
   localToken: string
 }
@@ -125,8 +130,19 @@ export const ConfigSchema = z.object({
       enabled: z.boolean().default(false).description('自动蒸馏总开关（每日 04:00 / 攒够 40 条触发；每次蒸馏是一次模型调用）'),
       dailyAt: z.string().default('04:00').description('每日触发时刻（本地时区 HH:MM）'),
       everyMessages: z.number().default(40).description('增量条数兜底：owner 新消息攒够即提前蒸馏'),
+      // D101：蒸馏专用模型（空 = 跟随聊天链首）。地址/密钥仍在 DSH 设置 → 模型
+      model: z
+        .object({
+          provider: z.string().default('').description('蒸馏模型供应商（DSH 设置→模型 里已配的那些）；留空 = 跟随聊天链'),
+          model: z.string().default('').description('蒸馏模型 id；留空 = 跟随聊天链'),
+        })
+        .default({ provider: '', model: '' }),
     })
     .volatile(),
+  // D104：档内对话日志注入条数（0 = 不注入；日志始终落盘）
+  conversationWindow: z.number().default(100).volatile(),
+  // D108/D110：模型上下文最小限制（token；0 = 关闭；如 400000）
+  minContextWindow: z.number().default(0).volatile(),
   localToken: z.string().default('').volatile(),
   ttsChain: z
     .array(
@@ -168,6 +184,10 @@ export function normalizeConfig(raw: unknown): CoreConfig {
   const channelDefaults = valueOf<unknown>(cfg.channelDefaults)
   const distillRaw = valueOf<unknown>(cfg.distill)
   const distillObj = (distillRaw && typeof distillRaw === 'object' ? distillRaw : {}) as Record<string, unknown>
+  const distillModelRaw = valueOf<unknown>(distillObj.model)
+  const distillModelObj = (distillModelRaw && typeof distillModelRaw === 'object' ? distillModelRaw : {}) as Record<string, unknown>
+  const distillModelProvider = typeof distillModelObj.provider === 'string' ? distillModelObj.provider.trim() : ''
+  const distillModelId = typeof distillModelObj.model === 'string' ? distillModelObj.model.trim() : ''
   const localToken = valueOf<unknown>(cfg.localToken)
   const visionObj = (visionModelRaw && typeof visionModelRaw === 'object' ? visionModelRaw : {}) as Record<string, unknown>
   const visionProvider = typeof visionObj.provider === 'string' ? visionObj.provider.trim() : ''
@@ -211,7 +231,18 @@ export function normalizeConfig(raw: unknown): CoreConfig {
       everyMessages: Number.isFinite(Number(distillObj.everyMessages))
         ? Math.min(500, Math.max(5, Math.floor(Number(distillObj.everyMessages))))
         : 40,
+      // D101：蒸馏专用模型——provider/model 任一为空 = 未配置（跟随聊天链首）
+      ...(distillModelProvider && distillModelId ? { model: { provider: distillModelProvider, model: distillModelId } } : {}),
     },
+    conversationWindow: (() => {
+      const n = Number(valueOf<unknown>(cfg.conversationWindow))
+      return Number.isFinite(n) ? Math.min(500, Math.max(0, Math.floor(n))) : 100
+    })(),
+    // D108：0 = 关闭；上限 200 万 token（防手滑填满整块）
+    minContextWindow: (() => {
+      const n = Number(valueOf<unknown>(cfg.minContextWindow))
+      return Number.isFinite(n) ? Math.min(2_000_000, Math.max(0, Math.floor(n))) : 0
+    })(),
     localToken: typeof localToken === 'string' ? localToken : '',
     // D74：ttsChain 归并进 core config——宽容归一（环对象收 id/baseUrl/model/voice/speed/凭据）
     ttsChain: Array.isArray(valueOf<unknown>(cfg.ttsChain))

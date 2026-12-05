@@ -104,7 +104,7 @@ function confirmGuard(
 
 // ── /pet/v1/admin/slots ────────────────────────────────────────────────────
 
-const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-capability', 'delete'] as const
+const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-capability', 'set-entries', 'delete'] as const
 
 export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -116,7 +116,11 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
     case 'create': {
       const missing = need(body, 'name')
       if (missing) return { ok: false, error: missing, status: 400 }
-      const outcome = deps.slots.createSlot(str(body.name).trim(), str(body.mainCardName).trim() || undefined)
+      // D112：新建档即可指定会话文件夹（与 set-workspace-folder 同口径，≤120 字符）。
+      const folder = str(body.workspaceFolder ?? body.folder ?? '').trim()
+      if (folder.length > 120) return { ok: false, error: 'workspaceFolder 不能超过 120 字符', status: 400 }
+      const entries = Array.isArray(body.entries) ? body.entries.map((e) => String(e).trim()) : []
+      const outcome = deps.slots.createSlot(str(body.name).trim(), str(body.mainCardName).trim() || undefined, 'admin', folder, entries)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, value: outcome.value, status: outcome.ok ? undefined : 409 }
     }
     case 'rename': {
@@ -147,6 +151,21 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const outcome = deps.slots.setTtsBinding(str(body.slotId).trim(), binding)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
+    case 'set-distill-enabled': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      if (typeof body.enabled !== 'boolean') return { ok: false, error: 'enabled 需要 boolean', status: 400 }
+      const outcome = deps.slots.setDistillEnabled(str(body.slotId).trim(), body.enabled)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-workspace-folder': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const folder = String(body.folder ?? '').trim()
+      if (folder.length > 120) return { ok: false, error: 'folder 不能超过 120 字符', status: 400 }
+      const outcome = deps.slots.setWorkspaceFolder(str(body.slotId).trim(), folder)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
     case 'set-capability': {
       const missing = need(body, 'slotId') ?? need(body, 'capability')
       if (missing) return { ok: false, error: missing, status: 400 }
@@ -157,6 +176,14 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const policy = validateCapabilityPolicy(body.policy)
       if (policy === 'invalid') return { ok: false, error: 'policy 需要 {enabled, cooldownSec≥0, dailyLimit≥0}', status: 400 }
       const outcome = deps.slots.setCapability(str(body.slotId).trim(), capability, policy)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-entries': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      // 空数组 = 解绑该档全部入口，不能用 need() 判空。
+      if (!Array.isArray(body.entries)) return { ok: false, error: 'entries 需要字符串数组', status: 400 }
+      const outcome = deps.slots.setSlotEntries(str(body.slotId).trim(), body.entries.map((e) => String(e).trim()))
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
     case 'delete': {
@@ -216,7 +243,7 @@ export function handleAdminCards(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
 
 // ── /pet/v1/admin/bindings ─────────────────────────────────────────────────
 
-const BINDING_OPS = ['rebind', 'switch-card', 'temp-rebind', 'restore'] as const
+const BINDING_OPS = ['rebind', 'switch-card', 'temp-rebind', 'restore', 'unbind'] as const
 
 export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -247,6 +274,12 @@ export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminO
       const missing = need(body, 'entry')
       if (missing) return { ok: false, error: missing, status: 400 }
       const outcome = deps.slots.restoreBinding(str(body.entry).trim() as EntryId)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'unbind': {
+      const missing = need(body, 'entry')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const outcome = deps.slots.unbindEntry(str(body.entry).trim() as EntryId)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
   }

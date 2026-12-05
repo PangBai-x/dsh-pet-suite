@@ -5,9 +5,8 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { legacyFactoryData } from './fixtures.mjs'
 import {
-  CAPABILITIES,
-  FACTORY_BOUND_ENTRIES,
   checkFrequency,
   commitFrequency,
   composeToolAllowlist,
@@ -21,21 +20,17 @@ import {
 
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 
-test('factoryData: 出厂档_default + 起步卡 + 五入口绑定（D22/D24）', () => {
+test('factoryData: 出厂无预设——空档/空卡/空绑定（D112）', () => {
   const data = factoryData(T0)
-  assert.equal(Object.keys(data.slots).length, 1)
-  assert.equal(data.slots.default?.factory, true)
-  assert.equal(data.slots.default?.mainCardId, 'card-mingyue')
-  assert.deepEqual(Object.keys(data.bindings).sort(), [...FACTORY_BOUND_ENTRIES].sort())
-  assert.ok(data.cards['card-mingyue']?.personaPrompt.length > 0)
-  for (const cap of CAPABILITIES) {
-    const policy = data.slots.default.capabilities[cap]
-    assert.deepEqual(policy, { enabled: true, cooldownSec: 0, dailyLimit: 0 })
-  }
+  assert.deepEqual(data.slots, {})
+  assert.deepEqual(data.cards, {})
+  assert.deepEqual(data.bindings, {})
+  assert.deepEqual(data.sessionMap, {})
+  assert.equal(data.version, 1)
 })
 
 test('resolveEntry: 未绑定 = 不可用（D22）', () => {
-  const data = factoryData(T0)
+  const data = legacyFactoryData(T0)
   const fail = resolveEntry('qq-group:123456', data)
   assert.equal(fail.ok, false)
   assert.equal(fail.code, 'SLOT_NOT_CONFIGURED')
@@ -43,7 +38,7 @@ test('resolveEntry: 未绑定 = 不可用（D22）', () => {
 })
 
 test('resolveEntry: 正常 / 档缺失 / 卡缺失 / 临时换档', () => {
-  const data = factoryData(T0)
+  const data = legacyFactoryData(T0)
   const ok = resolveEntry('pet-ai', data)
   assert.equal(ok.ok, true)
   if (ok.ok) {
@@ -98,7 +93,7 @@ test('commitFrequency: 成功才计数，冷却起点=成功时刻（D22）', ()
 })
 
 test('composeToolAllowlist: 红线5白名单 ∩ D22 档级开关裁剪', () => {
-  const slot = factoryData(T0).slots.default
+  const slot = legacyFactoryData(T0).slots.default
   const base = composeToolAllowlist(['memory', 'attachment', 'todo'], slot)
   assert.deepEqual(base, ['attachment', 'memory', 'todo'])
   // 白名单里勾上生图工具 → 档开关开着则可见

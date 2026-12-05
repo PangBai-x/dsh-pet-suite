@@ -16,6 +16,10 @@
           - memory
           - attachment
           - todo
+        # D108/D110：模型上下文最小限制，0 = 不启用；如 400000
+        # 低于该值的模型仅在当前会话上下文已达其 80% 压缩阈值时跳过（新对话放行）
+        minContextWindow: 0
+        conversationWindow: 100
         chatChain:
           # D20 链首默认：档未绑模型时回退到这里（部署方按可用供应商改写）
           # D49：环级不再设推理等级（按通道配，见 channelDefaults）

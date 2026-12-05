@@ -6,9 +6,11 @@
  * 绝不自动建档（零运行期建档路径）。
  */
 
+import { existsSync, mkdirSync } from 'node:fs'
 import { isVisionEntry, resolveEntry, sessionMapKey, type EntryId, type ModelBinding } from './model.js'
 import type { PetStore } from './store.js'
 import type { SessionControllerLike, WorkspaceControllerLike } from './hostservices.js'
+import type { ModelPolicy } from './modelpolicy.js'
 
 export class SlotNotConfiguredError extends Error {
   readonly code = 'SLOT_NOT_CONFIGURED'
@@ -18,9 +20,29 @@ export class SlotNotConfiguredError extends Error {
   }
 }
 
-/** (入口, 档) 会话的规范标题：创建时写入 DSH 的同一串（D80）。 */
-export function sessionTitleFor(entry: EntryId, slotName: string): string {
-  return `鲸鱼娘｜${slotName}｜${entryLabel(entry)}`
+/**
+ * (入口, 档) 会话的规范标题：创建时写入 DSH 的同一串（D80）。
+ * D109 起档已有独立工作区文件夹 → 标题只留功能名，不再重复档名；
+ * 旧版第二参数保留仅为兼容调用点（忽略）。
+ */
+export function sessionTitleFor(entry: EntryId, _slotName?: string): string {
+  return `鲸鱼娘｜${entryLabel(entry)}`
+}
+
+/** D109：档文件夹名 → 单级安全片段（拒绝路径分隔/盘符/控制字符）。 */
+export function sanitizeWorkspaceFolder(raw: string): string {
+  return String(raw ?? '')
+    .trim()
+    .replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+}
+
+/** D109：工作区根路径 + 档文件夹 → 该档会话的 cwd（纯函数，测试直测）。 */
+export function slotWorkspacePath(base: string, slot: { name: string; workspaceFolder?: string }): string {
+  const root = String(base ?? '').trim().replace(/[\\/]+$/, '')
+  const folder = sanitizeWorkspaceFolder(slot.workspaceFolder || slot.name) || 'default'
+  return root ? `${root}/${folder}` : ''
 }
 
 export class SessionMapError extends Error {
@@ -32,6 +54,29 @@ export class SessionMapError extends Error {
   }
 }
 
+/**
+ * D117：在 cwd 上注册 DSH workspace，返回 workspaceId（没有 workspace 服务 / cwd 为空 = undefined）。
+ *
+ * DSH 只肯在**已存在**的目录上建 workspace（活宿主实测：`cannot create a Workspace at "…":
+ * ENOENT`）。D109 起每个档一个会话子文件夹，而新建档的文件夹在磁盘上要等到第一次建会话
+ * 才需要——此前没有任何代码去建它，结果是新建档的桌宠/QQ/直播/蒸馏会话**全部**创建失败。
+ * 现在：注册失败且目录不存在 → 建目录后重试一次；目录已存在仍失败、或建目录本身失败
+ * （无权限等）= 原样抛出，由调用方包成显式错误（红线 7）。
+ */
+export async function registerWorkspace(
+  controller: Pick<WorkspaceControllerLike, 'create'> | undefined,
+  cwd: string,
+): Promise<string | undefined> {
+  if (!cwd || !controller?.create) return undefined
+  try {
+    return (await controller.create({ path: cwd }))?.workspace?.workspaceId
+  } catch (first) {
+    if (existsSync(cwd)) throw first
+    mkdirSync(cwd, { recursive: true })
+    return (await controller.create({ path: cwd }))?.workspace?.workspaceId
+  }
+}
+
 /** 入口显示名（会话标题与 persona 头部用）。 */
 export function entryLabel(entry: EntryId): string {
   if (entry === 'pet-ai') return '桌宠·对话'
@@ -40,6 +85,7 @@ export function entryLabel(entry: EntryId): string {
   if (entry === 'pet-screen') return '桌宠·看看屏幕'
   if (entry === 'qq-private') return 'QQ 私聊'
   if (entry.startsWith('qq-group:')) return `QQ 群 ${entry.slice('qq-group:'.length)}`
+  if (entry.startsWith('qq-official-group:')) return `QQ 群 ${entry.slice('qq-official-group:'.length)}（官方）`
   if (entry.startsWith('dm:')) return `私聊 ${entry.slice('dm:'.length)}`
   if (entry.startsWith('live:')) {
     const rest = entry.slice('live:'.length)
@@ -62,6 +108,8 @@ export interface SessionMapDeps {
   modelDefault?: () => { provider: string; model: string } | undefined
   /** D83：视觉入口（pet-shot / pet-screen）的独立模型；空 = 跟随档绑定/链首。 */
   visionModel?: () => ModelBinding | undefined
+  /** D108：最小上下文门槛；低于门槛的候选跳过，按链序回退。 */
+  modelPolicy?: Pick<ModelPolicy, 'eligible'>
   /** D81：显式日志（红线 7；模型落失败不阻塞会话，但必须留痕）。 */
   log?: (level: 'info' | 'warn', message: string) => void
   now(): number
@@ -87,26 +135,33 @@ export class SessionMap {
     const currentCard = resolved.card.id
     const canonical = sessionTitleFor(entry, resolved.slot.name)
     if (existing) {
-      const title = (existing.title ?? '').trim() || canonical
+      const oldCanonical = `鲸鱼娘｜${resolved.slot.name}｜${entryLabel(entry)}`
+      // D109/D111：只迁移「我们自己的旧规范标题」，用户手改的标题一律保留。
+      // 旧标题中段可能是档名，也可能是档 id（老版本/改名前的存量数据），两种都认。
+      const oldCanonicalById = `鲸鱼娘｜${resolved.slot.id}｜${entryLabel(entry)}`
+      const legacy = canonical !== oldCanonical
+        && (existing.title === oldCanonical || existing.title === oldCanonicalById)
+      const title = legacy ? canonical : (existing.title ?? '').trim() || canonical
       if (existing.cardId !== currentCard || existing.title !== title) {
         this.store.mutate((d) => {
           d.sessionMap[key] = { ...existing, cardId: currentCard, title }
         })
+        if (legacy) await this.titleSession(existing.sessionId, entry)
       }
       // D81：老会话（D81 前创建）首次解析补一次会话级模型——否则第一轮仍是
       // 宿主部署默认路由（未配密钥 = MISSING_CREDENTIAL，用户看到「发送失败」）。
-      if (existing.modelApplied !== true) await this.ensureModel(existing.sessionId, resolved.slot, entry)
+      if (existing.modelApplied !== true) await this.ensureModel(existing.sessionId, resolved.slot.id, resolved.slot, entry)
       return { sessionId: existing.sessionId, created: false, title }
     }
-    const sessionId = await this.createSession()
+    const sessionId = await this.createSession(resolved.slot)
     this.store.mutate((d) => {
       d.sessionMap[key] = { sessionId, createdAt: this.deps.now(), cardId: currentCard, title: canonical }
     })
     // 新会话打标题（失败不影响映射；自动标题可能稍后覆盖，属宿主行为）
-    await this.titleSession(sessionId, entry, resolved.slot.name)
+    await this.titleSession(sessionId, entry)
     // D81：会话级模型在第一条 prompt 之前落好（档绑定 > 链首默认）。
     // D83：视觉入口优先用 core config 的 visionModel。
-    await this.ensureModel(sessionId, resolved.slot, entry)
+    await this.ensureModel(sessionId, resolved.slot.id, resolved.slot, entry)
     return { sessionId, created: true, title: canonical }
   }
 
@@ -123,11 +178,17 @@ export class SessionMap {
    *  D83：视觉入口（pet-shot / pet-screen）优先落设置页的视觉模型，其余不变。 */
   private async ensureModel(
     sessionId: string,
+    slotId: string,
     slot: { chatModel?: ModelBinding },
     entry: EntryId,
   ): Promise<void> {
     const vision = isVisionEntry(entry) ? this.deps.visionModel?.() : undefined
-    const target = vision ?? slot.chatModel ?? this.deps.modelDefault?.()
+    const candidates = [vision, slot.chatModel, this.deps.modelDefault?.()].filter(
+      (c): c is ModelBinding | { provider: string; model: string } => Boolean(c && c.provider && c.model),
+    )
+    const target = this.deps.modelPolicy
+      ? await this.deps.modelPolicy.eligible(candidates, { slotId, sessionId })
+      : candidates[0]
     if (!target) return
     const selectModel = this.deps.sessionController.selectModel
     if (typeof selectModel !== 'function') {
@@ -180,16 +241,17 @@ export class SessionMap {
     return undefined
   }
 
-  private async createSession(): Promise<string> {
+  private async createSession(slot: { name: string; workspaceFolder?: string }): Promise<string> {
     const { sessionController, workspaceController } = this.deps
-    const cwd = this.deps.workspacePath().trim()
+    // D109：每档一个子文件夹（根路径仍由必备配置 workspacePath 指定）。
+    const cwd = slotWorkspacePath(this.deps.workspacePath(), slot)
     let workspaceId: string | undefined
     // duet 实测注记：当前 DSH 只对"已注册 workspace 拥有的会话"启用空白会话编辑器；
-    // cwd 直建会产生孤儿会话。配置了 workspacePath 就先确保 workspace 注册。
-    if (cwd && workspaceController?.create) {
+    // cwd 直建会产生孤儿会话。配置了 workspacePath 就先确保 workspace 注册
+    //（D117：档文件夹不存在时先建目录再重试）。
+    if (cwd) {
       try {
-        const result = await workspaceController.create({ path: cwd })
-        workspaceId = result.workspace?.workspaceId
+        workspaceId = await registerWorkspace(workspaceController, cwd)
       } catch (error) {
         throw new SessionMapError(
           'WORKSPACE_RESOLUTION_FAILED',
@@ -218,12 +280,12 @@ export class SessionMap {
     return sessionId
   }
 
-  /** 给 (入口, 档) 会话打标题：鲸鱼娘｜<档名>｜<入口名>（幂等，仅在新建时调用）。 */
-  async titleSession(sessionId: string, entry: EntryId, slotName: string): Promise<void> {
+  /** 给 (入口, 档) 会话打标题：D109 起 `鲸鱼娘｜<入口名>`（档已由文件夹区分）。 */
+  async titleSession(sessionId: string, entry: EntryId): Promise<void> {
     try {
       await this.deps.sessionController.rename({
         sessionId,
-        title: sessionTitleFor(entry, slotName),
+        title: sessionTitleFor(entry),
       })
     } catch {
       /* 标题失败不影响功能（红线 7：非致命路径不静默吞 —— 记日志由调用方处理） */

@@ -26,6 +26,7 @@ import {
   parsePackets,
   resetWbiCache,
   resolveRoomId,
+  resolveRoomInfo,
   signWbiQuery,
 } from '../package/dist/bilibili.js'
 
@@ -599,4 +600,64 @@ test('D76 接力：normalizeDanmuInfoData 双形（host_list/hosts）+ 缺 token
   assert.throws(() => normalizeDanmuInfoData(null), /未返回 token/)
   assert.throws(() => normalizeDanmuInfoData({ token: '', host_list: [] }), /未返回 token/)
   assert.throws(() => normalizeDanmuInfoData({ token: 't', host_list: [{ host: 1 }] }), /未返回可用 host/)
+})
+
+/* ── D107 未开播守候：不建 ws / 不走断线退避 / 开播后自动接上 ─────────────── */
+
+test('D107：live_status=0 不建 ws 不打 getDanmuInfo；低频复查到开播才连', async () => {
+  resetWbiCache()
+  FakeBiliWs.instances = []
+  let live = false
+  let danmuCalls = 0
+  const logs = []
+  const fetchImpl = async (url) => {
+    if (url.includes('room_init')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { room_id: 987654, live_status: live ? 1 : 0 } }) }
+    }
+    if (url.includes('web-interface/nav')) {
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { wbi_img: { img_url: 'https://x/ak.png', sub_url: 'https://x/sk.png' } } }) }
+    }
+    if (url.includes('getDanmuInfo')) {
+      danmuCalls += 1
+      return { ok: true, status: 200, json: async () => ({ code: 0, data: { token: 'tk', host_list: [{ host: 'a.b', wss_port: 443 }] } }) }
+    }
+    return { ok: false, status: 404, json: async () => ({}) }
+  }
+  const client = new BiliDanmakuClient({
+    roomId: 123, onEvent: () => {}, log: (m) => logs.push(m), fetchImpl,
+    WebSocketImpl: FakeBiliWs, offlinePollMs: 20, heartbeatMs: 600_000,
+  })
+  client.start()
+  for (let i = 0; i < 20 && client.offlinePolls === 0; i++) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(client.state, 'idle', '未开播 = idle 守候态')
+  assert.equal(FakeBiliWs.instances.length, 0, '未开播不建 ws')
+  assert.equal(danmuCalls, 0, '未开播不请求 getDanmuInfo（不撞 -352 风控）')
+  assert.equal(client.reconnects, 0, '未开播不算断线重连')
+  assert.ok(client.offlinePolls >= 1, '低频复查在跑')
+  assert.ok(client.nextRetryAt > 0, '下一次复查时间可见')
+  assert.ok(logs.some((m) => m.includes('未开播')), '守候原因显式留痕（红线 7）')
+
+  live = true
+  for (let i = 0; i < 50 && FakeBiliWs.instances.length === 0; i++) await new Promise((r) => setTimeout(r, 5))
+  assert.equal(FakeBiliWs.instances.length, 1, '开播后下一轮复查自动建 ws')
+  assert.equal(danmuCalls, 1, '开播后才取 danmuInfo')
+  assert.equal(client.reconnects, 0, '复查不算重连')
+  const ws = FakeBiliWs.instances[0]
+  ws.open()
+  ws.recv(authReply())
+  assert.equal(client.state, 'connected')
+  assert.equal(client.nextRetryAt, 0)
+  client.stop()
+})
+
+test('D107：live_status 缺省视为开播（老接口/测试假件兼容）', async () => {
+  const room = await resolveRoomInfo(123, { fetchImpl: fakeFetch([['room_init', { code: 0, data: { room_id: 987654 } }]]) })
+  assert.deepEqual(room, { roomId: 987654, live: true })
+})
+
+test('D107：live_status=2（轮播中）视为开播，避免把有弹幕的场次当未开播', async () => {
+  const room = await resolveRoomInfo(123, {
+    fetchImpl: fakeFetch([['room_init', { code: 0, data: { room_id: 987654, live_status: 2 } }]]),
+  })
+  assert.deepEqual(room, { roomId: 987654, live: true })
 })

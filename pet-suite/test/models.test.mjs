@@ -83,3 +83,24 @@ test('normalizeConfig：chatChain 忽略存量 reasoningEffort（D49 不迁移�
     { provider: 'p2', model: 'm2' },
   ])
 })
+
+test('normalizeConfig：D101 蒸馏专用模型（provider/model 任一为空 = 未配置，跟随链首）', () => {
+  const configured = normalizeConfig({ distill: { model: { provider: 'milionseek', model: 'deepseek-v4.1-flash-free' } } })
+  assert.deepEqual(configured.distill.model, { provider: 'milionseek', model: 'deepseek-v4.1-flash-free' })
+  // 半配置 / volatile 引用解包后为空 = 不产出 model 字段 → selectModel 回退 chatChain[0]
+  const empty = normalizeConfig({ distill: { model: { provider: 'milionseek', model: '' } } })
+  assert.equal(empty.distill.model, undefined)
+  const volatile = normalizeConfig({ distill: { model: { get: () => ({ provider: 'p', model: 'm' }) } } })
+  assert.deepEqual(volatile.distill.model, { provider: 'p', model: 'm' })
+  const absent = normalizeConfig({})
+  assert.equal(absent.distill.model, undefined)
+})
+
+test('normalizeConfig：D108 最小上下文门槛（0/合法/越界钳制）', () => {
+  assert.equal(normalizeConfig({}).minContextWindow, 0, '出厂关闭')
+  assert.equal(normalizeConfig({ minContextWindow: 400000 }).minContextWindow, 400000)
+  assert.equal(normalizeConfig({ minContextWindow: -5 }).minContextWindow, 0)
+  assert.equal(normalizeConfig({ minContextWindow: 3_000_000 }).minContextWindow, 2_000_000)
+  const volatile = normalizeConfig({ minContextWindow: { get: () => 198000 } })
+  assert.equal(volatile.minContextWindow, 198000, 'volatile 引用解包')
+})

@@ -70,6 +70,9 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
   const senderIdRaw = author.id ?? author.user_openid ?? author.member_openid
   const senderId = senderIdRaw !== undefined && senderIdRaw !== null ? String(senderIdRaw) : null
   if (!senderId) return null
+  // D116：显示名只是附注（官方事件常不带 username），身份一律看 openid。
+  const senderName = typeof author.username === 'string' ? author.username.trim() : ''
+  const nameField = senderName ? { senderName } : {}
   const content = String(payload.content ?? '').trim()
   if (t === 'GROUP_AT_MESSAGE_CREATE') {
     const groupId = typeof payload.group_openid === 'string' && payload.group_openid ? payload.group_openid : null
@@ -82,6 +85,7 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
       messageId,
       selfId: null,
       senderId,
+      ...nameField,
       groupId,
       text: stripAtMentions(content),
       // 平台只推「@ 机器人」的群消息（§12.1 能力边界）——群事件恒 atMe=true。
@@ -98,6 +102,7 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
       messageId,
       selfId: null,
       senderId,
+      ...nameField,
       groupId: null,
       text: content,
       atMe: false,

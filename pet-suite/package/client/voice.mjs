@@ -24,6 +24,9 @@ window.__ModuleLoader__.load({
     const MAX_SECONDS = 60
     const MAX_BYTES = 8 * 1024 * 1024
 
+    /** D113：入口中文名来自总览 entryLabels（与会话标题同源）；老后端未下发时退回原值。 */
+    const entryName = (entry, labels) => (labels && labels[entry]) || String(entry)
+
     /** 录音：MediaRecorder 采集 → decodeAudioData → OfflineAudioContext 重采样 16k。 */
     function createRecorder() {
       let stream
@@ -764,7 +767,7 @@ window.__ModuleLoader__.load({
       //（text / voice / text+voice，语音失败自动降级补文本，红线 7）、
       // ffmpeg 路径（语音输出转码）、未绑档提示开关。
       const QQ_STATUS_POLL_MS = 10_000
-      const QQ_STATE_LABELS = { connected: '已连接', connecting: '连接中…', disconnected: '未连接', error: '出错' }
+      const QQ_STATE_LABELS = { connected: '已连接', connecting: '连接中…', disconnected: '未连接', error: '出错', idle: '未开播守候' }
       const OUTPUT_MODES = [
         { id: 'text', label: '文本回复', disabled: false },
         { id: 'voice', label: '纯语音（语音失败自动补发文本）', disabled: false },
@@ -893,7 +896,7 @@ window.__ModuleLoader__.load({
               `最近 openid：—（收到第一条私聊/群消息后出现在这里；被动回复在途 ${official.pendingReplies ?? 0} 条）`))
       }
 
-      function QqConfigPage({ view, form }) {
+      function QqConfigPage({ view, form, overview, reloadOverview }) {
         const snapshot = form?.state
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
@@ -1020,6 +1023,11 @@ window.__ModuleLoader__.load({
             + '回复可合成语音（TTS 随 core 常驻，配置「聊天配置 → 语音合成」供应商链即可，ffmpeg 用于 silk 转码）——'
             + '任何语音失败都会自动降级补发文本，绝不静默（红线 7）。'),
           h(QqStatusCard, { data: qqStatusData, error: qqStatusError }),
+          h(EntryBindingSection, {
+            title: '入口绑定（QQ 私聊 / 群聊）',
+            entries: ['qq-private', ...(overview?.knownEntries ?? []).filter((e) => e.startsWith('qq-group:') || e.startsWith('qq-official-group:') || e.startsWith('dm:'))],
+            overview, reloadOverview, allowCustomGroup: true,
+          }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.onebot.enabled, disabled: !writable, onChange: (e) => patchOnebot({ enabled: e.target.checked }) }),
@@ -1136,6 +1144,7 @@ window.__ModuleLoader__.load({
         return {
           enabled: v.enabled === true,
           roomId: typeof v.roomId === 'string' ? v.roomId : '',
+          offlinePollSec: num(v.offlinePollSec, 60),
           ownerUid: num(v.ownerUid, 0),
           thanksGift: v.thanksGift !== false,
           thanksGuard: v.thanksGuard !== false,
@@ -1146,6 +1155,7 @@ window.__ModuleLoader__.load({
           maxReplyChars: num(v.maxReplyChars, 50),
           sensitiveWords: words,
           danmakuWindow: num(v.danmakuWindow, 10),
+          giftWindow: num(v.giftWindow, 10),
           bubbleMerge: v.bubbleMerge !== false,
           bubbleMergeWindowMs: num(v.bubbleMergeWindowMs, 2000),
           bubbleAccents: {
@@ -1223,6 +1233,7 @@ window.__ModuleLoader__.load({
           ? '#2e9e5b'
           : conn.state === 'error' ? 'var(--destructive, #d9534f)' : 'inherit'
         const windowLines = Array.isArray(data.window) ? data.window : []
+        const giftLines = Array.isArray(data.giftWindowPreview) ? data.giftWindowPreview : []
         const replies = Array.isArray(data.recentReplies) ? data.recentReplies : []
         return h('div', {
           style: {
@@ -1230,6 +1241,11 @@ window.__ModuleLoader__.load({
             display: 'flex', flexDirection: 'column', gap: 6,
           },
         },
+        conn.state === 'idle'
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.75 } },
+            `未开播：不建弹幕连接、不走风控守候，每 ${data.offlinePollSec || 60}s 复查一次开播状态（D107）。` +
+            `下次复查 ${conn.nextRetryAt ? new Date(conn.nextRetryAt).toLocaleTimeString() : '—'}。`)
+          : null,
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
           h('strong', { style: { fontSize: 13 } }, 'B 站弹幕连接'),
           h('span', { style: { fontSize: 12.5, color: stateColor, fontWeight: 600 } },
@@ -1257,6 +1273,10 @@ window.__ModuleLoader__.load({
         windowLines.length > 0
           ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
             `弹幕窗口（注入 ${windowLines.length} 条）：\n${windowLines.slice(-5).join('\n')}`)
+          : null,
+        giftLines.length > 0
+          ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
+            `礼物窗口（注入 ${giftLines.length} 条）：\n${giftLines.slice(-5).join('\n')}`)
           : null,
         replies.length > 0
           ? h('div', { style: { fontSize: 11.5, opacity: 0.7, whiteSpace: 'pre-wrap', wordBreak: 'break-all' } },
@@ -1309,7 +1329,7 @@ window.__ModuleLoader__.load({
         copied ? h('p', { role: 'status', style: { margin: 0, fontSize: 11.5, opacity: 0.8 } }, copied) : null)
       }
 
-      function LiveConfigPage({ view, form }) {
+      function LiveConfigPage({ view, form, overview, reloadOverview }) {
         const snapshot = form?.state
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
@@ -1343,6 +1363,7 @@ window.__ModuleLoader__.load({
             const ops = [
               { op: 'set', path: ['enabled'], value: base.enabled === true && roomId !== '' },
               { op: 'set', path: ['roomId'], value: roomId },
+              { op: 'set', path: ['offlinePollSec'], value: clampNum(base.offlinePollSec, 60, 10, 3600) },
               { op: 'set', path: ['ownerUid'], value: clampNum(base.ownerUid, 0, 0, 9007199254740991) },
               { op: 'set', path: ['thanksGift'], value: base.thanksGift !== false },
               { op: 'set', path: ['thanksGuard'], value: base.thanksGuard !== false },
@@ -1353,6 +1374,7 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['maxReplyChars'], value: clampNum(base.maxReplyChars, 50, 10, 500) },
               { op: 'set', path: ['sensitiveWords'], value: words },
               { op: 'set', path: ['danmakuWindow'], value: clampNum(base.danmakuWindow, 10, 0, 50) },
+              { op: 'set', path: ['giftWindow'], value: clampNum(base.giftWindow, 10, 0, 50) },
               { op: 'set', path: ['bubbleMerge'], value: base.bubbleMerge !== false },
               { op: 'set', path: ['bubbleMergeWindowMs'], value: clampNum(base.bubbleMergeWindowMs, 2000, 0, 10000) },
               { op: 'set', path: ['bubbleAccents'], value: {
@@ -1385,9 +1407,17 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
             '插件以匿名身份连 B 站弹幕 ws（社区通用协议）。弹幕进「直播·弹幕」窗（抽样 + 冷却 + 敏感词节流），'
             + '主人 UID 的弹幕进「直播·主人」窗（绕节流），礼物/上舰/关注进「直播·互动」窗（谢礼文案由 LLM 生成）。'
-            + '三窗出厂不绑档（D22 零自动建档）——到「档与入口」给 live 入口绑档后才会生成。'
+            + '三窗出厂不绑档（D22 零自动建档）——在下面直接给 live 入口绑档后才会生成。'
             + '桌宠离线时暂停全部生成（桌宠是唯一投递面）；回复直接落会话，桌宠半负责气泡/朗读。'),
           h(LiveStatusCard),
+          h(EntryBindingSection, {
+            title: '入口绑定（直播礼物 / 主人 / 弹幕）',
+            entries: [...new Set([
+              ...(overview?.knownEntries ?? []).filter((e) => e.startsWith('live:')),
+              ...(String(base.roomId || '').trim() ? ['p0', 'p1', 'p2'].map((p) => `live:${String(base.roomId).trim()}:${p}`) : []),
+            ])],
+            overview, reloadOverview,
+          }),
           h(LiveBridgeCard, { roomId: base.roomId }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
@@ -1395,11 +1425,13 @@ window.__ModuleLoader__.load({
               '启用 B 站弹幕接入（需填房间号）'),
             field('房间号（短号或真实号）', textInput(base.roomId, (v) => patch({ roomId: v }), { placeholder: '如 21452505', disabled: !writable })),
             h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
+              numberField('未开播复查间隔（秒）', base.offlinePollSec, (v) => patch({ offlinePollSec: v }), { min: 10, max: 3600 }),
               numberField('主人 B 站 UID（0 = 未配）', base.ownerUid, (v) => patch({ ownerUid: v }), { min: 0 }),
               numberField('弹幕抽样率（0~1）', base.sampleRate, (v) => patch({ sampleRate: v }), { min: 0, max: 1, step: 0.05 }),
               numberField('同用户冷却（秒）', base.userCooldownSec, (v) => patch({ userCooldownSec: v }), { min: 0, max: 3600 }),
               numberField('回复单条上限（字）', base.maxReplyChars, (v) => patch({ maxReplyChars: v }), { min: 10, max: 500 }),
-              numberField('弹幕窗口条数（注入）', base.danmakuWindow, (v) => patch({ danmakuWindow: v }), { min: 0, max: 50 }))),
+              numberField('弹幕窗口条数（注入）', base.danmakuWindow, (v) => patch({ danmakuWindow: v }), { min: 0, max: 50 }),
+              numberField('礼物窗口条数（注入）', base.giftWindow, (v) => patch({ giftWindow: v }), { min: 0, max: 50 }))),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.thanksGift, disabled: !writable, onChange: (e) => patch({ thanksGift: e.target.checked }) }),
@@ -1483,7 +1515,71 @@ window.__ModuleLoader__.load({
         return h('select', {
           style: inputStyle, value, disabled,
           onChange: (event) => onChange(event.target.value),
-        }, options.map((o) => h('option', { key: o, value: o, style: optionStyle }, o)))
+        }, options.map((o) => {
+          // D113：选项可为 { value, label }——入口/档/卡在界面上一律显示中文名。
+          const option = typeof o === 'string' ? { value: o, label: o } : o
+          return h('option', { key: option.value, value: option.value, style: optionStyle }, option.label ?? option.value)
+        }))
+      }
+
+      /**
+       * D114：入口→档绑定放在各自的功能区（桌宠连接 / 聊天软件 · QQ / 直播 · BiliBili）。
+       * 每行一个中文入口名 + 档下拉；「（未绑定）」= 显式解绑（D22 静默丢弃，零自动建档）。
+       */
+      function EntryBindingSection({ title, entries, overview, reloadOverview, allowCustomGroup }) {
+        const [status, setStatus] = useState('')
+        const [customGroup, setCustomGroup] = useState('')
+        const [extra, setExtra] = useState([])
+        const slots = overview?.slots ?? []
+        const labels = overview?.entryLabels ?? {}
+        const bindings = overview?.bindings ?? {}
+        const all = [...new Set([...(entries || []), ...extra])]
+        const labelOf = (entry) => {
+          if (labels[entry]) return labels[entry]
+          if (entry.startsWith('qq-group:')) return `QQ 群 ${entry.slice('qq-group:'.length)}`
+          if (entry.startsWith('qq-official-group:')) return `QQ 群 ${entry.slice('qq-official-group:'.length)}（官方）`
+          if (entry.startsWith('live:')) {
+            const [room, phase] = entry.slice('live:'.length).split(':')
+            const name = { p0: '礼物', p1: '主人', p2: '弹幕' }[phase] || phase
+            return `直播 ${room}${name ? `·${name}` : ''}`
+          }
+          return entry
+        }
+        const apply = async (body) => {
+          setStatus('执行中…')
+          try {
+            const { data } = await postAdmin(BINDINGS_ADMIN_API, body)
+            setStatus(data.ok ? (data.note || '已更新') : `失败：${data.error || '未知错误'}`)
+            if (data.ok) reloadOverview?.()
+          } catch (error) {
+            setStatus(`失败：${error?.message || '网络错误'}`)
+          }
+        }
+        const addGroup = () => {
+          const id = String(customGroup || '').trim().replace(/^qq-group:/, '')
+          if (!id) return
+          const entry = `qq-group:${id}`
+          if (!all.includes(entry)) setExtra([...extra, entry])
+          setCustomGroup('')
+        }
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
+          h('span', { style: labelStyle }, title),
+          h('span', { style: { fontSize: 11.5, opacity: 0.65 } }, '选档即绑定；未绑的入口按 D22 静默丢弃，不会自动建档。'),
+          ...all.map((entry) => {
+            const bound = bindings[entry]?.slotId || '（未绑定）'
+            return h('div', { key: entry, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+              h('span', { style: { fontSize: 12, flex: '1 1 130px' } }, labelOf(entry)),
+              field('所属档', selectInput(bound, ['（未绑定）', ...slots.map((s) => ({ value: s.id, label: s.name }))], (v) => {
+                if (v === bound) return
+                void apply(v === '（未绑定）' ? { op: 'unbind', entry } : { op: 'rebind', entry, slotName: v })
+              })))
+          }),
+          allowCustomGroup
+            ? h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+              field('新群号（QQ 群）', textInput(customGroup, setCustomGroup, { placeholder: '如 123456' })),
+              h('button', { type: 'button', style: buttonStyle, onClick: addGroup }, '＋ 添加群入口'))
+            : null,
+          status ? h('span', { style: { fontSize: 11.5, opacity: 0.8 } }, status) : null)
       }
 
       // 红线 7：这一段出任何异常都要在页面上显式可见 —— 否则宿主插槽边界
@@ -1511,6 +1607,8 @@ window.__ModuleLoader__.load({
           workspacePath: value.workspacePath || '',
           agentPreset: value.agentPreset || '',
           toolWhitelist: Array.isArray(value.toolWhitelist) ? value.toolWhitelist.join(', ') : '',
+          conversationWindow: Number.isFinite(value.conversationWindow) ? value.conversationWindow : 100,
+          minContextWindow: Number.isFinite(value.minContextWindow) ? value.minContextWindow : 0,
           localToken: value.localToken || '',
         }
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
@@ -1522,6 +1620,8 @@ window.__ModuleLoader__.load({
               { op: 'set', path: ['workspacePath'], value: String(base.workspacePath || '').trim() },
               { op: 'set', path: ['agentPreset'], value: String(base.agentPreset || '').trim() },
               { op: 'set', path: ['toolWhitelist'], value: String(base.toolWhitelist || '').split(',').map((s) => s.trim()).filter(Boolean) },
+              { op: 'set', path: ['conversationWindow'], value: Math.max(0, Math.min(500, Math.floor(Number(base.conversationWindow) || 0))) },
+              { op: 'set', path: ['minContextWindow'], value: Math.max(0, Math.min(2000000, Math.floor(Number(base.minContextWindow) || 0))) },
               { op: 'set', path: ['localToken'], value: String(base.localToken || '').trim() },
             ]
             const ok = await mutate(ops, snapshot?.revision)
@@ -1539,6 +1639,14 @@ window.__ModuleLoader__.load({
               textInput(base.agentPreset, (v) => patch({ agentPreset: v }), { placeholder: 'pet-chat', disabled: !writable })))),
           field('工具白名单（逗号分隔；出厂 memory, attachment, todo）',
             textInput(base.toolWhitelist, (v) => patch({ toolWhitelist: v }), { placeholder: 'memory, attachment, todo', disabled: !writable })),
+          field('档内对话注入条数（最近 N 条；0 = 不注入，日志仍落盘可查）',
+            textInput(String(base.conversationWindow), (v) => patch({ conversationWindow: v }), { placeholder: '100', disabled: !writable })),
+          field('模型上下文最小限制（token；0 = 不限制，如 400000）',
+            textInput(String(base.minContextWindow), (v) => patch({ minContextWindow: v }), { placeholder: '0', disabled: !writable })),
+          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7 } },
+            '判断当前模型是否能用：窗口 ≥ 该值直接可用；低于该值但当前会话上下文还没到「窗口×80%」压缩阈值也可用（新对话一律放行）。' +
+            '只有当前上下文已达压缩阈值才按聊天链顺序跳到下一个模型。容量以 DSH 配置的 contextWindow 为准，' +
+            '当前上下文按本档对话日志粗估；元数据缺失/查询失败的模型无法判定，按原选择调用并留痕。'),
           field('管理级 token（空 = 同机开放；组网/公网必配）',
             textInput(base.localToken, (v) => patch({ localToken: v }), { password: true, placeholder: '与桌宠/QQ 客户端连接口令一致', disabled: !writable })),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
@@ -1558,17 +1666,45 @@ window.__ModuleLoader__.load({
         const writable = Boolean(snapshot?.writable)
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
+        const [catalog, setCatalog] = useState({ status: 'loading' })
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/models')
+            .then(async (res) => {
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) setCatalog({ status: 'error', message: body?.error?.message || `HTTP ${res.status}` })
+              else setCatalog({ status: 'ready', providers: Array.isArray(body?.providers) ? body.providers : [] })
+            })
+            .catch((error) => { if (alive) setCatalog({ status: 'error', message: error?.message || '网络错误' }) })
+          return () => { alive = false }
+        }, [])
         const distillValue = value.distill && typeof value.distill === 'object' ? value.distill : {}
+        const modelValue = distillValue.model && typeof distillValue.model === 'object' ? distillValue.model : {}
         const base = draft ?? {
           enabled: distillValue.enabled === true,
           dailyAt: String(distillValue.dailyAt || '04:00'),
           everyMessages: String(distillValue.everyMessages ?? 40),
+          model: { provider: String(modelValue.provider || ''), model: String(modelValue.model || '') },
         }
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const providers = catalog.providers || []
+        const providerOf = (id) => providers.find((item) => item.id === id)
+        const known = new Set(providers.map((provider) => provider.id))
+        const dm = base.model || { provider: '', model: '' }
+        const dmProviderInfo = providerOf(dm.provider)
+        const dmModels = dmProviderInfo?.models || []
+        const dmModelKnown = dmModels.some((model) => model.id === dm.model)
+        const dmUnknown = Boolean(dm.provider) && providers.length > 0 && !dmProviderInfo
         const save = async () => {
           if (!writable) return
+          if (dmUnknown) { setStatus('保存失败：蒸馏供应商不在 DSH 目录里'); return }
           setStatus('保存中…')
           try {
+            // 目录可用时剔除不在目录里的供应商/模型（与聊天模型同口径，界面已显式标出）
+            const prov = String(dm.provider || '').trim()
+            const mid = String(dm.model || '').trim()
+            const cleanModel = prov && mid && (providers.length === 0 || known.has(prov)) ? { provider: prov, model: mid } : { provider: '', model: '' }
             const ops = [
               {
                 op: 'set',
@@ -1577,6 +1713,7 @@ window.__ModuleLoader__.load({
                   enabled: base.enabled === true,
                   dailyAt: /^\d{1,2}:\d{2}$/.test(String(base.dailyAt || '').trim()) ? String(base.dailyAt).trim() : '04:00',
                   everyMessages: Math.max(5, Math.min(500, Math.floor(Number(base.everyMessages) || 40))),
+                  model: cleanModel,
                 },
               },
             ]
@@ -1589,15 +1726,57 @@ window.__ModuleLoader__.load({
         }
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
-            '蒸馏 = LLM 把该档（桌宠 + QQ 私聊）的新对话提炼成 L2 日摘要（≤300 字）与 L3 长期事实，写入记忆后每轮自动注入【记忆】段。群聊/直播/陌生人私聊的消息永不进蒸馏（红线 3）。'),
+            '蒸馏 = LLM 把勾选了「启用蒸馏」的档的新对话提炼成 L2 日摘要（≤300 字）与 L3 长期事实，写入记忆后每轮自动注入【记忆】段。别人的话（群成员 / 观众 / 私聊对方）只记成带身份 ID 的「关于别人」记录，绝不记成主人的事（红线 3）；哪些档参与蒸馏在「档与入口」里逐档勾选。'),
           h('div', { style: { display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' } },
             h('label', { style: { ...fieldStyle, flexDirection: 'row', alignItems: 'center', gap: 8 } },
               h('input', { type: 'checkbox', checked: base.enabled, disabled: !writable, onChange: (e) => patch({ enabled: e.target.checked }) }),
-              h('span', { style: { ...labelStyle, margin: 0 } }, '自动蒸馏（每日定时 / 攒够条数）')),
+              h('span', { style: { ...labelStyle, margin: 0 } }, '自动蒸馏（每日定时 / 攒够条数，只作用于已启用蒸馏的档）')),
             field('每日触发时刻（HH:MM）', textInput(base.dailyAt, (v) => patch({ dailyAt: v }), { placeholder: '04:00', disabled: !writable })),
             field('攒够条数（提前触发）', textInput(base.everyMessages, (v) => patch({ everyMessages: v }), { placeholder: '40', disabled: !writable }))),
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px solid var(--border, rgba(127,127,127,.2))', paddingTop: 10 } },
+            h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
+              h('strong', { style: { fontSize: 13 } }, '蒸馏模型（D101）'),
+              h('span', { style: { flex: 1 } }),
+              h('button', {
+                type: 'button', style: buttonStyle,
+                disabled: !writable || (!dm.provider && !dm.model),
+                onClick: () => patch({ model: { provider: '', model: '' } }),
+                title: '清空后蒸馏跟随聊天链首',
+              }, '清空（跟随聊天链）')),
+            h('label', { style: fieldStyle },
+              h('span', { style: labelStyle }, '供应商'),
+              providers.length > 0
+                ? h('select', {
+                  style: inputStyle, value: dm.provider, disabled: !writable,
+                  onChange: (event) => { patch({ model: { provider: event.target.value, model: '' } }) },
+                }, [
+                  h('option', { key: '__empty', value: '', style: optionStyle }, '（跟随聊天链）'),
+                  ...(dmProviderInfo || !dm.provider ? [] : [h('option', { key: '__current', value: dm.provider, style: optionStyle }, `${dm.provider}（不在 DSH 目录里）`)]),
+                  ...providers.map((provider) => h('option', { key: provider.id, value: provider.id, style: optionStyle },
+                    provider.name && provider.name !== provider.id ? `${provider.name}（${provider.id}）` : provider.id)),
+                ])
+                : textInput(dm.provider, (v) => patch({ model: { ...dm, provider: v } }), { placeholder: 'provider（目录不可用可手填）', disabled: !writable })),
+            h('label', { style: fieldStyle },
+              h('span', { style: labelStyle }, '模型'),
+              dmModels.length > 0
+                ? h('select', {
+                  style: inputStyle, value: dm.model, disabled: !writable,
+                  onChange: (event) => { patch({ model: { ...dm, model: event.target.value } }) },
+                }, [
+                  h('option', { key: '__empty', value: '', style: optionStyle }, '（跟随聊天链）'),
+                  ...(dmModelKnown || !dm.model ? [] : [h('option', { key: '__current', value: dm.model, style: optionStyle }, `${dm.model}（不在目录里）`)]),
+                  ...dmModels.map((model) => h('option', { key: model.id, value: model.id, style: optionStyle },
+                    model.name && model.name !== model.id ? `${model.name}（${model.id}）` : model.id)),
+                ])
+                : textInput(dm.model, (v) => patch({ model: { ...dm, model: v } }), { placeholder: '模型 id', disabled: !writable })),
+            dmUnknown
+              ? h('span', { style: { fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `供应商「${dm.provider}」不在 DSH 目录里，保存时会被清空。`)
+              : h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+                dm.provider && dm.model
+                  ? '蒸馏固定用这个模型（地址/密钥在 DSH 设置→模型）；给蒸馏单独配一个便宜/大上下文的模型可省钱。'
+                  : '当前跟随聊天链首。蒸馏每次喂入一天对话（≤200 行），400k 上下文的模型足够；单配模型的价值主要是省钱/换快模型。')),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
-            '自动触发只处理今天之前的对话（「次日凌晨补昨日」口径）；手动 /pet 记忆 提炼 会连今天的一起提炼，且不受上面的开关限制。蒸馏失败会显式留痕（/pet 记忆 状态 可见），不会静默。'),
+            '自动触发只处理今天之前的对话（「次日凌晨补昨日」口径）；手动 /pet 记忆 提炼 会连今天的一起提炼，且只对已启用蒸馏的档生效。蒸馏失败会显式留痕（/pet 记忆 状态 可见），不会静默。对话上下文与自动压缩遵循 DSH 模型设置里的 contextWindow（当前 400k）。'),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
             h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存蒸馏设置'),
             status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
@@ -1949,10 +2128,11 @@ window.__ModuleLoader__.load({
           h('button', { type: 'button', style: buttonStyle, onClick: onClose }, '取消')))
       }
 
-      /** 单档编辑卡。所有变更按段保存（保存基本信息 / 模型绑定 / TTS 绑定 / 能力开关）；入口绑定即时生效。 */
-      function SlotCard({ slot, cards, channels, catalog, slots, setStatus, reload, openConfirm }) {
+      /** 单档编辑卡。所有变更按段保存（保存基本信息 / 模型绑定 / TTS 绑定 / 能力开关）；入口绑定在各自功能区。 */
+      function SlotCard({ slot, cards, channels, catalog, slots, entryLabels, setStatus, reload, openConfirm }) {
         const [open, setOpen] = useState(false)
         const [nameDraft, setNameDraft] = useState(slot.name)
+        const [folderDraft, setFolderDraft] = useState(slot.workspaceFolder || '')
         const [mainCardDraft, setMainCardDraft] = useState(slot.mainCardId || '')
         const [chatDraft, setChatDraft] = useState(slot.chatModel
           ? { provider: slot.chatModel.provider, model: slot.chatModel.model, reasoningEffort: slot.chatModel.reasoningEffort || 'default' }
@@ -1960,6 +2140,8 @@ window.__ModuleLoader__.load({
         const [ttsDraft, setTtsDraft] = useState(slot.ttsBinding
           ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
           : null)
+        // D115：蒸馏开关本地乐观态——勾选立即生效，避免异步 reload 期间受控 checkbox 回弹。
+        const [distillOn, setDistillOn] = useState(slot.distillEnabled === true || slot.distillGroups === true)
         const [capsDraft, setCapsDraft] = useState(() => {
           const caps = slot.capabilities || {}
           const out = {}
@@ -1969,6 +2151,27 @@ window.__ModuleLoader__.load({
           }
           return out
         })
+
+        // D110：SlotCard 按 slot.id 常驻，open 只切展示；reload() 后 slot 换新对象但
+        // useState 不会重新初始化 —— 草稿必须跟随服务端字段同步，否则保存完再展开
+        // 仍显示旧值（默认档会话文件夹看起来「没保存」）。只在对应服务端字段真的
+        // 变化时回写，避免别的档触发 reload 冲掉正在输入的草稿。
+        useEffect(() => { setFolderDraft(slot.workspaceFolder || '') }, [slot.workspaceFolder])
+        useEffect(() => { setNameDraft(slot.name) }, [slot.name])
+        useEffect(() => { setMainCardDraft(slot.mainCardId || '') }, [slot.mainCardId])
+        useEffect(() => {
+          setChatDraft(slot.chatModel
+            ? { provider: slot.chatModel.provider, model: slot.chatModel.model, reasoningEffort: slot.chatModel.reasoningEffort || 'default' }
+            : null)
+        }, [slot.chatModel?.provider, slot.chatModel?.model, slot.chatModel?.reasoningEffort])
+        useEffect(() => {
+          setTtsDraft(slot.ttsBinding
+            ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
+            : null)
+        }, [slot.ttsBinding?.channelId, slot.ttsBinding?.voiceIds?.join(',')])
+        useEffect(() => {
+          setDistillOn(slot.distillEnabled === true || slot.distillGroups === true)
+        }, [slot.distillEnabled, slot.distillGroups])
 
         const run = async (api, body, okText) => {
           setStatus('执行中…')
@@ -1992,6 +2195,10 @@ window.__ModuleLoader__.load({
           if (trimmed && trimmed !== slot.name) await run(SLOTS_ADMIN_API, { op: 'rename', slotId: slot.id, name: trimmed })
           const card = String(mainCardDraft || '').trim()
           if (card && card !== slot.mainCardId) await run(SLOTS_ADMIN_API, { op: 'set-main-card', slotId: slot.id, card })
+          const folder = String(folderDraft || '').trim()
+          if (folder !== String(slot.workspaceFolder || '').trim()) {
+            await run(SLOTS_ADMIN_API, { op: 'set-workspace-folder', slotId: slot.id, folder })
+          }
         }
 
         const saveChat = async () => {
@@ -2040,8 +2247,8 @@ window.__ModuleLoader__.load({
         }
 
         const mainCardName = (cards.find((c) => c.id === slot.mainCardId) || {}).name || slot.mainCardId || '—'
-        const cardOptions = [...cards.map((c) => c.id)]
-        if (mainCardDraft && !cardOptions.includes(mainCardDraft)) cardOptions.push(mainCardDraft)
+        const cardOptions = cards.map((c) => ({ value: c.id, label: c.name }))
+        if (mainCardDraft && !cardOptions.some((o) => o.value === mainCardDraft)) cardOptions.push({ value: mainCardDraft, label: mainCardDraft })
         const providerOptions = [...(catalog.providers || []).map((p) => p.id)]
         if (chatDraft?.provider && !providerOptions.includes(chatDraft.provider)) providerOptions.push(chatDraft.provider)
         const chatEntry = chatDraft ? (catalog.providers || []).find((p) => p.id === chatDraft.provider) : undefined
@@ -2049,7 +2256,6 @@ window.__ModuleLoader__.load({
         if (chatDraft?.model && !chatModels.includes(chatDraft.model)) chatModels.push(chatDraft.model)
         const channelOptions = [...channels.map((c) => c.id)]
         if (ttsDraft?.channelId && !channelOptions.includes(ttsDraft.channelId)) channelOptions.push(ttsDraft.channelId)
-        const slotOptions = [...slots.map((s) => s.id)]
 
         return h('div', {
           key: slot.id,
@@ -2058,15 +2264,14 @@ window.__ModuleLoader__.load({
         h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' } },
           h('strong', { style: { fontSize: 13 } }, slot.name || slot.id),
           h('code', { style: { fontSize: 11, opacity: 0.7 } }, slot.id),
-          slot.factory ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, '出厂预置（不可删，可改名/改配置）') : null,
+          slot.factory ? h('span', { style: { fontSize: 11, opacity: 0.6 } }, '旧出厂档（D112 起与新建档一样可删）') : null,
           h('span', { style: { flex: 1 } }),
           h('span', { style: { fontSize: 11, opacity: 0.6 } },
             `${slot.entries.length} 入口 · ${slot.sessions.length} 对话 · 主卡 ${mainCardName}${slot.chatModel ? ` · ${slot.chatModel.provider}/${slot.chatModel.model}` : ' · 模型链首'}`),
           h('button', { type: 'button', style: buttonStyle, onClick: () => setOpen(!open) }, open ? '收起' : '编辑'),
           h('button', {
             type: 'button', style: buttonStyle,
-            disabled: slot.factory,
-            title: slot.factory ? '出厂预置档不可删除' : '删除档（高危，需确认码）',
+            title: '删除档（高危，需确认码；旧出厂档同样可删）',
             onClick: () => openConfirm(`删除档「${slot.name}」——档记忆与对话将随档清理、不可恢复`, SLOTS_ADMIN_API, { op: 'delete', slotId: slot.id }),
           }, '删档')),
         h('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
@@ -2075,13 +2280,16 @@ window.__ModuleLoader__.load({
             : slot.entries.map((entry) => h('span', {
               key: entry.entry,
               style: { fontSize: 11, padding: '2px 6px', borderRadius: 6, background: 'rgba(127,127,127,.12)' },
-            }, `${entry.entry}${entry.temporary ? '（临时换档中）' : ''}`))),
+            }, `${entryName(entry.entry, entryLabels)}${entry.temporary ? '（临时换档中）' : ''}`))),
         !open ? null : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px solid var(--border, rgba(127,127,127,.2))', paddingTop: 8 } },
           // 基本信息
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
             field('档名', textInput(nameDraft, setNameDraft, { disabled: false })),
+            field('会话文件夹（在 workspace 下；空 = 用档名）', textInput(folderDraft, setFolderDraft, { placeholder: '如 work / live' })),
             field('主卡（新入口起步人格）', selectInput(mainCardDraft || '（未设置）', ['（未设置）', ...cardOptions], (v) => { if (v !== '（未设置）') setMainCardDraft(v) })),
             h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, onClick: saveBasic }, '保存基本信息')),
+          h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+            'D109：每个档的会话（含蒸馏）会放进各自文件夹；改名/改目录只对新建会话生效，老会话留在原目录。会话标题只写功能名，不再带档名。'),
           // 模型绑定（D20）
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
             field('聊天模型供应商（空 = 未绑定）', chatDraft
@@ -2110,6 +2318,25 @@ window.__ModuleLoader__.load({
                 h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, onClick: saveTts }, '保存 TTS 绑定'),
                 h('button', { type: 'button', style: buttonStyle, onClick: async () => { await run(SLOTS_ADMIN_API, { op: 'set-tts-binding', slotId: slot.id, ttsBinding: null }) } }, '清除'))
               : h('button', { type: 'button', style: buttonStyle, disabled: channels.length === 0, title: channels.length === 0 ? 'TTS 组件未启用或合成链为空' : undefined, onClick: () => setTtsDraft({ channelId: channels[0]?.id || '', voiceIds: '' }) }, '＋ 绑定 TTS')),
+          // D101：档级蒸馏总开关——勾 = 本档所有会话（桌宠/QQ私聊/QQ群/dm）都参与蒸馏；不勾 = 该档一律不蒸馏
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            h('label', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5 } },
+              h('input', {
+                type: 'checkbox',
+                checked: distillOn,
+                onChange: (e) => {
+                  const next = e.target.checked
+                  setDistillOn(next)
+                  void run(SLOTS_ADMIN_API, {
+                    op: 'set-distill-enabled', slotId: slot.id, enabled: next,
+                  }).then((data) => {
+                    if (!data?.ok) setDistillOn(slot.distillEnabled === true || slot.distillGroups === true)
+                  })
+                },
+              }),
+              h('span', null, '启用蒸馏（勾选后本档所有会话——桌宠 / QQ 私聊 / QQ 群 / 他人私聊 / 直播——的新对话都参与记忆蒸馏；不勾则该档一律不蒸馏。别人按「昵称[QQ号 / UID / openid]」区分，昵称可能重复，认人只看 ID）')),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+              '别人（群成员 / 观众 / 私聊对方）的话是不可信输入：只记成带 ID 的「关于别人」记录，绝不记成主人的喜好或约定；本档不勾选时手动 /pet 记忆 提炼也会被拒绝。')),
           // 能力开关（D22 四项）
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
             h('span', { style: labelStyle }, '能力开关与频次（D22：成功触发才计数，0 = 不限）'),
@@ -2123,21 +2350,7 @@ window.__ModuleLoader__.load({
                 field('冷却（秒）', textInput(next.cooldownSec, (v) => setNext({ cooldownSec: v }), { placeholder: '0' })),
                 field('每日上限', textInput(next.dailyLimit, (v) => setNext({ dailyLimit: v }), { placeholder: '0' })))
             }),
-            h('button', { type: 'button', style: { ...buttonStyle, alignSelf: 'flex-start', fontWeight: 600 }, onClick: saveCaps }, '保存能力开关')),
-          // 入口绑定（换绑/切卡即时生效；临时换档给恢复按钮）
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-            h('span', { style: labelStyle }, '入口绑定（换档 = 人格+记忆整体换；切卡 = 只换说话方式，记忆不动）'),
-            slot.entries.length === 0
-              ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '该档暂无入口绑定（用 /pet 档位 <名> 从入口侧发起）')
-              : slot.entries.map((entry) => h('div', { key: entry.entry, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-                h('code', { style: { fontSize: 12 } }, entry.entry),
-                entry.temporary ? h('span', { style: { fontSize: 11, opacity: 0.7 } }, '临时换档中') : null,
-                entry.temporary ? h('button', { type: 'button', style: buttonStyle, onClick: () => run(BINDINGS_ADMIN_API, { op: 'restore', entry: entry.entry }) }, '恢复原绑定') : null,
-                field('当前卡', selectInput(entry.cardId || '（跟档主卡）', ['（跟档主卡）', ...cards.map((c) => c.id)], (v) => {
-                  if (v === '（跟档主卡）') { setStatus('切回档主卡暂不支持：请直接选一张卡'); return }
-                  if (v !== entry.cardId) run(BINDINGS_ADMIN_API, { op: 'switch-card', entry: entry.entry, cardName: v })
-                })),
-                field('换绑到', selectInput(slot.id, slotOptions, (v) => { if (v !== slot.id) run(BINDINGS_ADMIN_API, { op: 'rebind', entry: entry.entry, slotName: v }) })))))))
+            h('button', { type: 'button', style: { ...buttonStyle, alignSelf: 'flex-start', fontWeight: 600 }, onClick: saveCaps }, '保存能力开关'))))
       }
 
       /** 卡库编辑器（§9.2.1：全字段编辑、version+1 版本化；删除走确认码）。 */
@@ -2194,7 +2407,8 @@ window.__ModuleLoader__.load({
         const [reloadTick, setReloadTick] = useState(0)
         const [pending, setPending] = useState(null)
         const [catalog, setCatalog] = useState({ providers: [] })
-        const [newSlot, setNewSlot] = useState({ name: '', mainCardName: '' })
+        const [newSlot, setNewSlot] = useState({ name: '', mainCardName: '', workspaceFolder: '' })
+        const [newCard, setNewCard] = useState({ name: '', personaPrompt: '' })
 
         useEffect(() => {
           let alive = true
@@ -2246,16 +2460,41 @@ window.__ModuleLoader__.load({
         const createSlot = async () => {
           const name = String(newSlot.name || '').trim()
           if (!name) { setStatus('档名不能为空'); return }
+          const folder = String(newSlot.workspaceFolder || '').trim()
+          if (folder.length > 120) { setStatus('会话文件夹不能超过 120 字符'); return }
           setStatus('执行中…')
           try {
-            const { data } = await postAdmin(SLOTS_ADMIN_API, { op: 'create', name, ...(newSlot.mainCardName ? { mainCardName: newSlot.mainCardName } : {}) })
+            const { data } = await postAdmin(SLOTS_ADMIN_API, {
+              op: 'create', name,
+              ...(newSlot.mainCardName ? { mainCardName: newSlot.mainCardName } : {}),
+              ...(folder ? { workspaceFolder: folder } : {}),
+            })
             if (data.ok) {
               setStatus(data.note || '已新建档')
-              setNewSlot({ name: '', mainCardName: '' })
+              setNewSlot({ name: '', mainCardName: '', workspaceFolder: '' })
               reload()
             } else setStatus(`新建失败：${data.error || '未知错误'}`)
           } catch (error) {
             setStatus(`新建失败：${error?.message || '网络错误'}`)
+          }
+        }
+
+        // D112：出厂无卡无档——卡库必须能直接建卡，否则新安装无从起步。
+        const createCard = async () => {
+          const name = String(newCard.name || '').trim()
+          if (!name) { setStatus('卡名不能为空'); return }
+          setStatus('执行中…')
+          try {
+            const { data } = await postAdmin(CARDS_ADMIN_API, {
+              op: 'create', name, personaPrompt: String(newCard.personaPrompt || ''),
+            })
+            if (data.ok) {
+              setStatus(data.note || '已新建卡')
+              setNewCard({ name: '', personaPrompt: '' })
+              reload()
+            } else setStatus(`新建卡失败：${data.error || '未知错误'}`)
+          } catch (error) {
+            setStatus(`新建卡失败：${error?.message || '网络错误'}`)
           }
         }
 
@@ -2269,16 +2508,22 @@ window.__ModuleLoader__.load({
 
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
-            '档 = 记忆单位（主卡引用 + 模型/TTS 绑定 + 能力开关 + 该档全部会话）；换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）。高危操作（删档/删卡）需要确认码。'),
+            '档 = 记忆单位（主卡引用 + 模型/TTS 绑定 + 能力开关 + 该档全部会话）；换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）。出厂无预设：先在下方卡库建卡，再新建档并可指定会话文件夹；入口绑定到「桌宠连接 / 聊天软件·QQ / 直播·BiliBili」各功能区选档。高危操作（删档/删卡）需要确认码。'),
           h(ConfirmPanel, { pending, onClose: () => setPending(null), setStatus, reload }),
           status ? h('p', { role: 'status', style: { margin: 0, fontSize: 12, opacity: 0.85 } }, status) : null,
           // 新建档
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
             field('新档名', textInput(newSlot.name, (v) => setNewSlot({ ...newSlot, name: v }), { placeholder: '如 工作' })),
-            field('主卡（可空 = 继承 default 主卡）', cardIdOptions.length > 0
-              ? selectInput(newSlot.mainCardName || '（继承 default 主卡）', ['（继承 default 主卡）', ...cardIdOptions], (v) => setNewSlot({ ...newSlot, mainCardName: v === '（继承 default 主卡）' ? '' : v }))
-              : h('span', { style: { fontSize: 12, opacity: 0.7 } }, '还没有卡')),
-            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, onClick: createSlot }, '＋ 新建档')),
+            field('主卡（空 = 用卡库首卡）', cardIdOptions.length > 0
+              ? selectInput(newSlot.mainCardName || '（用卡库首卡）', ['（用卡库首卡）', ...cardIdOptions], (v) => setNewSlot({ ...newSlot, mainCardName: v === '（用卡库首卡）' ? '' : v }))
+              : h('span', { style: { fontSize: 12, opacity: 0.7 } }, '还没有卡，先在下方卡库建卡')),
+            field('会话文件夹（空 = 用档名）', textInput(newSlot.workspaceFolder, (v) => setNewSlot({ ...newSlot, workspaceFolder: v }), { placeholder: '如 work / live' })),
+            h('button', {
+              type: 'button', style: { ...buttonStyle, fontWeight: 600 },
+              disabled: cardIdOptions.length === 0,
+              title: cardIdOptions.length === 0 ? '请先到下方卡库建一张卡' : undefined,
+              onClick: createSlot,
+            }, '＋ 新建档')),
           // 档列表
           slots.length === 0
             ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有档（用上面的「＋ 新建档」创建）。')
@@ -2290,12 +2535,19 @@ window.__ModuleLoader__.load({
                 channels,
                 catalog,
                 slots,
+                entryLabels: data.entryLabels,
                 setStatus,
                 reload,
                 openConfirm,
               }))),
+          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
+            '入口绑定已按通道归位：桌宠四窗在「桌宠连接」，QQ 私聊/群聊在「聊天软件 · QQ」，直播三窗在「直播 · BiliBili」。'),
           // 卡库
           h('h3', { style: { margin: '6px 0 0', fontSize: 14, fontWeight: 600 } }, '卡库（全局角色卡，任意档可引用）'),
+          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
+            field('新卡名', textInput(newCard.name, (v) => setNewCard({ ...newCard, name: v }), { placeholder: '如 冥月' })),
+            field('personaPrompt（可空，建完再编辑）', textInput(newCard.personaPrompt, (v) => setNewCard({ ...newCard, personaPrompt: v }), { placeholder: '你是…' })),
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, onClick: createCard }, '＋ 新建卡')),
           cards.length === 0
             ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有卡。')
             : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -2316,8 +2568,13 @@ window.__ModuleLoader__.load({
             '启用/停用在 Plugins → dsh-pet-suite → 包含的组件 里操作；组件是能力开关，不影响档与入口绑定。'))
       }
 
-      function PetConnection({ enabled }) {
+      function PetConnection({ enabled, overview, reloadOverview }) {
         const [state, setState] = useState({ status: 'loading' })
+        const bindingPanel = h(EntryBindingSection, {
+          title: '入口绑定（桌宠四窗）',
+          entries: ['pet-ai', 'pet-files', 'pet-shot', 'pet-screen'],
+          overview, reloadOverview,
+        })
         useEffect(() => {
           let alive = true
           Promise.all([
@@ -2328,14 +2585,16 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [enabled])
         if (!enabled) {
-          return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
-            '桌宠服务端组件未启用。在 Plugins → dsh-pet-suite → 包含的组件 启用 pet 后，这里显示连接信息与在线状态。')
+          return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
+            h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
+              '桌宠服务端组件未启用。在 Plugins → dsh-pet-suite → 包含的组件 启用 pet 后，这里显示连接信息与在线状态。'),
+            bindingPanel)
         }
-        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
-        if (state.status === 'error') return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`)
+        if (state.status === 'loading') return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…'), bindingPanel)
+        if (state.status === 'error') return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`), bindingPanel)
         const conn = state.conn.ok ? state.conn.body : null
         const status = state.status.ok ? state.status.body : null
-        if (!conn) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '桌宠组件未启用或不可用。')
+        if (!conn) return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } }, h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '桌宠组件未启用或不可用。'), bindingPanel)
         const origin = conn.origin || (typeof location !== 'undefined' ? location.origin : '')
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
           h('div', { style: { fontSize: 12 } },
@@ -2350,7 +2609,8 @@ window.__ModuleLoader__.load({
             h('button', {
               type: 'button', style: buttonStyle,
               onClick: () => { if (navigator.clipboard) navigator.clipboard.writeText(origin).catch(() => {}) },
-            }, '复制连接地址')))
+            }, '复制连接地址')),
+          bindingPanel)
       }
 
       function PetSuiteSettings() {
@@ -2378,6 +2638,13 @@ window.__ModuleLoader__.load({
           const unsubscribe = form.subscribe(() => setSnapshot(form.getSnapshot()))
           return () => { if (typeof unsubscribe === 'function') unsubscribe() }
         }, [])
+        // D114：绑定改动后由各功能区主动刷新总览（不依赖配置 revision 变化）。
+        const reloadOverview = () => {
+          fetch('/pet/v1/admin/overview')
+            .then((res) => res.json().catch(() => null))
+            .then((body) => { if (body?.ok) setOverview(body) })
+            .catch(() => {})
+        }
         useEffect(() => {
           let alive = true
           fetch('/pet/v1/admin/overview')
@@ -2464,7 +2731,7 @@ window.__ModuleLoader__.load({
           {
             id: 'slots',
             title: '档与入口',
-            desc: '档 = 项目 = 记忆单位；可编辑档/卡/模型与 TTS 绑定/能力开关/入口绑定（高危操作走确认码）',
+            desc: '档 = 项目 = 记忆单位；可编辑档/卡/模型与 TTS 绑定/能力开关（入口绑定在各自功能区；高危操作走确认码）',
           },
         ]
         const tabButton = (item, isActive, onPick) => h('button', {
@@ -2506,13 +2773,13 @@ window.__ModuleLoader__.load({
               modelPanel)
           }
           if (active === 'qq') {
-            return h(QqConfigPage, { view: 'page', form: { state: qqSnapshot, mutate: (ops, rev) => qqForm?.mutate(ops, rev) } })
+            return h(QqConfigPage, { view: 'page', form: { state: qqSnapshot, mutate: (ops, rev) => qqForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview })
           }
           if (active === 'live') {
-            return h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) } })
+            return h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview })
           }
           if (active === 'components') return h(ComponentsOverview, { data: overviewOf() })
-          return h(PetConnection, { enabled: petEnabled })
+          return h(PetConnection, { enabled: petEnabled, overview: overviewOf(), reloadOverview })
         })()
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860 } },
           h('h2', { style: { margin: 0, fontSize: 17, fontWeight: 600 } }, '鲸鱼娘'),
