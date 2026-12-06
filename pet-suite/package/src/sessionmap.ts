@@ -113,15 +113,15 @@ export function entryLabel(entry: EntryId): string {
   if (entry === 'pet-files') return '桌宠·文件识别'
   if (entry === 'pet-shot') return '桌宠·截图提问'
   if (entry === 'pet-screen') return '桌宠·看看屏幕'
-  if (entry === 'qq-private') return 'QQ 私聊'
+  // D133：入口名 = 主人（不是「私聊」）——这个入口只接主人私聊，多个主人 ID 共用它。
+  if (entry === 'qq-private') return 'QQ 主人'
   if (entry.startsWith('qq-group:')) return `QQ 群 ${entry.slice('qq-group:'.length)}`
   if (entry.startsWith('qq-official-group:')) return `QQ 群 ${entry.slice('qq-official-group:'.length)}（官方）`
   if (entry.startsWith('dm:')) return `私聊 ${entry.slice('dm:'.length)}`
   if (entry.startsWith('live:')) {
-    const rest = entry.slice('live:'.length)
-    const [room, phase] = rest.split(':')
-    const phaseLabel = phase === 'p0' ? '礼物' : phase === 'p1' ? '主人' : phase === 'p2' ? '弹幕' : (phase ?? '')
-    return `直播 ${room}${phaseLabel ? `·${phaseLabel}` : ''}`
+    // D130：对话名只写功能（房号已在档目录里），p0/p1/p2 换成人看得懂的 b站-*。
+    const phase = entry.slice('live:'.length).split(':')[1]
+    return phase === 'p0' ? 'b站-礼物' : phase === 'p1' ? 'b站-主人' : phase === 'p2' ? 'b站-弹幕' : `b站-${phase ?? ''}`
   }
   return entry
 }

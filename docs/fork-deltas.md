@@ -2100,6 +2100,39 @@ provider（`openai-main` → `https://api.deepseek.com`），而 whale.8/D45 已
 - **文档**：设计稿 delta 表 D103 行、fork-deltas D103、README whale.41 段、AGENTS/DEVELOPMENT 快照。无设置面变化（无新增/删除持久键），SETTINGS-CHANGE-GATES 不需条目。插件侧未动（并行会话在改 pet-suite）。
 
 ---
+**D104（2026-12-04，插件侧）：档内对话日志——同档所有会话持久共享，不依赖蒸馏、不是滚动窗口**。用户口径——「不蒸馏是否互相不知道不是针对直播档，我是问所有档」、澄清「所有档 = 某个档内的几个对话（直播档 p0/p1/p2、桌宠档多入口），不是跨档」；「设置 10 就只能知道 10 条弹幕、过了就忘，这不是我想要的」；注入策略选「最近 N 条 + 蒸馏摘要」。
+
+- **模块**：新模块 `src/conversationlog.ts`——`ConversationLog` 每档一份 JSON 持久日志。写入点 = 全局 `session/event` 监听（M2.2 已实证路径）：user / assistant 消息经 `projectEvent` 投影后按 sessionId 反查 slotId 落盘，tool 与宿主注入行跳过；按 `sessionId#seq` 去重（事件重放不重复写）；每档环形截断（默认 5000 条，可配），超出丢最老的。
+- **接线与读取**：`core.ts` 挂载写入 + 服务面；`agentbind` 的 persona 加【本档对话】段——`recent(slotId, N)` 取最近 N 条、带来源标注、他人 untrusted；配置 `conversationWindow` 默认 100、钳制 0..500（0 = 不加段）；`/pet 记忆 对话 <关键词>` 经 `search(slotId, q)` 回查窗口外的更早原文，服务缺失时显式报错（红线 7）；设置页加注入条数框。
+- **蒸馏天然排除**：蒸馏隐藏会话不在 sessionMap 里，反查不到 slotId 就不写档日志，蒸馏 prompt 不污染档对话。写失败不阻塞对话但留痕（红线 7）。
+- **设计依据**：用户要的共享边界是**档**而非会话——绑同档的入口本就是「同一段人生」，各自 L1 会话物理隔离导致「互相不知道」是架构缺口，不该让蒸馏（可选、烧额度）或 10 条滚动窗口（过了就忘）来承担。持久日志落盘不丢、注入最近 N 条控 token、更早靠蒸馏摘要 + 命令回查，三层各司其职。
+- **验证**：`conversationlog.test.mjs`（落盘 + 去重 + recent 按档隔离 / search 回查 / `bindConversationLog` 反查不到即跳过 / `normalizeConfig` 钳制与默认值）、`commands.test.mjs`（`/pet 记忆 对话` 回查、服务缺失显式报错）、`agentbind.test.mjs`（【本档对话】段注入、window=0 不加段）。
+- **文档**：设计稿 delta 表 D104 行。
+- **补记（2026-12-06）**：本条与相邻两条当时由并行会话完成，只落了设计稿行，台账漏记（2026-12-06 全项目排查发现）；现按设计稿行、模块头注释与测试用例标题回填，未改动任何代码。
+
+---
+
+**D105（2026-12-04，插件侧）：弹幕 / 礼物注入门控改档级——绑到直播档的任意入口都可见**。用户口径——「为什么 qq 私聊进入直播档不可见，那我私聊切入直播档的意义是什么，这不还是和我设计的档内共享不吻合吗」。
+
+- **改动**：`agentbind.personaTextFor` 的 liveSlot 判定从 `live:* || (pet-* && isLiveSlot)` 改为 `live:* || isLiveSlot(slotId)`，去掉 pet-* 入口限制——QQ 私聊 / QQ 群 / dm 绑到直播档也拿得到【弹幕】【礼物】段；绑非直播档仍不注入、空窗口仍零噪音；弹幕 untrusted / 礼物可信的语义不变。
+- **设计依据**：D99 的「按入口分档隔离」是早期产物，与 D104 确立的「档 = 共享边界」冲突：用户把 QQ 私聊绑到直播档，就是想在私聊里也知道直播间发生什么，被入口门控挡住等于否定了档共享本身。共享与否由「绑哪个档」唯一决定，不由「从哪个入口进来」决定；`isLiveSlot` 依据既有 bindings（D22 零自动建档），无需新配置。
+- **验证**：`agentbind.test.mjs`「D105：QQ 私聊/QQ 群绑到直播档也能拿【弹幕】【礼物】段；绑非直播档拿不到（档级门控）」。
+- **文档**：设计稿 delta 表 D105 行。
+- **补记（2026-12-06）**：本条与相邻两条当时由并行会话完成，只落了设计稿行，台账漏记（2026-12-06 全项目排查发现）；现按设计稿行、模块头注释与测试用例标题回填，未改动任何代码。
+
+---
+
+**D106（2026-12-04，插件侧）：直播事件持久化进档日志——下播后也能复盘弹幕 / 礼物**。用户口径——「下播后再问他弹幕、礼物就什么都不知道了，复盘都没办法；就应该和其他档一样，无论何时只要是在档内的对话就能共享。那注入真不如日志吧」。
+
+- **改动**：`ConversationRow.role` 加 `event`；`live.ts` 的 `handleEvent` 在最前面（桌宠在线门 / 谢礼开关 / 抽样闸门之前）经 `conversationSink` 全量落盘四种事件（`[弹幕]` / `[礼物]` / `[上舰]` / `[关注]`），与是否触发生成、桌宠是否在线无关。
+- **落档方式**：`apply.start` 装配 sink——entry 经 `core.store.binding` 反查 slotId（D22 未绑档即跳过），合成 sessionId `live-event:<entry>:<runId>`（runId 每次启动生成：重启不与旧日志撞车，同进程内 seq 递增可去重）。
+- **读取**：persona【本档对话】段与 `/pet 记忆 对话` 里事件行显示为「事件」，不误标成助手；他人弹幕（p2）untrusted、礼物（p0）可信。
+- **设计依据**：弹幕 / 礼物此前只活在内存 ring，下播或重启即失，复盘无门——「即时上下文」与「持久记忆」两条通路缺了后者。ring 继续服务直播进行中的即时问答，日志负责跨场次持久复盘。写入点前置到所有闸门之前，是为了让「被抽样丢的弹幕」「谢礼关掉的礼物」这些没触发生成的事件也留下痕迹（复盘要的是全量，不是 AI 回复过的子集）。
+- **验证**：`live.test.mjs`（事件全量落档：抽样丢弃 / 桌宠离线 / 谢礼关停都记、四种事件带来源标签；落盘 sink 反查 binding：未绑档跳过、合成 sessionId 去重、档隔离）、`agentbind.test.mjs`（【本档对话】段含直播事件行；他人弹幕 untrusted、礼物可信）、`commands.test.mjs`（回查直播事件行显示为「事件」）。
+- **文档**：设计稿 delta 表 D106 行。
+- **补记（2026-12-06）**：本条与相邻两条当时由并行会话完成，只落了设计稿行，台账漏记（2026-12-06 全项目排查发现）；现按设计稿行、模块头注释与测试用例标题回填，未改动任何代码。
+
+---
 
 **D107（2026-12-04，插件侧）：未开播不再反复重连——连接前查 `live_status`，低频开播轮询**。用户问「B 站弹幕连接为什么每隔一段时间都重试啊，我现在都没有开播」。根因：D66 断线指数退避（1/2/5/10/30/60s）+ D75 风控分钟级守候在没开播时照常跑，每次都去请求 room_init → getDanmuInfo → 可能撞 -352。
 
@@ -2352,3 +2385,82 @@ provider（`openai-main` → `https://api.deepseek.com`），而 whale.8/D45 已
 - **⑤ 新建表单**：删掉原「新档名 + 主卡 + 文件夹」三框与「新卡名 + personaPrompt」两框；点「＋ 新建档」用 `blankSlot()` 模板复用**同一份完整 SlotCard**，展开所有字段，点「保存（新建档）」走一次 `create`，后台 `admin.ts` 的 slots `create` 新增 `mainCardId` / `replyCharLimit` / `chatModel` / `ttsBinding` / `capabilities` / `distillEnabled`（全部沿用各 op 原有校验，脏值 400、卡不存在 409）；卡库同理，点「＋ 新建卡」复用全字段 CardRow，`create` 一次带 `style/taboos/examples`（`createCard` 第四参），不再「建完再编辑」。保存成功关面板 + 重拉总览。
 - **验证**：先写测试后改代码——`knobs.test.mjs` 改通道映射并新增「双传输共用 / 老键逐键兜底 / 新键优先」，`commands.test.mjs` + `agentbind.test.mjs` 改 `qq` 键，`admin-api.test.mjs` +7 条覆盖 create 全字段与脏值拒绝、卡库全字段，`client-ui.test.mjs` 源码护栏锁定旋钮挂载位置 / 单保存按钮 / 卡名展示 / 表单展开。`npx tsc -p .` 净、`node --check client/voice.mjs` 通过、插件全量 **491/491**（原 484 + 7）。未重启 DSH Web——插件 dist / client 改动需重启后生效；存量 profile 里的 `qq-official` / `qq-onebot` 两键未自动删除（只读兜底，保存后 `qq` 优先），用户可在下次保存旋钮后手动清掉老键。
 - **文档**：设计稿决策表加 D129 行，§9.4 把通道枚举与矩阵改为 `qq` 一份并写明界面归位；README 同步；AGENTS / DEVELOPMENT §0 快照只更新基线与 D129 一行，完整叙事留本条。
+
+---
+
+**D130（2026-12-05，插件侧，设置面第二收口）：TTS 音色下拉 + 音调 / 四链供应商命名 / 档卡绑定改下拉 / 导航分域 / 直播三窗改名 / 组件看板退役**。用户六条：①「语音合成里音色应该是下拉列表，获取所有音色，而不是文本框。除了语速，还有音调，0 为默认」；②「聊天模型、视觉模型、语音识别、语音合成可以对供应商 1/2 等设置名字」；③「档编辑里 TTS、聊天模型绑定不要按钮，直接做成下拉选择款，里面获取的是聊天模型、语音合成里已经添加过的运营商名字」；④「把 qq 作为聊天软件下的一个导航栏菜单选项，因为以后有可能会有微信、TG 等多种聊天软件的接入配置。直播也是同理」；⑤「把直播-bilibili 对话的名字 p0、p1、p2 改名为 b站-礼物、b站-主人、b站-弹幕」；⑥「删除可选组件这个菜单，没有用，不需要这个看板」。
+
+- **① 音色与音调**：`TtsRingConfig` 加 `pitch`（Hz 偏移，-100..100，0 = 默认）与 `name`；`cleanTtsPitch` 钳制脏值，`ttsCacheKey` 把 pitch 进键（不同音调不能复用旧音频）；`synthesizeEdgeRing` 把音调按 `+0Hz` / `-15Hz` 传给 msedge-tts 的 prosody，OpenAI 兼容协议没有这个参数、界面显式说明。音色目录新端点 `GET /pet/v1/admin/tts/voices`——edge 环实时拉微软 `getVoices()` 映射 `ShortName` / `DisplayName`，openai 环用官方内置六音色（该 API 无列目录端点），拉取失败回退当前音色并带 `error` 显式显示（红线 7）。TTS 页的音色从文本框改为 `selectInput`（当前值不在目录里也保留一项，不静默丢），新增音调数字框。
+- **② 供应商命名**：chatChain / visionModel / sttChain / ttsChain 四处配置与界面都加 `name`；`ttsChannelLabel` 有自定义名字就直接显示名字（下拉不再露 channelId / provider id），其余下拉用 `name || 协议/序号`。`normalizeConfig` 的 ttsChain 改走 `normalizeTtsConfig`（顺带修掉 edge 环没 baseUrl 时被过滤掉的旧问题），名字与音调都能读回。
+- **③ 绑定下拉**：SlotCard 把「＋ 绑定模型 / ＋ 绑定 TTS / 清除」按钮全删——聊天模型与 TTS 两行常驻 `selectInput`，「（未绑定，走链首…）」即清除；数据源来自 `configSnapshot.value.chatChain/ttsChain`（SlotsEditor 从设置页 core 表单拿到），标签按②的名字，值仍是 provider id / channelId。模型与音色仍按已选供应商给下拉，模型优先取聊天链里给该环配的 model、目录里取不到时用当前值兜底，不把用户堵死。
+- **④ 导航**：顶栏 `qq` → `chat-apps`（标题「聊天软件」），内部二级 tab 当前只有 QQ（微信 / TG 接入后并列）；`live` 标题简化为「直播」，内部二级 tab 为 BiliBili；删除「可选组件」一级菜单和 `ComponentsOverview` 死代码——组件的启停仍在 Plugins → dsh-pet-suite 的「包含的组件」里，这个看板只是重复看状态。
+- **⑤ 直播三窗**：`entryLabel('live:*:p0|p1|p2')` 从「直播 <房号>·礼物/主人/弹幕」改为「b站-礼物 / b站-主人 / b站-弹幕」——房号本就在档目录里，对话名只写功能（D109 同口径）；同一口径同步到设置页绑定行、档卡徽标、提示词事件行与 `/pet 记忆 对话` 回查。
+- **⑥ 验证**：新增 `config.test.mjs`（四链 name 归一）、tts 测试 +3（音调钳制与缓存键、edge prosody 传参、音色目录注入拉取与失败回退）、client-ui 源码护栏 +4（音色下拉/音调、供应商命名与绑定下拉、二级导航与组件菜单删除、b站三窗名）。`npx tsc -p .` 净、`node --check client/voice.mjs` 通过、插件全量 **500/500**。未重启 DSH Web——dist / client 改动需重启后生效；Edge 音色目录是真实网络拉取，断网时仍可用当前音色并显式报错。
+- **文档**：设计稿 D130 决策行；README / AGENTS / DEVELOPMENT 快照基线同步；完整叙事只写本条。
+
+---
+
+**D131（2026-12-06，插件侧，D130 绑定下拉的两处补刀）**：用户实测两条——①「档编辑的聊天模型、TTS 提供商直接选已经添加过的供应商，聊天模型提供商里不是已经配置过模型 id 了吗，直接让他选供应商即可，不需要再次配置了，tts 同理，语速、音调、音色已经在语音合成配置过了，直接选择供应商即可」；②「档编辑 TTS 选供应商没有获取到已经添加过的 Edga TTS(主) 这一条」。
+
+- **① 绑定只留供应商**：SlotCard 删掉模型下拉、音色下拉（推理等级保留——那是档级显式覆盖，聊天链里没有这一项）；`readChat` 从 `configuredChatProviders` 里按供应商取已配的 `model` 落盘，`readTts` 固定写 `voiceIds: []`（执行时走环默认音色/语速/音调，D130 已按供应商配好）。`chatDraft` 仍保留 provider + model 是为了与存量绑定比较是否真的变了，但用户看不见第二层配置。
+- **② Edge TTS 漏项根因**：`configuredTtsChannels` 原来只读 `configSnapshot.value.ttsChain`；实际 profile 里这条环来自 patch（`C:/Users/<用户名>/.dsh-whale/profiles/web/cordis.patch.yml` 的 `ttsChain` 里 `name: Edga TTS`、`channelId: ""`、`id: edge-tts`），表单快照不一定给到。改为**同时合并 `overview.ttsChannels`（执行面真源）**：按 `channelId || id` 建 Map，总览先垫底、配置快照覆盖名字/音色目录，最后给第一项加「（主）」标签；并把选项对象从 `{id,name}` 修成 `selectInput` 要的 `{value,label}`（此前即使有值也可能显示不出来）。
+- **验证**：`client-ui.test.mjs` +1 源码护栏锁定「无模型/音色/语速/音调输入框、模型 id 从链里带出、voiceIds=[]、TTS 下拉融合 overview.ttsChannels」；`node --check client/voice.mjs` 通过、插件全量 **501/501**。未重启 DSH Web。
+- **文档**：设计稿 D131 行、fork-deltas 本条、快照基线 500→501。
+
+---
+
+**D132（2026-12-06，插件侧，设置页结构第三刀）：删档级推理等级 / 卡库独立 / QQ 三页**。用户三条——①「推理等级为什么也要选啊，意义是什么，删了。默认就是根据模型，而且还有每个渠道可以设定模型联网搜索和推理等级，档编辑这里多余」；②「卡库不放在档与入口里了，也放在聊天配置里，当做一个单独的入口」；③「聊天-qq 下也分成三个配置按钮页，通用配置、OneBot、官方 Bot」。
+
+- **① 删推理等级**：SlotCard 的「推理等级」下拉删除，`chatDraft` 不再带 `reasoningEffort`，`readChat` 只写 `{provider, model}`；执行面回到「模型自身默认 + 通道默认（D62/D129 的 channelDefaults）」，档级不再有第三处覆盖。存量档里已存的 `reasoningEffort` 会在下一次保存时被清掉（`set-chat-model` 写无该字段的对象）。
+- **② 卡库独立**：新增 `CardsEditor` 页签（`modelTabs` 的 `cards`），自己拉 `/pet/v1/admin/overview`、维护新建卡/删除确认码/全字段编辑；`SlotsEditor` 只留档列表与新建档，卡库相关状态与渲染整块搬走。两页各自重拉，互不影响。
+- **③ QQ 三页**：`QqConfigPage` 增加 `tab` 参数——`general`（状态卡、入口绑定、通道旋钮、群闸门、输出模式/ffmpeg/未绑档提示）、`onebot`（启用开关、ws 地址、token、管理员 QQ 号）、`official`（启用开关、AppID/AppSecret、主人 openid 与添加面板）；保存按钮仍在三页底部、一次写全量配置（不会因为切页丢字段）。聊天软件二级导航从单个 QQ 变为 通用配置 / OneBot / 官方 Bot。
+- **验证**：`client-ui.test.mjs` +1 源码护栏（档卡无推理等级、卡库独立页签与组件、QQ 三页 tab 分区）；`node --check` 通过、插件全量 **502/502**。未重启 DSH Web。
+- **文档**：设计稿 D132 行、fork-deltas 本条、快照基线 501→502。
+
+---
+
+**D133（2026-12-06，插件侧，D132 导航纠偏 + 入口/身份口径）：** 用户三条——①「聊天软件-qq 你怎么给我改没了，我是说聊天软件 qq 选项下加三个选项」；②「添加群入口后少了个删除」；③「QQ 私聊改名为 QQ 主人，主人、管理员里的多个 id 都判定为一个人，因为都是我自己，都算主人」。
+
+- **① 三级导航**：D132 把 QQ 一级二级合并错了。恢复层级为 **聊天软件 → QQ → 通用配置 / OneBot / 官方 Bot**：`chatAppTab` 回到单选项 `qq`，新增 `qqTab` 管 QQ 内部三页，QqConfigPage 继续吃 `tab={qqTab}`；直播仍是 直播 → BiliBili。
+- **② 群入口可删**：`EntryBindingSection` 加 `hidden` 状态与每行「删除」按钮（QQ 群 / 官方群入口）；已绑档的先走 `unbind`，解绑失败就不从列表移除（红线 7），成功后本地移出并给状态回显。定义 `apply` 返回成功布尔值给删除链复用。
+- **③ QQ 主人口径**：`entryLabel('qq-private')` 改名「QQ 主人」，入口绑定标题、档卡指路、蒸馏开关文案、命令错误文案同步。`classifyTrust` 改成把 senderId 转 number 再比 `adminQqs`，兼容字符串号码；多名管理员 QQ 号与多个官方 ownerOpenid 都判 owner、私聊共用 `qq-private`——同一个人多个号，不拆成多个 dm 身份。
+- **验证**：新增 `qq-gate.test.mjs` 多管理员 + 字符串号码用例、`qq.test.mjs` 多 ownerOpenid 共用 qq-private，`client-ui.test.mjs` +1 三级导航/删除/QQ 主人护栏；相关旧断言改新名。`npx tsc -p .` 净、`node --check` 通过、插件全量 **505/505**。未重启 DSH Web。
+- **文档**：设计稿 D133 行、fork-deltas 本条、快照基线 502→505。
+
+---
+
+**D134（2026-12-06，插件侧）：入口绑定按钮对齐 + 档编辑保存按钮脏状态**。用户两条——①「添加群入口和前面的文本框没有对齐，新建后的删除按钮也是没对齐，排查插件所有的地方」；②「档编辑的保存按钮僵硬，在内部未发生变化时，按钮应当灰色不可点击，因为现在点保存没有反馈保存成功体感」。
+
+- **对齐根因**：`inputStyle` 高 32px、`buttonStyle` 高 30px；`field()` 是「标签 + 输入框」纵向列（约 50px），裸按钮与整列做 `alignItems:'center'` 时被居中到标签位置，视觉上比输入框高出约 8px。
+- **修复**：新增 `fieldButtonStyle = { ...buttonStyle, height: 32, alignSelf: 'flex-end' }`——控件等高 + 贴输入框底边，且不破坏行内其他元素（入口中文名仍居中）。`EntryBindingSection` 的「删除」「＋ 添加群入口」统一改用；全仓扫描 `client/*.mjs` 确认只有 voice.mjs 有这套样式，真问题只此两处；顺带修 QQ 主人 openid「添加 ▾」与通道旋钮「保存」两处 flex-end 行的 2px 高差。
+- **保存反馈**：`SlotCard` 加整卡 `dirty` 计算（与 `saveAll` 逐项比较同口径：档名/目录/字数/主卡/聊天模型/TTS/能力；新建档恒 true）。无变化时按钮 `disabled` + 0.45 透明度 + `not-allowed` 光标 + `title='没有需要保存的更改'`，`saveAll` 内也有兜底拦截；保存成功按钮短时显示「✓ 已保存」（1.8s 后恢复），再次编辑立即取消回显。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 通过、插件全量 **506/506**（`client-ui.test.mjs` 新增对齐护栏与 D134 脏状态测试，改写 D129 单按钮断言）。设置面无新增持久键，SETTINGS-CHANGE-GATES 不需条目。未重启 DSH Web。
+
+---
+
+**D135（2026-12-06，vendor `v4.4.0-whale.47` + 插件侧）：全项目一致性排查收口——死 import 删除 + 写死的 contextWindow 数值退役**。起因：用户问「插件对聊天模型推荐多少上下文」→ 发现 400k 是写死在设置页的说明文案（真值在 DSH 配置），顺势全仓排查「口径对不上 / 残留」。
+
+- **🔴 死 import（经测试纠偏）**：`pet/context_menus/shared.py` 删 `QUARK_PAN_URL` 转发导入（D95 右键退役夸克网盘后的遗留，`updater.py` 同常量一并删）；初版连 `REPO_URL` 一起删导致 117 条 pytest 收集期 ImportError——`registry.py:23-25` 是经 shared 转发拿 `REPO_URL` 的，不是死代码，已恢复并补注释「registry 经本模块转发引用」。教训：跨模块 re-export 不能只看「本文件未直接引用」就判定为死代码。
+- **🟡 注释口径残留**：`features.py` 批次注释与 `_sort_key` docstring 的「音乐」（D27 已摘除）改「语音 / 报时·语音输入」；`weather/menu.py` 「与余额/音乐菜单一致」改「原生菜单通用」。
+- **🟡 插件 400k 退役**：`client/voice.mjs` 蒸馏页两处写死数值——「（当前 400k）」改「具体容量以 DSH 当前配置为准」、「400k 上下文的模型足够」改「常规上下文的模型已足够」；与同页 D110 段「容量以 DSH 配置的 contextWindow 为准」口径统一。`client-ui.test.mjs` 断言改匹配新文案 + `assert.doesNotMatch(/当前 400k/)` 防回归。未做「拉真实数值动态显示」：`resolveModelInfo` 是 per-route 异步、可能触网、带超时降级，为一句设置页说明引入这套成本不划算。
+- **验证**：ruff 干净（4 个 vendor 文件）；针对性 pytest 54 passed；插件 `node --test test/*.test.mjs` **506/506**（client-ui 50/50）。`git diff --numstat`：vendor 4 文件 +4/-5（净删 1 行；原文误记为 +3/-5、净删 2 行，2026-12-06 复核更正）。`DEVELOPMENT.md` 补「全量 pytest 标准跑法」（见下条）。无决策面变化，设计稿不新增行；SETTINGS-CHANGE-GATES 不需条目（纯文案 + 清理）。
+
+**D135 补记（同日，用户追问「全量为什么这么慢 / 能不能修」）——归因纠偏 + 两处实测提速**：
+
+- **纠偏**：初版把「全量跑到 100% 却没汇总行」归因为 `faulthandler_timeout=900` 掐断，**错**。实测该值是**单条用例**看门狗、不是总量；日志里没有 `Timeout (0:15:00)!` 栈转储。真凶 = 沙箱 safe-delete 钩子在 pytest 收尾清 `Temp/pytest-of-<用户名>/garbage-*` 时报 `BULK_GUARD_ERROR`（83 个目录 / 1.1 GB 堆积）并吞掉 stdout 尾部汇总行、退出码变 1。连 31 条小用例都必现。D99 台账早已记标准解法 `CODEBUDDY_SAFE_DELETE_ENABLED=0`，但没固化进文档——本轮固化到 DEVELOPMENT.md「改桌宠源码」段。
+- **实测验证**：`CODEBUDDY_SAFE_DELETE_ENABLED=0` 跑小用例 → 汇总行 + durations 正常、退出码 0、无 safe-delete 日志；跑全量 → `2 failed, 7045 passed, 15 skipped in 916.49s`，汇总行完整。2 failed 是 `test_config_write_lock` 并发用例，负载敏感偶发（§0 已记，单跑绿）。`--basetemp` 指项目内的替代方案全量下成片 E（干扰依赖 `tmp_path` 结构的用例），**明确否决**，DEVELOPMENT 里写了禁止。
+- **慢测试实测排行榜（--durations=20）**：`test_pack_download::test_unreachable_host_raises_clear_error` **52.70s**、`::test_size_mismatch_rejected` **32.57s**、`test_low_priority_warm_interaction_yield::test_high_priority_warm_aborts_mid_batch_when_paused` 30.07s，其余 17 条 3~10s。前两条根因 = 产品级 `_TRANSIENT_RETRIES=10`（为 GitHub 链路抖动设计）+ 每次退避 1.5/3/4… 累加 ~33s，而失败类用例只验「报 DownloadError」、重试数不是被测对象。修法：`tests/test_pack_download.py` 加 `few_retries` fixture 把 `_TRANSIENT_RETRIES` 打桩为 2，两条用例挂之。实测 **52.70s→5.51s、32.57s→1.51s**（合计省 ~78s），断言语义不变。30s 预热用例是 `BlockableClip.wait(5.0)` × 多 clip 累积、时序敏感，按「不赌时序」纪律不动。
+- **口径校准**：本轮全量是 7045 passed / 15 skipped + 2 条并发锁偶发——这是**该轮的偶发结果，不是基线更正**（原文「全量基线从 7047 更正为 7045」系误记，2026-12-06 复核更正）。基线仍为 **7047 passed / 15 skipped**（收集 7062）：2026-12-06 另一会话在 D135 终态树上独立复跑 `7047 passed / 15 skipped / 零失败`（773.69s，未加任何环境变量前缀），前几轮偶发的 `test_slot0` 与并发锁用例本轮全部通过。§0 快照的基线标签同步改为「D135 树」。
+
+**D135 补记 2（同日，二次全项目排查）：快照口径纠偏**。DEVELOPMENT §0「全量挂起已有兜底（faulthandler_timeout=900）」易被读成「全量有 900s 总量保护」，与 D135 实测（该值是单条用例看门狗、非总量；收尾吞汇总行真凶是 safe-delete）不符。改为明确「单条用例看门狗，非总量」+ 指向本沙箱必加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`（完整命令见 DEVELOPMENT「改桌宠源码」段）。二次排查其余发现均为可容忍项：设计稿 D101/D108 行的 400k 是当时的实测决策依据（非插件 UI 文案，文档规则不要求同步）、`deepseek_web` 菜单项是 D95 明确保留项（删的是 harness/quark）、`CUSTOM_ICON_CHOICES` 的「余额」是图标资源名、`__pycache__` 的 .pyc 是源删后自动重建的编译缓存。文档链接全有效、无真 TODO/FIXME 残留。
+
+---
+
+**D135 补记 3（2026-12-06，三次全项目排查，另一会话）：台账 / 文档 / 注释三面收口（纯文档与注释，chore 不占版本号）**。用户口径：「排查整个项目，看有没有不对照和残留」→「开始做吧，系统 temp 如果对项目无害就删」。与 D135 本体 / 补记 2 是并行会话的排查互补：本条是另一会话独立做的第三遍，逐项复核后落地。
+
+- **台账完整性**：D104 / D105 / D106 三条此前只有设计稿行、台账整条缺失（D103 与 D107 之间断号），按设计稿原文行、模块头注释与测试用例标题回填；D135 两处口径更正——`git diff --numstat` 实为 +4/-5（原文 +3/-5），「基线从 7047 更正为 7045」系误记（7045+2 条偶发是该轮结果，基线仍 7047/15，2026-12-06 独立复跑 773.69s 零失败）。回填后 D27–D135 无缺号。
+- **快照与跑法**：AGENTS 当前状态改到 2026-12-06 / D125–D135 / 基线标「D135 树」；DEVELOPMENT §0 同步，并把 `CODEBUDDY_SAFE_DELETE_ENABLED=0` 从「本沙箱必须」改为「仅带 safe-delete 钩子的沙箱需要」（本机未加前缀实测 773.69s、汇总行与 durations 完整），补记本机全量 ≈774s、当前最慢用例 ≈30s、`Temp/pytest-of-<user>/garbage-*` 堆积的清理注意（不要顺着目录联接删）。`.gitignore` 删 `.pytest_tmp_*/`（该做法已在 DEVELOPMENT 明令禁止）。
+- **文档口径**：插件 README 两处——旧六页签 /「可选组件」补 D130 现行导航说明；推理等级优先级链改「通道默认 > 出厂矩阵」（D132 起档卡无推理等级，存量档级值重存即清）。设计稿 D106 与 D107 之间多出的空行删掉（决策表曾被切成两段、D107 之后 28 行丢表头）。vendor 文档五处：README 补 whale.47 段；AGENTS 阅读纪律把 SETTINGS-CHANGE-GATES 改为「只读规范段 + D 编号条目」；该文档「变更记录」下加 fork 导读（上游 2026-10 约八成条目所涉模块已退役）；ONEDIR_PACKAGING 补 D54 两处注记（MiMo / 豆包已删、keyring 现行理由、模块路径迁移）；`scripts/verify_bundle_tts.py` 的 keyring 注释同口径改写（代码未动）。
+- **注释口径（36 处 / 16 文件，零行为变化）**：D52 灵动岛全删、D51 余额删除、D27 音乐摘除后，仍把三者当现状的注释 / docstring 逐处改写——`frameseq_clip`（QPixmap 消费者只余托盘 / legacy 窗口）、`library`（非绑定调用消费者）、`overlay_shell`（裁剪语义、点击分支去掉余额、显隐对称去掉音乐轮询）、`platform_win`（无焦点窗口改举桌宠浮层 / 气泡）、`quick_chat`（title_label 现无调用方）、`settings_standalone` / `__main__` / `screen_capture.host`（不载 / 不藏名单去岛）、`screen_capture.actions` + `result_panel`（落点改「短→气泡、长→选区下方面板」，岛 / 气泡两跳的说法全部退役）、`screen_capture.overlay` 64px（值不变，理由改「原岛留白，D52 后保留避免 chip 贴顶边」，配套测试注释同步）、`settings_search`（示例行改现存行）、`settings_slot_config`（键清单去岛）、`weather/settings`（去「点击显示余额」类比）、`modern_settings_dialog`（默认页签「显示与音乐」→「显示」）。剩余全仓 16 处「灵动岛」均为显式退役注记（D52 / 已删 / 不再有），非现状描述。
+- **卫生**：系统 `%LOCALAPPDATA%\Temp\pytest-of-<用户名>` 堆积 1.06GB / 219,866 文件 / 106,146 目录联接，先证明 0 个联接指向根目录之外，再用 lstat 走链（只 unlink 联接、不下钻）删除，零失败；工作区 `.tmp-full-30627` / `.tmp-d83` 与 vendor 临时日志一并清掉。
+- **验证**：`ruff check .` 干净；相关模块定向 pytest **229 passed**（识屏 overlay / result_panel / actions / host + 帧路径 + frameseq + overlay_window）；插件 `tsc --noEmit` / `node --check client/voice.mjs` 净、`node --test` **506/506**；vendor 全量 **7047 passed, 15 skipped, 20 warnings in 782.54s (0:13:02)**（收集 7062，未加环境变量前缀）。无决策面变化，设计稿不新增行；SETTINGS-CHANGE-GATES 不需条目。

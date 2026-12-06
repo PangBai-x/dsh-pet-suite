@@ -14,6 +14,8 @@ import {
   applyTtsBinding,
   escapeTtsXml,
   synthesizeEdgeRing,
+  ttsVoicesForRing,
+  cleanTtsPitch,
   cleanTtsSpeed,
   cleanTtsText,
   normalizeTtsConfig,
@@ -268,4 +270,62 @@ test('归一化：未知协议 id 不静默当 edge 用', () => {
     ttsChain: [{ id: 'edge-tts', voice: 'zh-CN-XiaoxiaoNeural' }, { id: 'weird-proto', baseUrl: 'https://a.example' }],
   })
   assert.deepEqual(cfg.ttsChain.map((r) => r.id), ['edge-tts', 'openai-speech'])
+})
+
+/* ---------------------------------------------------------------- D130 音色下拉 + 音调 */
+
+test('D130：音调 0 = 默认；脏值钳制，缓存键区分音调（不同音调不复用音频）', () => {
+  assert.equal(cleanTtsPitch(0), 0)
+  assert.equal(cleanTtsPitch(undefined), 0)
+  assert.equal(cleanTtsPitch(12.7), 13)
+  assert.equal(cleanTtsPitch(999), 100)
+  assert.equal(cleanTtsPitch(-999), -100)
+  assert.equal(cleanTtsPitch('oops'), 0)
+  const base = ring({ voice: 'alloy' })
+  assert.notEqual(ttsCacheKey(base, { text: '同一句' }), ttsCacheKey(base, { text: '同一句', pitch: 20 }))
+  assert.equal(ttsCacheKey(base, { text: '同一句', pitch: 0 }), ttsCacheKey(base, { text: '同一句' }))
+  const cfg = normalizeTtsConfig({ ttsChain: [{ ...base, name: '主合成', pitch: 30 }] })
+  assert.equal(cfg.ttsChain[0].name, '主合成')
+  assert.equal(cfg.ttsChain[0].pitch, 30)
+})
+
+test('D130：edge 环把音调传给合成器（+Hz / -Hz），0 时不污染请求', async () => {
+  const calls = []
+  const synth = async (voice, text, speed, pitch) => { calls.push({ voice, text, speed, pitch }); return new Uint8Array([1]) }
+  await synthesizeEdgeRing(
+    { id: 'edge-tts', voice: 'zh-CN-YunxiNeural', speed: 1 },
+    { text: '你好', pitch: -15 }, synth,
+  )
+  assert.deepEqual(calls[0], { voice: 'zh-CN-YunxiNeural', text: '你好', speed: 1, pitch: '-15Hz' })
+  await synthesizeEdgeRing(
+    { id: 'edge-tts', voice: 'zh-CN-YunxiNeural', pitch: 20 },
+    { text: '你好' }, synth,
+  )
+  assert.equal(calls[1].pitch, '+20Hz')
+  await synthesizeEdgeRing(
+    { id: 'edge-tts', voice: 'zh-CN-YunxiNeural' },
+    { text: '你好' }, synth,
+  )
+  assert.equal(calls[2].pitch, '+0Hz')
+})
+
+test('D130：音色列表——edge 走实时目录并映射 ShortName，openai 走内置名单；失败显式返回 error', async () => {
+  const edge = await ttsVoicesForRing(
+    { id: 'edge-tts', voice: DEFAULT_EDGE_VOICE },
+    { edgeVoices: async () => [
+      { ShortName: 'zh-CN-XiaoxiaoNeural', DisplayName: '晓晓', Locale: 'zh-CN' },
+      { ShortName: 'en-US-JennyNeural', DisplayName: 'Jenny', Locale: 'en-US' },
+    ] },
+  )
+  assert.equal(edge.source, 'edge')
+  assert.deepEqual(edge.voices.map((v) => v.id), ['zh-CN-XiaoxiaoNeural', 'en-US-JennyNeural'])
+  assert.equal(edge.voices[0].name, '晓晓')
+
+  const openai = await ttsVoicesForRing(ring(), {})
+  assert.equal(openai.source, 'openai-static')
+  assert.ok(openai.voices.some((v) => v.id === 'alloy'))
+
+  const broken = await ttsVoicesForRing({ id: 'edge-tts' }, { edgeVoices: async () => { throw new Error('network down') } })
+  assert.deepEqual(broken.voices, [{ id: DEFAULT_EDGE_VOICE, name: '晓晓（默认）' }])
+  assert.match(broken.error, /network down/)
 })

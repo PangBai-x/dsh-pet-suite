@@ -284,7 +284,7 @@ test('D104 /pet 记忆 对话 <关键词>：回查本档对话日志；服务缺
     const run = async (input) => (await petCmd.handler({ agent, rawInput: input })).text
     const hit = await run('记忆 对话 火箭')
     assert.match(hit, /命中 1 条/)
-    assert.match(hit, /\[QQ 私聊\].*火箭/)
+    assert.match(hit, /\[QQ 主人\].*火箭/)
     const miss = await run('记忆 对话 不存在')
     assert.match(miss, /没有包含/)
     dispose()
@@ -338,7 +338,7 @@ test('D106 /pet 记忆 对话 <关键词>：回查直播事件行显示为「事
     const petCmd = registered.find((d) => d.name === 'pet')
     const hit = (await petCmd.handler({ agent, rawInput: '记忆 对话 火箭' })).text
     assert.match(hit, /命中 1 条/)
-    assert.match(hit, /\[直播 1·礼物\] 事件: \[礼物\] 老板 送了 火箭/)
+    assert.match(hit, /\[b站-礼物\] 事件: \[礼物\] 老板 送了 火箭/)
     assert.doesNotMatch(hit, /助手: /, '事件行不误标为助手')
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })

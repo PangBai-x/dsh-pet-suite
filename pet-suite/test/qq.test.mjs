@@ -1023,6 +1023,20 @@ test('D70 ownerOpenids：命中 = owner trust + 私聊进 qq-private（开箱共
   assert.ok(h2.logs.some((l) => l.includes('trust=dm-other')), '未命中 = dm-other')
 })
 
+test('D133：多个 owner openid 都算主人，私聊共用 qq-private（同一个人多个号）', async (t2) => {
+  const h = await makeOfficialHarness({ config: officialCfg({ ownerOpenids: ['openid-a', 'openid-b'] }) })
+  t2.after(h.cleanup)
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-a' }, content: '在吗' })
+  await waitFor(() => h.prompts.length === 1)
+  assert.ok(h.logs.some((l) => l.includes('trust=owner')), 'openid-a = owner')
+  driveGeneration(h.hub, 'sess-1', h.prompts[0].requestId)
+  await waitFor(() => h.sends().length === 1)
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm2', author: { user_openid: 'openid-b' }, content: '我也在' })
+  await waitFor(() => h.prompts.length === 2)
+  assert.ok(h.logs.some((l) => l.includes('trust=owner')), 'openid-b = owner')
+  assert.equal(h.logs.filter((l) => l.includes('entry=qq-private')).length >= 2, true, '两个主人 ID 共用 qq-private')
+})
+
 test('D70 命令直达：owner c2c /pet 状态 → 零 LLM + REST 直发（不占闸门）', async (t2) => {
   const h = await makeOfficialHarness()
   t2.after(h.cleanup)

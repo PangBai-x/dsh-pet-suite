@@ -345,7 +345,7 @@ window.__ModuleLoader__.load({
           model: 'FunAudioLLM/SenseVoiceSmall',
         },
       ]
-      const EMPTY_RING = { id: 'openai-chat', baseUrl: '', model: '', apiKeyEnv: '', apiKey: '' }
+      const EMPTY_RING = { id: 'openai-chat', name: '', baseUrl: '', model: '', apiKeyEnv: '', apiKey: '' }
       const LOCAL_PROTOCOL = 'funasr-local'
       const LOCAL_LANGUAGES = ['', 'zh', 'en', 'ja', 'ko', 'yue']
       const inputStyle = {
@@ -365,11 +365,16 @@ window.__ModuleLoader__.load({
         border: '1px solid var(--border, rgba(127,127,127,.35))',
         background: 'transparent', color: 'inherit', cursor: 'pointer',
       }
+      // D134：与 field() 里的 input/select 同高（32px）。凡按钮与 field 同排，
+      // 一律用这个样式 + 容器 alignItems:'flex-end'——否则按钮按 30px 居中到
+      // 「标签+输入框」整列上，视觉上比输入框高出一截（添加群入口/删除按钮实测）。
+      const fieldButtonStyle = { ...buttonStyle, height: 32, alignSelf: 'flex-end' }
 
       function normalizeRing(ring) {
         const raw = ring && typeof ring === 'object' ? ring : {}
         return {
           id: raw.id === 'openai-chat-audio' ? 'openai-chat' : (raw.id || 'openai-chat'),
+          name: typeof raw.name === 'string' ? raw.name.trim() : '',
           baseUrl: typeof raw.baseUrl === 'string' ? raw.baseUrl : '',
           model: typeof raw.model === 'string' ? raw.model : '',
           apiKeyEnv: typeof raw.apiKeyEnv === 'string' ? raw.apiKeyEnv : '',
@@ -480,6 +485,7 @@ window.__ModuleLoader__.load({
               const normalized = normalizeRing(ring)
               return {
                 id: normalized.id,
+                name: normalized.name,
                 baseUrl: String(ring.baseUrl || '').trim(),
                 model: String(ring.model || '').trim(),
                 apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
@@ -516,11 +522,12 @@ window.__ModuleLoader__.load({
             },
           },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（主）' : ''}`),
+            h('strong', { style: { fontSize: 13 } }, `${ring.name || `供应商 ${index + 1}`}${index === 0 ? '（主）' : ''}`),
             h('span', { style: { flex: 1 } }),
             h('button', { type: 'button', style: buttonStyle, disabled: index === 0, onClick: () => move(index, -1), title: '上移' }, '↑'),
             h('button', { type: 'button', style: buttonStyle, disabled: index === rings.length - 1, onClick: () => move(index, 1), title: '下移' }, '↓'),
             h('button', { type: 'button', style: buttonStyle, onClick: () => remove(index), title: '删除这个供应商' }, '删除')),
+          field('供应商名（显示名，空 = 用协议/序号）', textInput(ring.name, (v) => update(index, { name: v }), { placeholder: `如 识别${index + 1}`, disabled: !writable })),
           h('label', { style: fieldStyle },
             h('span', { style: labelStyle }, '协议'),
             h('select', {
@@ -597,17 +604,20 @@ window.__ModuleLoader__.load({
         // D84：微软 Edge 在线朗读（免费兜底）——零配置，只需音色名
         { id: 'edge-tts', label: 'Edge TTS（微软在线朗读 · 免费）', base: '', model: '', voice: 'zh-CN-XiaoxiaoNeural' },
       ]
-      const EMPTY_TTS_RING = { id: 'openai-speech', baseUrl: '', model: 'tts-1', voice: 'alloy', speed: 1, apiKeyEnv: '', apiKey: '' }
+      const EMPTY_TTS_RING = { id: 'openai-speech', name: '', baseUrl: '', model: 'tts-1', voice: 'alloy', speed: 1, pitch: 0, apiKeyEnv: '', apiKey: '' }
 
       function normalizeTtsRing(ring) {
         const protocol = TTS_PROTOCOLS.find((p) => p.id === (ring?.id || 'openai-speech')) || TTS_PROTOCOLS[0]
         const isEdge = protocol.id === 'edge-tts'
         return {
           id: protocol.id,
+          name: String(ring?.name ?? '').trim(),
+          channelId: String(ring?.channelId ?? '').trim(),
           baseUrl: isEdge ? '' : String(ring?.baseUrl ?? protocol.base ?? ''),
           model: isEdge ? '' : String(ring?.model ?? protocol.model ?? ''),
           voice: String(ring?.voice ?? protocol.voice ?? ''),
           speed: Number(ring?.speed ?? 1) || 1,
+          pitch: Number(ring?.pitch ?? 0) || 0,
           apiKeyEnv: isEdge ? '' : String(ring?.apiKeyEnv ?? ''),
           apiKey: isEdge ? '' : String(ring?.apiKey ?? ''),
         }
@@ -619,6 +629,16 @@ window.__ModuleLoader__.load({
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
+        const [voices, setVoices] = useState([])
+        useEffect(() => {
+          if (view === 'summary') return
+          let alive = true
+          fetch('/pet/v1/admin/tts/voices')
+            .then((r) => r.json().catch(() => null))
+            .then((body) => { if (alive) setVoices(Array.isArray(body?.channels) ? body.channels : []) })
+            .catch(() => { if (alive) setVoices([]) })
+          return () => { alive = false }
+        }, [view])
         if (view === 'summary') {
           return h('span', null, '语音合成：供应商链（OpenAI 兼容 /audio/speech · Edge TTS 免费兜底），按顺序兜底；桌宠/QQ/Web 共用这一份配置')
         }
@@ -652,10 +672,13 @@ window.__ModuleLoader__.load({
               const normalized = normalizeTtsRing(ring)
               return {
                 id: normalized.id,
+                name: normalized.name,
+                channelId: normalized.channelId,
                 baseUrl: String(ring.baseUrl || '').trim(),
                 model: String(ring.model || '').trim(),
                 voice: String(ring.voice || '').trim(),
                 speed: Number(ring.speed) || 1,
+                pitch: Math.max(-100, Math.min(100, Math.round(Number(ring.pitch) || 0))),
                 apiKeyEnv: String(ring.apiKeyEnv || '').trim(),
                 apiKey: String(ring.apiKey || '').trim(),
               }
@@ -680,6 +703,11 @@ window.__ModuleLoader__.load({
         }
         const cards = rings.map((ring, index) => {
           const protocol = TTS_PROTOCOLS.find((p) => p.id === ring.id) || TTS_PROTOCOLS[0]
+          const ringKey = String(ring.channelId || '').trim() || ring.id
+          const voiceEntry = voices.find((v) => v.id === ringKey || v.id === ring.id) || null
+          const voiceList = (voiceEntry?.voices || []).map((v) => ({ value: v.id, label: v.name && v.name !== v.id ? `${v.name}（${v.id}）` : v.id }))
+          if (ring.voice && !voiceList.some((v) => v.value === ring.voice)) voiceList.unshift({ value: ring.voice, label: `${ring.voice}（当前配置）` })
+          if (!voiceList.some((v) => v.value === '')) voiceList.unshift({ value: '', label: '（用协议默认音色）' })
           return h('div', {
             key: index,
             style: {
@@ -688,11 +716,12 @@ window.__ModuleLoader__.load({
             },
           },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（主）' : ''}`),
+            h('strong', { style: { fontSize: 13 } }, `${ring.name || `供应商 ${index + 1}`}${index === 0 ? '（主）' : ''}`),
             h('span', { style: { flex: 1 } }),
             h('button', { type: 'button', style: buttonStyle, disabled: index === 0, onClick: () => move(index, -1), title: '上移' }, '↑'),
             h('button', { type: 'button', style: buttonStyle, disabled: index === rings.length - 1, onClick: () => move(index, 1), title: '下移' }, '↓'),
             h('button', { type: 'button', style: buttonStyle, onClick: () => remove(index), title: '删除这个供应商' }, '删除')),
+          field('供应商名（档卡绑定下拉显示）', textInput(ring.name, (v) => update(index, { name: v }), { placeholder: `如 合成${index + 1}` })),
           h('label', { style: labelStyle }, '协议'),
           h('select', {
             value: ring.id,
@@ -723,12 +752,17 @@ window.__ModuleLoader__.load({
                 h('label', { style: labelStyle }, '模型'),
                 h('input', { type: 'text', value: ring.model, placeholder: protocol.model, style: inputStyle, onChange: (e) => update(index, { model: e.currentTarget.value }) }))
               : null,
-            h('div', { style: { flex: '1 1 160px', display: 'flex', flexDirection: 'column', gap: 4 } },
-              h('label', { style: labelStyle }, '默认音色'),
-              h('input', { type: 'text', value: ring.voice, placeholder: protocol.voice, style: inputStyle, onChange: (e) => update(index, { voice: e.currentTarget.value }) })),
+            h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '默认音色（下拉）'),
+              selectInput(ring.voice, voiceList, (v) => update(index, { voice: v }), !writable),
+              voiceEntry?.error ? h('span', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)' } }, voiceEntry.error) : null),
             h('div', { style: { flex: '0 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
               h('label', { style: labelStyle }, '语速'),
-              h('input', { type: 'number', min: 0.5, max: 2, step: 0.05, value: ring.speed, style: inputStyle, onChange: (e) => update(index, { speed: Number(e.currentTarget.value) }) }))),
+              h('input', { type: 'number', min: 0.5, max: 2, step: 0.05, value: ring.speed, style: inputStyle, onChange: (e) => update(index, { speed: Number(e.currentTarget.value) }) })),
+            h('div', { style: { flex: '0 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
+              h('label', { style: labelStyle }, '音调（Hz，0 = 默认）'),
+              h('input', { type: 'number', min: -100, max: 100, step: 5, value: ring.pitch ?? 0, style: inputStyle, onChange: (e) => update(index, { pitch: Number(e.currentTarget.value) }) })),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '音调目前只对 Edge TTS 生效；OpenAI 兼容协议没有这个参数。')),
           protocol.id !== 'edge-tts'
             ? h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
               h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
@@ -895,7 +929,7 @@ window.__ModuleLoader__.load({
               `最近 openid：—（收到第一条私聊/群消息后出现在这里；被动回复在途 ${official.pendingReplies ?? 0} 条）`))
       }
 
-      function QqConfigPage({ view, form, overview, reloadOverview, coreForm }) {
+      function QqConfigPage({ view, form, overview, reloadOverview, coreForm, tab = 'general' }) {
         const snapshot = form?.state
         const [draft, setDraft] = useState(null)
         const [status, setStatus] = useState('')
@@ -1012,26 +1046,27 @@ window.__ModuleLoader__.load({
             type: 'number', style: inputStyle, value, min: opts.min, max: opts.max,
             disabled: !writable, onChange: (e) => onChange(e.currentTarget.value),
           }))
+        const titles = { general: 'QQ · 通用配置', onebot: 'QQ · OneBot 11', official: 'QQ · 官方 Bot' }
+        const intros = {
+          general: '群内默认仅 @ 触发；主人不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。任何语音失败都会自动降级补发文本（红线 7）。搜索 / 推理按通道配置；回复字数上限按档设置，档与入口里每个档卡单独填。',
+          onebot: '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。管理员 QQ 号在这里配，两种传输可并存。',
+          official: 'QQ 开放平台官方 Bot（appid + secret）。只收「@ 它」的群消息与私聊；openid 是平台按机器人 + 用户生成的稳定 ID，和 OneBot 的 QQ 号是两套。被动回复每条消息最多 5 次（60 分钟内）。',
+        }
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
-          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, 'QQ（OneBot 11）'),
-          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
-            '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。'
-            + '群内默认仅 @ 触发；主人（管理员 QQ）不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。'
-            + '语音：收到的语音消息经 silk 解码走「语音识别」链转写（群语音限频防成本攻击）；'
-            + '回复可合成语音（TTS 随 core 常驻，配置「聊天配置 → 语音合成」供应商链即可，ffmpeg 用于 silk 转码）——'
-            + '任何语音失败都会自动降级补发文本，绝不静默（红线 7）。'
-            + '回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」）：设了才写进提示词让她照着写短、发送时超出才截断；留空 = 不限制；未绑档、生成失败这类系统提示不受此限。'),
-          h(QqStatusCard, { data: qqStatusData, error: qqStatusError }),
-          h(EntryBindingSection, {
-            title: '入口绑定（QQ 私聊 / 群聊）',
-            entries: ['qq-private', ...(overview?.knownEntries ?? []).filter((e) => e.startsWith('qq-group:') || e.startsWith('qq-official-group:') || e.startsWith('dm:'))],
-            overview, reloadOverview, allowCustomGroup: true,
-          }),
-          h(ChannelKnobFields, {
-            channel: 'qq', snapshot: coreForm?.snapshot, mutate: coreForm?.mutate,
-            hint: 'QQ 官方 Bot 与 OneBot 两种传输共用这一份；群场景默认关搜索 / 低推理，私聊按这里的值。入口级 /pet 搜索|推理 覆盖优先。',
-          }),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, titles[tab] || titles.general),
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } }, intros[tab] || intros.general),
+          tab === 'general' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+            h(QqStatusCard, { data: qqStatusData, error: qqStatusError }),
+            h(EntryBindingSection, {
+              title: '入口绑定（QQ 主人 / 群聊）',
+              entries: ['qq-private', ...(overview?.knownEntries ?? []).filter((e) => e.startsWith('qq-group:') || e.startsWith('qq-official-group:') || e.startsWith('dm:'))],
+              overview, reloadOverview, allowCustomGroup: true,
+            }),
+            h(ChannelKnobFields, {
+              channel: 'qq', snapshot: coreForm?.snapshot, mutate: coreForm?.mutate,
+              hint: 'QQ 官方 Bot 与 OneBot 两种传输共用这一份；群场景默认关搜索 / 低推理，私聊按这里的值。入口级 /pet 搜索|推理 覆盖优先。',
+            })) : null,
+          tab === 'onebot' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.onebot.enabled, disabled: !writable, onChange: (e) => patchOnebot({ enabled: e.target.checked }) }),
               '启用 OneBot 传输'),
@@ -1043,9 +1078,11 @@ window.__ModuleLoader__.load({
               h('div', { style: { flex: '1 1 200px', display: 'flex', flexDirection: 'column', gap: 4 } },
                 h('label', { style: labelStyle }, 'token（明文，可留空则用凭据名）'),
                 h('input', { type: 'password', style: inputStyle, value: base.onebot.token, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOnebot({ token: e.currentTarget.value }) }))),
-            field('管理员 QQ 号（逗号分隔；owner 判定，不受群闸门抑制）',
-              textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable })),
-            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 10 } },
+            field('主人 / 管理员 QQ 号（逗号分隔；多个号都算同一个主人，私聊共用 QQ 主人入口）',
+              textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable }))
+          ) : null,
+          tab === 'official' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
               h('strong', { style: { fontSize: 13 } }, '官方 Bot（QQ 开放平台，D70）'),
               h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
                 h('input', { type: 'checkbox', checked: base.official.enabled, disabled: !writable, onChange: (e) => patchOfficial({ enabled: e.target.checked }) }),
@@ -1060,13 +1097,13 @@ window.__ModuleLoader__.load({
                   h('input', { type: 'password', style: inputStyle, value: base.official.appSecret, autoComplete: 'off', disabled: !writable, onChange: (e) => patchOfficial({ appSecret: e.currentTarget.value }) }))),
               h('div', { style: { display: 'flex', gap: 8, alignItems: 'flex-end', flexWrap: 'wrap' } },
                 h('div', { style: { flex: 1, minWidth: 260, display: 'flex', flexDirection: 'column', gap: 4 } },
-                  h('label', { style: labelStyle }, '主人 openid 列表（逗号分隔；官方传输 owner 判定）'),
+                  h('label', { style: labelStyle }, '主人 openid 列表（逗号分隔；多个 ID 都算同一个主人，私聊共用 QQ 主人入口）'),
                   textInput(base.ownerOpenidsText, (v) => patch({ ownerOpenidsText: v }), { placeholder: '私聊机器人一句即出现在「添加」面板；也可手填', spellCheck: false, disabled: !writable })),
                 h('button', {
                   type: 'button',
                   disabled: !writable,
                   onClick: () => setShowOpenidPicker((v) => !v),
-                  style: { ...buttonStyle, whiteSpace: 'nowrap' },
+                  style: { ...fieldButtonStyle, whiteSpace: 'nowrap' },
                 }, showOpenidPicker ? '收起 ▴' : '添加 ▾')),
               showOpenidPicker
                 ? h('div', {
@@ -1102,15 +1139,16 @@ window.__ModuleLoader__.load({
                 '官方传输只收「@ 它」的群消息与「私聊它」的消息（平台特性）；openid 是平台按「机器人 appid + 用户」生成的匿名稳定 ID（拿不到 QQ 号，故此处与 OneBot 的管理员 QQ 号是两套）。'
                 + '主人支持填多个（逗号分隔）；所有主人——无论从 OneBot（QQ 号）还是官方传输（openid）进来——私聊共用 qq-private 同一档同一份对话记忆。'
                 + '群入口按 openid 独立（qq-official-group:*，需在「档与入口」绑定档后才会生成）。'
-                + '被动回复每条消息最多 5 次（60 分钟内），回复单条上限沿用下方闸门配置。'))),
-          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+                + '被动回复每条消息最多 5 次（60 分钟内），回复单条上限沿用「通用配置」里的闸门。')))
+          : null,
+          tab === 'general' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.gate.requireAt, disabled: !writable, onChange: (e) => patchGate({ requireAt: e.target.checked }) }),
               '群内仅 @ 机器人触发（关掉后群里所有文本都会接话，慎关）'),
             h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
               numberField('单群每分钟回复上限', base.gate.perGroupPerMinute, (v) => patchGate({ perGroupPerMinute: v }), { min: 1, max: 60 }),
               numberField('单群每分钟语音转写上限', base.gate.voicePerGroupPerMinute, (v) => patchGate({ voicePerGroupPerMinute: v }), { min: 1, max: 60 }),
-              numberField('同用户冷却（秒）', base.gate.userCooldownSec, (v) => patchGate({ userCooldownSec: v }), { min: 0, max: 3600 }))),
+              numberField('同用户冷却（秒）', base.gate.userCooldownSec, (v) => patchGate({ userCooldownSec: v }), { min: 0, max: 3600 })),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
             field('输出模式', h('select', {
               style: inputStyle, value: base.outputMode, disabled: !writable,
@@ -1120,7 +1158,7 @@ window.__ModuleLoader__.load({
               textInput(base.ffmpegPath, (v) => patch({ ffmpegPath: v }), { placeholder: '如 C:/path/ffmpeg.exe（也可装进 PATH）', spellCheck: false, disabled: !writable })),
             h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
               h('input', { type: 'checkbox', checked: base.unboundNotice, disabled: !writable, onChange: (e) => patch({ unboundNotice: e.target.checked }) }),
-              '主人私聊入口未绑档时回复提示（群内始终静默）')),
+              '主人私聊入口未绑档时回复提示（群内始终静默）'))) : null,
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
             h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, saving ? '保存中…' : '保存'),
             status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
@@ -1405,14 +1443,14 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
           h('h2', { style: { margin: 0, fontSize: 16, fontWeight: 600 } }, '直播（B 站弹幕）'),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
-            '插件以匿名身份连 B 站弹幕 ws（社区通用协议）。弹幕进「直播·弹幕」窗（抽样 + 冷却 + 敏感词节流），'
-            + '主人 UID 的弹幕进「直播·主人」窗（绕节流），礼物/上舰/关注进「直播·互动」窗（谢礼文案由 LLM 生成）。'
+            '插件以匿名身份连 B 站弹幕 ws（社区通用协议）。弹幕进「b站-弹幕」窗（抽样 + 冷却 + 敏感词节流），'
+            + '主人 UID 的弹幕进「b站-主人」窗（绕节流），礼物/上舰/关注进「b站-礼物」窗（谢礼文案由 LLM 生成）。'
             + '三窗出厂不绑档（D22 零自动建档）——在下面直接给 live 入口绑档后才会生成。'
             + '桌宠离线时暂停全部生成（桌宠是唯一投递面）；回复直接落会话，桌宠半负责气泡/朗读。'
             + '回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」；谢礼与弹幕回复同一口径），留空 = 不限制；桌宠读的是会话原文、不做截断。'),
           h(LiveStatusCard),
           h(EntryBindingSection, {
-            title: '入口绑定（直播礼物 / 主人 / 弹幕）',
+            title: '入口绑定（b站-礼物 / b站-主人 / b站-弹幕）',
             entries: [...new Set([
               ...(overview?.knownEntries ?? []).filter((e) => e.startsWith('live:')),
               ...(String(base.roomId || '').trim() ? ['p0', 'p1', 'p2'].map((p) => `live:${String(base.roomId).trim()}:${p}`) : []),
@@ -1421,7 +1459,7 @@ window.__ModuleLoader__.load({
           }),
           h(ChannelKnobFields, {
             channel: 'live', snapshot: coreForm?.snapshot, mutate: coreForm?.mutate,
-            hint: '三窗（礼物 / 主人 / 弹幕）共用这一份直播通道默认；弹幕不可信，出厂关搜索 / 低推理。',
+            hint: 'b站-礼物 / b站-主人 / b站-弹幕 三窗共用这一份直播通道默认；弹幕不可信，出厂关搜索 / 低推理。',
           }),
           h(LiveBridgeCard, { roomId: base.roomId }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
@@ -1556,7 +1594,7 @@ window.__ModuleLoader__.load({
           h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', alignItems: 'flex-end' } },
             field('联网搜索', selectInput(value.search, SEARCH_MODES.map((v) => ({ value: v, label: SEARCH_LABELS[v] })), (v) => patch({ search: v }), !writable)),
             field('推理等级', selectInput(value.reasoning, REASONING_MODES.map((v) => ({ value: v, label: REASONING_LABELS[v] })), (v) => patch({ reasoning: v }), !writable)),
-            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable || !draft, onClick: save }, '保存')),
+            h('button', { type: 'button', style: { ...fieldButtonStyle, fontWeight: 600 }, disabled: !writable || !draft, onClick: save }, '保存')),
           h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
             hint || '这里是本通道的默认；某个入口用 /pet 搜索、/pet 推理 改过的粘性覆盖优先于这里。档级模型绑定里显式选的推理等级也优先。'),
           status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null)
@@ -1570,18 +1608,20 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [customGroup, setCustomGroup] = useState('')
         const [extra, setExtra] = useState([])
+        const [hidden, setHidden] = useState([])
         const slots = overview?.slots ?? []
         const labels = overview?.entryLabels ?? {}
         const bindings = overview?.bindings ?? {}
-        const all = [...new Set([...(entries || []), ...extra])]
+        const all = [...new Set([...(entries || []), ...extra])].filter((entry) => !hidden.includes(entry))
         const labelOf = (entry) => {
           if (labels[entry]) return labels[entry]
           if (entry.startsWith('qq-group:')) return `QQ 群 ${entry.slice('qq-group:'.length)}`
           if (entry.startsWith('qq-official-group:')) return `QQ 群 ${entry.slice('qq-official-group:'.length)}（官方）`
           if (entry.startsWith('live:')) {
-            const [room, phase] = entry.slice('live:'.length).split(':')
+            // D130：三窗显示名与会话标题同源（b站-礼物 / b站-主人 / b站-弹幕），不再带 p0/p1/p2 和房号。
+            const phase = entry.slice('live:'.length).split(':')[1]
             const name = { p0: '礼物', p1: '主人', p2: '弹幕' }[phase] || phase
-            return `直播 ${room}${name ? `·${name}` : ''}`
+            return `b站-${name || ''}`
           }
           return entry
         }
@@ -1591,8 +1631,10 @@ window.__ModuleLoader__.load({
             const { data } = await postAdmin(BINDINGS_ADMIN_API, body)
             setStatus(data.ok ? (data.note || '已更新') : `失败：${data.error || '未知错误'}`)
             if (data.ok) reloadOverview?.()
+            return data.ok === true
           } catch (error) {
             setStatus(`失败：${error?.message || '网络错误'}`)
+            return false
           }
         }
         const addGroup = () => {
@@ -1602,22 +1644,36 @@ window.__ModuleLoader__.load({
           if (!all.includes(entry)) setExtra([...extra, entry])
           setCustomGroup('')
         }
+        // D133：用户加进来的群入口要能删——已绑档的先解绑，再从当前列表移除。
+        const removeEntry = async (entry) => {
+          if (bindings[entry]?.slotId) {
+            const ok = await apply({ op: 'unbind', entry })
+            if (!ok) { setStatus(`移除失败：入口「${labelOf(entry)}」解绑失败，未从列表移除`); return }
+          }
+          setHidden((prev) => (prev.includes(entry) ? prev : [...prev, entry]))
+          setExtra((prev) => prev.filter((item) => item !== entry))
+          setStatus(`已移除入口「${labelOf(entry)}」${bindings[entry]?.slotId ? '（已解绑）' : ''}`)
+        }
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
           h('span', { style: labelStyle }, title),
           h('span', { style: { fontSize: 11.5, opacity: 0.65 } }, '选档即绑定；未绑的入口按 D22 静默丢弃，不会自动建档。'),
           ...all.map((entry) => {
             const bound = bindings[entry]?.slotId || '（未绑定）'
+            const canRemove = allowCustomGroup && (entry.startsWith('qq-group:') || entry.startsWith('qq-official-group:'))
             return h('div', { key: entry, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
               h('span', { style: { fontSize: 12, flex: '1 1 130px' } }, labelOf(entry)),
               field('所属档', selectInput(bound, ['（未绑定）', ...slots.map((s) => ({ value: s.id, label: s.name }))], (v) => {
                 if (v === bound) return
                 void apply(v === '（未绑定）' ? { op: 'unbind', entry } : { op: 'rebind', entry, slotName: v })
-              })))
+              })),
+              canRemove
+                ? h('button', { type: 'button', style: fieldButtonStyle, title: '从入口列表移除（已绑档会先解绑）', onClick: () => void removeEntry(entry) }, '删除')
+                : null)
           }),
           allowCustomGroup
             ? h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
               field('新群号（QQ 群）', textInput(customGroup, setCustomGroup, { placeholder: '如 123456' })),
-              h('button', { type: 'button', style: buttonStyle, onClick: addGroup }, '＋ 添加群入口'))
+              h('button', { type: 'button', style: fieldButtonStyle, onClick: addGroup }, '＋ 添加群入口'))
             : null,
           status ? h('span', { style: { fontSize: 11.5, opacity: 0.8 } }, status) : null)
       }
@@ -1814,9 +1870,9 @@ window.__ModuleLoader__.load({
               : h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
                 dm.provider && dm.model
                   ? '蒸馏固定用这个模型（地址/密钥在 DSH 设置→模型）；给蒸馏单独配一个便宜/大上下文的模型可省钱。'
-                  : '当前跟随聊天链首。蒸馏每次喂入一天对话（≤200 行），400k 上下文的模型足够；单配模型的价值主要是省钱/换快模型。')),
+                  : '当前跟随聊天链首。蒸馏每次喂入一天对话（≤200 行），常规上下文的模型已足够；单配模型的价值主要是省钱/换快模型。')),
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
-            '自动触发只处理今天之前的对话（「次日凌晨补昨日」口径）；手动 /pet 记忆 提炼 会连今天的一起提炼，且只对已启用蒸馏的档生效。蒸馏失败会显式留痕（/pet 记忆 状态 可见），不会静默。对话上下文与自动压缩遵循 DSH 模型设置里的 contextWindow（当前 400k）。'),
+            '自动触发只处理今天之前的对话（「次日凌晨补昨日」口径）；手动 /pet 记忆 提炼 会连今天的一起提炼，且只对已启用蒸馏的档生效。蒸馏失败会显式留痕（/pet 记忆 状态 可见），不会静默。对话上下文与自动压缩遵循 DSH 模型设置里的 contextWindow，具体容量以 DSH 当前配置为准。'),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
             h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存蒸馏设置'),
             status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
@@ -1857,11 +1913,11 @@ window.__ModuleLoader__.load({
           return () => { alive = false }
         }, [])
         const base = draft ?? {
-          chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c })) : [],
+          chatChain: Array.isArray(value.chatChain) ? value.chatChain.map((c) => ({ ...c, name: String(c?.name ?? '') })) : [],
           // D83：视觉模型（截图提问 / 看看屏幕 / 主动识屏）；空 = 跟随聊天链
           visionModel: value.visionModel && typeof value.visionModel === 'object'
-            ? { provider: String(value.visionModel.provider || ''), model: String(value.visionModel.model || '') }
-            : { provider: '', model: '' },
+            ? { provider: String(value.visionModel.provider || ''), model: String(value.visionModel.model || ''), name: String(value.visionModel.name || '') }
+            : { provider: '', model: '', name: '' },
         }
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
         const save = async () => {
@@ -1873,7 +1929,7 @@ window.__ModuleLoader__.load({
             // 失败就把用户配置清掉。
             const known = new Set(providers.map((provider) => provider.id))
             const clean = base.chatChain
-              .map((item) => ({ provider: String(item.provider || '').trim(), model: String(item.model || '').trim() }))
+              .map((item) => ({ provider: String(item.provider || '').trim(), model: String(item.model || '').trim(), name: String(item.name || '').trim() }))
               .filter((item) => item.provider && item.model)
               .filter((item) => providers.length === 0 || known.has(item.provider))
             // D83：视觉模型——provider/model 任一为空 = 清空（跟随聊天链）；
@@ -1883,7 +1939,7 @@ window.__ModuleLoader__.load({
             const visionModelId = String(visionRaw.model || '').trim()
             const visionClean = visionProvider && visionModelId
               && (providers.length === 0 || known.has(visionProvider))
-              ? { provider: visionProvider, model: visionModelId }
+              ? { provider: visionProvider, model: visionModelId, name: String(visionRaw.name || '').trim() }
               : { provider: '', model: '' }
             const ops = [
               { op: 'set', path: ['chatChain'], value: clean },
@@ -1928,7 +1984,7 @@ window.__ModuleLoader__.load({
             },
           },
           h('div', { style: { display: 'flex', alignItems: 'center', gap: 6 } },
-            h('strong', { style: { fontSize: 13 } }, `供应商 ${index + 1}${index === 0 ? '（链首）' : ''}`),
+            h('strong', { style: { fontSize: 13 } }, `${item.name || `供应商 ${index + 1}`}${index === 0 ? '（链首）' : ''}`),
             h('span', { style: { flex: 1 } }),
             h('button', { type: 'button', style: buttonStyle, disabled: !writable || index === 0, onClick: () => {
               // 注意：必须从 source（数据）派生，chain 是本轮渲染出来的 VNode 数组
@@ -1940,6 +1996,9 @@ window.__ModuleLoader__.load({
             h('button', { type: 'button', style: buttonStyle, disabled: !writable, onClick: () => {
               patch({ chatChain: source.filter((_, i) => i !== index) })
             }, title: '删除这个供应商' }, '删除')),
+          field('供应商名（档卡模型下拉显示）', textInput(item.name || '', (v) => {
+            const next = source.slice(); next[index] = { ...item, name: v }; patch({ chatChain: next })
+          }, { placeholder: `如 模型${index + 1}`, disabled: !writable })),
           // 供应商：目录可用 = 下拉（当前值不在目录里也保留，不丢存量配置）；
           // 目录不可用 = 手填，绝不把用户堵死。
           h('label', { style: fieldStyle },
@@ -1986,7 +2045,7 @@ window.__ModuleLoader__.load({
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7, lineHeight: 1.7 } },
             '链首 = 档未绑定模型时的回退，其余按顺序兜底。供应商与模型从 DSH 已配置的模型里选；'
             + 'API 地址、协议（/v1/chat/completions、/v1/Responses、/v1/messages）和密钥在 '
-            + 'DSH「设置 → 模型 → 添加自定义供应商」里配。联网搜索 / 推理等级这些行为旋钮已按通道分散到「桌宠连接 / 聊天软件 · QQ / 直播 · BiliBili」各自的功能区；'
+            + 'DSH「设置 → 模型 → 添加自定义供应商」里配。联网搜索 / 推理等级这些行为旋钮已按通道分散到「桌宠连接 / 聊天软件 → QQ / 直播 → BiliBili」各自的功能区；'
             + 'Web 是会话总览，不是绑定入口，没有这里可配的旋钮。'),
           catalog.status === 'loading'
             ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '模型目录读取中…')
@@ -2009,10 +2068,11 @@ window.__ModuleLoader__.load({
                 const first = providers.find((provider) => (provider.models || []).length > 0) || providers[0]
                 patch({
                   // 从 source（数据）追加——chain 是本轮渲染的 VNode 数组，追加它会存进配置
-                  chatChain: [...source, {
-                    provider: first?.id || '',
-                    model: first?.models?.[0]?.id || '',
-                  }],
+                    chatChain: [...source, {
+                      provider: first?.id || '',
+                      model: first?.models?.[0]?.id || '',
+                      name: '',
+                    }],
                 })
               },
             }, '＋ 添加供应商')),
@@ -2032,12 +2092,13 @@ window.__ModuleLoader__.load({
               onClick: () => patch({ visionModel: { provider: '', model: '' } }),
               title: '清空后视觉入口跟随聊天链',
             }, '清空（跟随聊天模型）')),
+          field('视觉供应商名（显示名）', textInput(vision.name || '', (v) => patch({ visionModel: { ...vision, name: v } }), { placeholder: '如 看图主力', disabled: !writable })),
           h('label', { style: fieldStyle },
             h('span', { style: labelStyle }, '供应商'),
             providers.length > 0
               ? h('select', {
                 style: inputStyle, value: vision.provider, disabled: !writable,
-                onChange: (event) => { patch({ visionModel: { provider: event.target.value, model: '' } }) },
+                onChange: (event) => { patch({ visionModel: { ...vision, provider: event.target.value, model: '' } }) },
               }, [
                 h('option', { key: '__empty', value: '', style: optionStyle }, '（跟随聊天模型）'),
                 ...(visionProviderInfo || !vision.provider ? [] : [h('option', { key: '__current', value: vision.provider, style: optionStyle },
@@ -2153,7 +2214,7 @@ window.__ModuleLoader__.load({
 
       /** 单档编辑卡（D129：整卡一个「保存」按钮；入口绑定仍在各功能区）。
        *  isNew = 新建档：同一份完整表单，保存走 create op 一次落盘。 */
-      function SlotCard({ slot, cards, channels, catalog, slots, entryLabels, setStatus, reload, openConfirm, isNew = false, onCreate }) {
+      function SlotCard({ slot, cards, channels, catalog, slots, entryLabels, setStatus, reload, openConfirm, configuredChatProviders, configuredTtsChannels, isNew = false, onCreate }) {
         const [open, setOpen] = useState(isNew)
         const [nameDraft, setNameDraft] = useState(slot.name)
         const [folderDraft, setFolderDraft] = useState(slot.workspaceFolder || '')
@@ -2170,7 +2231,7 @@ window.__ModuleLoader__.load({
         const [limitDraft, setLimitDraft] = useState(limitText(slot.replyCharLimit))
         const [mainCardDraft, setMainCardDraft] = useState(slot.mainCardId || '')
         const [chatDraft, setChatDraft] = useState(slot.chatModel
-          ? { provider: slot.chatModel.provider, model: slot.chatModel.model, reasoningEffort: slot.chatModel.reasoningEffort || 'default' }
+          ? { provider: slot.chatModel.provider, model: slot.chatModel.model }
           : null)
         const [ttsDraft, setTtsDraft] = useState(slot.ttsBinding
           ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
@@ -2178,6 +2239,8 @@ window.__ModuleLoader__.load({
         // D115：蒸馏开关本地乐观态——勾选立即生效，避免异步 reload 期间受控 checkbox 回弹。
         const [distillOn, setDistillOn] = useState(slot.distillEnabled === true || slot.distillGroups === true)
         const [capsDraft, setCapsDraft] = useState(() => capsFromSlot(slot.capabilities))
+        // D134：刚保存成功的短时回显，给用户明确体感（按钮文案变「✓ 已保存」）。
+        const [justSaved, setJustSaved] = useState(false)
 
         // D110：SlotCard 按 slot.id 常驻，open 只切展示；reload() 后 slot 换新对象但
         // useState 不会重新初始化 —— 草稿必须跟随服务端字段同步，否则保存完再展开
@@ -2189,9 +2252,9 @@ window.__ModuleLoader__.load({
         useEffect(() => { setMainCardDraft(slot.mainCardId || '') }, [slot.mainCardId])
         useEffect(() => {
           setChatDraft(slot.chatModel
-            ? { provider: slot.chatModel.provider, model: slot.chatModel.model, reasoningEffort: slot.chatModel.reasoningEffort || 'default' }
+            ? { provider: slot.chatModel.provider, model: slot.chatModel.model }
             : null)
-        }, [slot.chatModel?.provider, slot.chatModel?.model, slot.chatModel?.reasoningEffort])
+        }, [slot.chatModel?.provider, slot.chatModel?.model])
         useEffect(() => {
           setTtsDraft(slot.ttsBinding
             ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
@@ -2235,15 +2298,18 @@ window.__ModuleLoader__.load({
         const readChat = () => {
           if (!chatDraft) return { ok: true, value: null }
           const provider = String(chatDraft.provider || '').trim()
-          const model = String(chatDraft.model || '').trim()
-          if (!provider || !model) return { ok: false }
-          return { ok: true, value: { provider, model, ...(chatDraft.reasoningEffort && chatDraft.reasoningEffort !== 'default' ? { reasoningEffort: chatDraft.reasoningEffort } : {}) } }
+          if (!provider) return { ok: false }
+          // D131：模型 id 已经在「聊天模型」里配好，档卡只选供应商，保存时从那条链带出来。
+          const model = (configuredChatProviders.find((o) => o.value === provider) || {}).model || ''
+          if (!model) return { ok: false }
+          return { ok: true, value: { provider, model } }
         }
         const readTts = () => {
           if (!ttsDraft) return { ok: true, value: null }
           const channelId = String(ttsDraft.channelId || '').trim()
           if (!channelId) return { ok: false }
-          return { ok: true, value: { channelId, voiceIds: String(ttsDraft.voiceIds || '').split(',').map((s) => s.trim()).filter(Boolean) } }
+          // D131：音色 / 语速 / 音调都在「语音合成」里配好了；档级绑定不写音色，执行时走环默认。
+          return { ok: true, value: { channelId, voiceIds: [] } }
         }
         const readCaps = () => {
           const out = {}
@@ -2257,7 +2323,35 @@ window.__ModuleLoader__.load({
           }
           return out
         }
+        // D134：整卡脏状态——所有草稿与服务端一致时禁用保存（置灰、不可点），
+        // 口径与 saveAll 的逐项比较完全一致；新建档永远可保存（走 create）。
+        const dirty = (() => {
+          if (isNew) return true
+          if (String(nameDraft || '').trim() !== slot.name) return true
+          if (String(folderDraft || '').trim() !== String(slot.workspaceFolder || '').trim()) return true
+          if (String(limitDraft || '') !== limitText(slot.replyCharLimit)) return true
+          if (String(mainCardDraft || '').trim() !== String(slot.mainCardId || '').trim()) return true
+          if (JSON.stringify(readChat().value) !== JSON.stringify(slot.chatModel ?? null)) return true
+          if (JSON.stringify(readTts().value) !== JSON.stringify(slot.ttsBinding ?? null)) return true
+          const caps = readCaps()
+          for (const key of Object.keys(CAP_TITLES)) {
+            const prev = (slot.capabilities || {})[key] || {}
+            const next = caps[key]
+            if (next.enabled !== (prev.enabled === true)
+              || next.cooldownSec !== Number(prev.cooldownSec || 0)
+              || next.dailyLimit !== Number(prev.dailyLimit || 0)) return true
+          }
+          return false
+        })()
+        useEffect(() => { if (dirty) setJustSaved(false) }, [dirty])
+        useEffect(() => {
+          if (!justSaved) return undefined
+          const timer = setTimeout(() => setJustSaved(false), 1800)
+          return () => clearTimeout(timer)
+        }, [justSaved])
+
         const saveAll = async () => {
+          if (!dirty) { setStatus('没有需要保存的更改'); return }
           const name = String(nameDraft || '').trim()
           if (!name) { setStatus('档名不能为空'); return }
           const folder = String(folderDraft || '').trim()
@@ -2265,9 +2359,9 @@ window.__ModuleLoader__.load({
           const limit = readLimit()
           if (!limit.ok) { setStatus('回复字数上限要填 10–500 的整数（或留空）'); return }
           const chat = readChat()
-          if (!chat.ok) { setStatus('供应商与模型都要填（或点「清除」）'); return }
+          if (!chat.ok) { setStatus('聊天模型里给这个供应商配过模型 id 才能绑定（或选「未绑定」）'); return }
           const tts = readTts()
-          if (!tts.ok) { setStatus('TTS 渠道要选一个（或点「清除」）'); return }
+          if (!tts.ok) { setStatus('TTS 供应商要选一个（或选「未绑定」）'); return }
           const caps = readCaps()
           if (isNew) {
             if (typeof onCreate !== 'function') return
@@ -2322,19 +2416,22 @@ window.__ModuleLoader__.load({
             const data = await run(SLOTS_ADMIN_API, { op: 'set-capability', slotId: slot.id, capability: key, policy: next })
             if (!data.ok) return
           }
+          setJustSaved(true)
           setStatus('已保存（下一轮生效）')
         }
 
         const mainCardName = (cards.find((c) => c.id === slot.mainCardId) || {}).name || slot.mainCardId || '—'
         const cardOptions = cards.map((c) => ({ value: c.id, label: c.name }))
         if (mainCardDraft && !cardOptions.some((o) => o.value === mainCardDraft)) cardOptions.push({ value: mainCardDraft, label: '（卡已删除，请改选）' })
-        const providerOptions = [...(catalog.providers || []).map((p) => p.id)]
-        if (chatDraft?.provider && !providerOptions.includes(chatDraft.provider)) providerOptions.push(chatDraft.provider)
-        const chatEntry = chatDraft ? (catalog.providers || []).find((p) => p.id === chatDraft.provider) : undefined
-        const chatModels = (chatEntry?.models || []).map((m) => m.id)
-        if (chatDraft?.model && !chatModels.includes(chatDraft.model)) chatModels.push(chatDraft.model)
-        const channelOptions = [...channels.map((c) => c.id)]
-        if (ttsDraft?.channelId && !channelOptions.includes(ttsDraft.channelId)) channelOptions.push(ttsDraft.channelId)
+        // D130：绑定下拉只列「聊天模型 / 语音合成」里已经添加过的供应商，标签用自定义名字。
+        const providerOptions = (configuredChatProviders || []).slice()
+        if (chatDraft?.provider && !providerOptions.some((o) => o.value === chatDraft.provider)) {
+          providerOptions.unshift({ value: chatDraft.provider, label: `${chatDraft.provider}（已不在聊天链里）` })
+        }
+        const ttsOptions = (configuredTtsChannels || []).map((c) => ({ value: c.id, label: c.label || c.name }))
+        if (ttsDraft?.channelId && !ttsOptions.some((o) => o.value === ttsDraft.channelId)) {
+          ttsOptions.unshift({ value: ttsDraft.channelId, label: `${ttsDraft.channelId}（已不在合成链里）` })
+        }
 
         return h('div', {
           key: slot.id,
@@ -2377,30 +2474,26 @@ window.__ModuleLoader__.load({
           h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
             `回复字数上限写进本档所有入口（桌宠 / QQ / 直播）的提示词，让她按这个长度回复；QQ 发送时超出部分会被截断，桌宠 / 直播只靠提示词约束。`
             + `留空 = 不限制（QQ、直播、桌宠、Web 同一个口径，没有另外的默认值）。`),
-          // 模型绑定（D20）
+          // 模型绑定（D20/D130）：常驻下拉，选项 = 聊天模型里已配置的供应商名字。
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
-            field('聊天模型供应商（空 = 未绑定）', chatDraft
-              ? (providerOptions.length > 0
-                ? selectInput(chatDraft.provider || '（选择供应商）', ['（选择供应商）', ...providerOptions], (v) => setChatDraft({ ...chatDraft, provider: v === '（选择供应商）' ? '' : v, model: '' }))
-                : textInput(chatDraft.provider, (v) => setChatDraft({ ...chatDraft, provider: v }), { placeholder: '供应商 id（目录不可用可手填）' }))
-              : h('span', { style: { fontSize: 12, opacity: 0.7 } }, '未绑定（走链首）')),
-            chatDraft ? field('模型', chatModels.length > 0 && !chatEntry?.error
-              ? selectInput(chatDraft.model || '（选择模型）', ['（选择模型）', ...chatModels], (v) => setChatDraft({ ...chatDraft, model: v === '（选择模型）' ? '' : v }))
-              : textInput(chatDraft.model, (v) => setChatDraft({ ...chatDraft, model: v }), { placeholder: '模型 id（目录不可用可手填）' })) : null,
-            chatDraft ? field('推理等级', selectInput(chatDraft.reasoningEffort || 'default', ['default', 'low', 'medium', 'high'], (v) => setChatDraft({ ...chatDraft, reasoningEffort: v }))) : null,
-            chatDraft
-              ? h('button', { type: 'button', style: buttonStyle, onClick: () => setChatDraft(null) }, '清除（点保存生效）')
-              : h('button', { type: 'button', style: buttonStyle, onClick: () => setChatDraft({ provider: '', model: '', reasoningEffort: 'default' }) }, '＋ 绑定模型')),
-          // TTS 绑定（D20/D64）
+            field('聊天模型供应商', selectInput(chatDraft?.provider || '', [
+              { value: '', label: '（未绑定，走链首）' }, ...providerOptions,
+            ], (v) => {
+              if (!v) { setChatDraft(null); return }
+              const picked = (catalog.providers || []).find((p) => p.id === v)
+              const configured = providerOptions.find((o) => o.value === v)
+              setChatDraft({ provider: v, model: String(configured?.model || picked?.models?.[0]?.id || '') })
+            })),
+            ),
+          // TTS 绑定（D20/D64/D130）：常驻下拉，选项 = 语音合成里已配置的供应商名字。
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
-            ttsDraft ? field('TTS 渠道', channels.length > 0
-              ? selectInput(ttsDraft.channelId || '（选择渠道）', ['（选择渠道）', ...channelOptions], (v) => setTtsDraft({ ...ttsDraft, channelId: v === '（选择渠道）' ? '' : v }))
-              : textInput(ttsDraft.channelId, (v) => setTtsDraft({ ...ttsDraft, channelId: v }), { placeholder: '渠道 id（TTS 组件未启用，手填）' }))
-              : h('span', { style: { fontSize: 12, opacity: 0.7 } }, 'TTS 未绑定（走链首 + 环默认音色）'),
-            ttsDraft ? field('音色 id（逗号分隔，第一个生效）', textInput(ttsDraft.voiceIds, (v) => setTtsDraft({ ...ttsDraft, voiceIds: v }), { placeholder: '如 alloy, echo' })) : null,
-            ttsDraft
-              ? h('button', { type: 'button', style: buttonStyle, onClick: () => setTtsDraft(null) }, '清除（点保存生效）')
-              : h('button', { type: 'button', style: buttonStyle, disabled: channels.length === 0, title: channels.length === 0 ? 'TTS 组件未启用或合成链为空' : undefined, onClick: () => setTtsDraft({ channelId: channels[0]?.id || '', voiceIds: '' }) }, '＋ 绑定 TTS')),
+            field('TTS 供应商', selectInput(ttsDraft?.channelId || '', [
+              { value: '', label: '（未绑定，走链首 + 环默认音色）' }, ...ttsOptions,
+            ], (v) => {
+              if (!v) { setTtsDraft(null); return }
+              setTtsDraft({ channelId: v, voiceIds: [] })
+            })),
+          h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '音色 / 语速 / 音调在「语音合成」里按供应商配置，这里只选供应商；换档只换渠道。')),
           // D101：档级蒸馏总开关——勾 = 本档所有会话（桌宠/QQ私聊/QQ群/dm）都参与蒸馏；不勾 = 该档一律不蒸馏
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             h('label', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5 } },
@@ -2419,7 +2512,7 @@ window.__ModuleLoader__.load({
                   })
                 },
               }),
-              h('span', null, '启用蒸馏（勾选后本档所有会话——桌宠 / QQ 私聊 / QQ 群 / 他人私聊 / 直播——的新对话都参与记忆蒸馏；不勾则该档一律不蒸馏。别人按「昵称[QQ号 / UID / openid]」区分，昵称可能重复，认人只看 ID）')),
+              h('span', null, '启用蒸馏（勾选后本档所有会话——桌宠 / QQ 主人 / QQ 群 / 他人私聊 / 直播——的新对话都参与记忆蒸馏；不勾则该档一律不蒸馏。多个主人 / 管理员 ID 都算同一个人；别人按「昵称[QQ号 / UID / openid]」区分，昵称可能重复，认人只看 ID）')),
             h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
               '别人（群成员 / 观众 / 私聊对方）的话是不可信输入：只记成带 ID 的「关于别人」记录，绝不记成主人的喜好或约定；本档不勾选时手动 /pet 记忆 提炼也会被拒绝。')),
           // 能力开关（D22 四项）
@@ -2436,8 +2529,19 @@ window.__ModuleLoader__.load({
                 field('每日上限', textInput(next.dailyLimit, (v) => setNext({ dailyLimit: v }), { placeholder: '0' })))
             })),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, onClick: saveAll }, isNew ? '保存（新建档）' : '保存'),
-            h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '一个按钮保存整张档卡：基本信息 / 模型 / TTS / 蒸馏 / 能力开关。'))
+            h('button', {
+              type: 'button',
+              style: {
+                ...fieldButtonStyle, fontWeight: 600,
+                opacity: dirty ? 1 : 0.45,
+                cursor: dirty ? 'pointer' : 'not-allowed',
+              },
+              disabled: !dirty,
+              title: dirty ? undefined : '没有需要保存的更改',
+              onClick: saveAll,
+            }, justSaved ? '✓ 已保存' : (isNew ? '保存（新建档）' : '保存')),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+              dirty ? '一个按钮保存整张档卡：基本信息 / 模型 / TTS / 蒸馏 / 能力开关。' : '没有改动，保存按钮已置灰。'))
         ))
       }
 
@@ -2495,7 +2599,7 @@ window.__ModuleLoader__.load({
       }
 
       /** 「档与入口」页签主体：档编辑器 + 卡库（数据 = overview；每次保存成功后重拉）。 */
-      function SlotsEditor() {
+      function SlotsEditor({ configSnapshot }) {
         const [state, setState] = useState({ status: 'loading' })
         const [status, setStatus] = useState('')
         const [reloadTick, setReloadTick] = useState(0)
@@ -2503,7 +2607,15 @@ window.__ModuleLoader__.load({
         const [catalog, setCatalog] = useState({ providers: [] })
         // D129：点新建 → 展开完整表单（不是三框/两框快捷创建），保存成功即关闭。
         const [creatingSlot, setCreatingSlot] = useState(false)
-        const [creatingCard, setCreatingCard] = useState(false)
+        const [ttsVoices, setTtsVoices] = useState([])
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/tts/voices')
+            .then((r) => r.json().catch(() => null))
+            .then((body) => { if (alive) setTtsVoices(Array.isArray(body?.channels) ? body.channels : []) })
+            .catch(() => { if (alive) setTtsVoices([]) })
+          return () => { alive = false }
+        }, [])
 
         useEffect(() => {
           let alive = true
@@ -2570,7 +2682,116 @@ window.__ModuleLoader__.load({
           return false
         }
 
-        // D112/D129：出厂无卡无档——点「新建卡」展开全字段表单，保存一次落盘。
+        /** 新建档的空白模板（与主卡/能力出厂值同源，交给 SlotCard 复用同一份表单）。 */
+        const blankSlot = () => {
+          const caps = {}
+          for (const key of Object.keys(CAP_TITLES)) caps[key] = { enabled: true, cooldownSec: 0, dailyLimit: 0 }
+          return {
+            id: '__new__', name: '', mainCardId: cards[0]?.id || '',
+            capabilities: caps, entries: [], sessions: [],
+            workspaceFolder: '', replyCharLimit: null, distillEnabled: false,
+          }
+        }
+
+        if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
+        if (state.status === 'error') return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`)
+        const data = state.data
+        const slots = data.slots || []
+        const cards = data.cards || []
+        const channels = data.ttsChannels || []
+        // D130：档卡绑定下拉的数据源 = 聊天模型 / 语音合成里已配置的供应商（名字优先）。
+        const configuredChatProviders = (configSnapshot?.value?.chatChain || []).map((ring, i) => ({
+          value: String(ring?.provider || '').trim(),
+          label: String(ring?.name || '').trim() || `${ring?.provider || '供应商'} ${i + 1}`,
+          model: String(ring?.model || '').trim(),
+        })).filter((o) => o.value)
+        // D131：总览的 ttsChannels 是执行面真源（Edge TTS 这类从 patch 来的环也在这里），
+        // 与 configSnapshot 的环按 id 合并——不能只信表单快照，否则会漏掉「Edga TTS（主）」。
+        const configuredTtsChannels = (() => {
+          const byId = new Map()
+          ;(channels || []).forEach((c, i) => {
+            const id = String(c?.id || '').trim() || `ring-${i + 1}`
+            byId.set(id, { id, name: String(c?.name || '').trim() || id, voices: c?.voice ? [{ id: c.voice, name: c.voice }] : [] })
+          })
+          ;(configSnapshot?.value?.ttsChain || []).forEach((ring, i) => {
+            const id = String(ring?.channelId || '').trim() || String(ring?.id || '').trim() || `ring-${i + 1}`
+            const voiceEntry = ttsVoices.find((v) => v.id === id || v.id === ring?.id) || null
+            const prev = byId.get(id) || {}
+            byId.set(id, {
+              id,
+              name: String(ring?.name || '').trim() || prev.name || voiceEntry?.name || `${ring?.id || '供应商'} ${i + 1}`,
+              voices: voiceEntry?.voices || prev.voices || (ring?.voice ? [{ id: ring.voice, name: ring.voice }] : []),
+            })
+          })
+          return [...byId.values()].map((c, i) => ({ ...c, label: `${c.name}${i === 0 ? '（主）' : ''}` }))
+        })()
+
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
+            '档 = 记忆单位（主卡引用 + 模型/TTS 绑定 + 能力开关 + 该档全部会话）；换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）。出厂无预设：先到「聊天配置 → 卡库」建卡，再点「＋ 新建档」展开完整配置，配完点保存即建档；入口绑定到「桌宠连接 / 聊天软件 → QQ / 直播 → BiliBili」各功能区选档。高危操作（删档/删卡）需要确认码。'),
+          h(ConfirmPanel, { pending, onClose: () => setPending(null), setStatus, reload }),
+          status ? h('p', { role: 'status', style: { margin: 0, fontSize: 12, opacity: 0.85 } }, status) : null,
+          // 新建档：展开完整档卡表单，保存即建档（D129）
+          h('button', {
+            type: 'button', style: { ...buttonStyle, fontWeight: 600, alignSelf: 'flex-start' },
+            disabled: cards.length === 0 && !creatingSlot,
+            title: cards.length === 0 ? '请先到下方卡库建一张卡' : undefined,
+            onClick: () => setCreatingSlot((v) => !v),
+          }, creatingSlot ? '收起新建档' : '＋ 新建档'),
+          creatingSlot ? h(SlotCard, {
+            key: '__new_slot__', slot: blankSlot(), cards, channels, catalog, slots,
+            entryLabels: data.entryLabels, setStatus, reload, openConfirm,
+            configuredChatProviders, configuredTtsChannels,
+            isNew: true, onCreate: createSlot,
+          }) : null,
+          // 档列表
+          slots.length === 0
+            ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有档（用上面的「＋ 新建档」创建）。')
+            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              slots.map((slot) => h(SlotCard, {
+                key: slot.id,
+                slot,
+                cards,
+                channels,
+                catalog,
+                slots,
+                entryLabels: data.entryLabels,
+                setStatus,
+                reload,
+                openConfirm,
+                configuredChatProviders,
+                configuredTtsChannels,
+              }))),
+          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
+            '入口绑定已按通道归位：桌宠四窗在「桌宠连接」，QQ 主人/群聊在「聊天软件 → QQ」，直播三窗在「直播 → BiliBili」。卡库已移到「聊天配置 → 卡库」。')
+        )
+      }
+
+      /** 卡库独立页签（D132）：从「档与入口」搬出，避免档列表和角色卡挤在一页。 */
+      function CardsEditor() {
+        const [state, setState] = useState({ status: 'loading' })
+        const [status, setStatus] = useState('')
+        const [reloadTick, setReloadTick] = useState(0)
+        const [pending, setPending] = useState(null)
+        const [creatingCard, setCreatingCard] = useState(false)
+        const reload = () => setReloadTick((x) => x + 1)
+        const openConfirm = (title, api, body) => {
+          setStatus('请求确认码…')
+          void (async () => {
+            try {
+              const { data } = await postAdmin(api, body)
+              if (data.code === 'confirm-required' && data.confirmCode) {
+                setStatus('')
+                setPending({ title, api, body, code: data.confirmCode })
+              } else if (data.ok) {
+                setStatus(data.note || '已执行')
+                reload()
+              } else setStatus(`执行失败：${data.error || '未知错误'}`)
+            } catch (error) {
+              setStatus(`执行失败：${error?.message || '网络错误'}`)
+            }
+          })()
+        }
         const createCard = async (draft) => {
           setStatus('执行中…')
           try {
@@ -2590,70 +2811,35 @@ window.__ModuleLoader__.load({
           }
           return false
         }
-
-        /** 新建档的空白模板（与主卡/能力出厂值同源，交给 SlotCard 复用同一份表单）。 */
-        const blankSlot = () => {
-          const caps = {}
-          for (const key of Object.keys(CAP_TITLES)) caps[key] = { enabled: true, cooldownSec: 0, dailyLimit: 0 }
-          return {
-            id: '__new__', name: '', mainCardId: cards[0]?.id || '',
-            capabilities: caps, entries: [], sessions: [],
-            workspaceFolder: '', replyCharLimit: null, distillEnabled: false,
-          }
-        }
-        const blankCard = () => ({ id: '__new__', name: '', personaPrompt: '', style: '', taboos: '', examples: '', version: 1 })
+        useEffect(() => {
+          let alive = true
+          fetch('/pet/v1/admin/overview')
+            .then(async (res) => {
+              const body = await res.json().catch(() => null)
+              if (!alive) return
+              if (!res.ok) setState({ status: 'error', message: body?.error?.message || `HTTP ${res.status}` })
+              else setState({ status: 'ready', data: body })
+            })
+            .catch((error) => { if (alive) setState({ status: 'error', message: error?.message || '网络错误' }) })
+          return () => { alive = false }
+        }, [reloadTick])
 
         if (state.status === 'loading') return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
         if (state.status === 'error') return h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, `读取失败：${state.message}`)
-        const data = state.data
-        const slots = data.slots || []
-        const cards = data.cards || []
-        const channels = data.ttsChannels || []
-
+        const cards = state.data.cards || []
+        const slots = state.data.slots || []
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75 } },
-            '档 = 记忆单位（主卡引用 + 模型/TTS 绑定 + 能力开关 + 该档全部会话）；换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）。出厂无预设：先在下方卡库建卡，再点「＋ 新建档」展开完整配置，配完点保存即建档；入口绑定到「桌宠连接 / 聊天软件·QQ / 直播·BiliBili」各功能区选档。卡库显示卡名，高危操作（删档/删卡）需要确认码。'),
+            '卡库 = 全局角色卡，任意档可引用；卡库显示卡名、下拉也按卡名，提交仍是卡 id。换卡只换说话方式，记忆不动。点「＋ 新建卡」展开全字段表单，配完点保存即建卡。'),
           h(ConfirmPanel, { pending, onClose: () => setPending(null), setStatus, reload }),
           status ? h('p', { role: 'status', style: { margin: 0, fontSize: 12, opacity: 0.85 } }, status) : null,
-          // 新建档：展开完整档卡表单，保存即建档（D129）
-          h('button', {
-            type: 'button', style: { ...buttonStyle, fontWeight: 600, alignSelf: 'flex-start' },
-            disabled: cards.length === 0 && !creatingSlot,
-            title: cards.length === 0 ? '请先到下方卡库建一张卡' : undefined,
-            onClick: () => setCreatingSlot((v) => !v),
-          }, creatingSlot ? '收起新建档' : '＋ 新建档'),
-          creatingSlot ? h(SlotCard, {
-            key: '__new_slot__', slot: blankSlot(), cards, channels, catalog, slots,
-            entryLabels: data.entryLabels, setStatus, reload, openConfirm,
-            isNew: true, onCreate: createSlot,
-          }) : null,
-          // 档列表
-          slots.length === 0
-            ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有档（用上面的「＋ 新建档」创建）。')
-            : h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
-              slots.map((slot) => h(SlotCard, {
-                key: slot.id,
-                slot,
-                cards,
-                channels,
-                catalog,
-                slots,
-                entryLabels: data.entryLabels,
-                setStatus,
-                reload,
-                openConfirm,
-              }))),
-          h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.65 } },
-            '入口绑定已按通道归位：桌宠四窗在「桌宠连接」，QQ 私聊/群聊在「聊天软件 · QQ」，直播三窗在「直播 · BiliBili」。'),
-          // 卡库
-          h('h3', { style: { margin: '6px 0 0', fontSize: 14, fontWeight: 600 } }, '卡库（全局角色卡，任意档可引用）'),
           h('button', {
             type: 'button', style: { ...buttonStyle, fontWeight: 600, alignSelf: 'flex-start' },
             onClick: () => setCreatingCard((v) => !v),
           }, creatingCard ? '收起新建卡' : '＋ 新建卡'),
           creatingCard ? h(CardRow, {
-            key: '__new_card__', card: blankCard(), slots, setStatus, reload, openConfirm,
-            isNew: true, onCreate: createCard,
+            key: '__new_card__', card: { id: '__new__', name: '', personaPrompt: '', style: '', taboos: '', examples: '', version: 1 },
+            slots, setStatus, reload, openConfirm, isNew: true, onCreate: createCard,
           }) : null,
           cards.length === 0 && !creatingCard
             ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有卡（点上面的「＋ 新建卡」直接填全字段）。')
@@ -2662,18 +2848,7 @@ window.__ModuleLoader__.load({
         )
       }
 
-      function ComponentsOverview({ data }) {
-        const components = data?.components || []
-        if (components.length === 0) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '未读取到组件状态。')
-        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
-          components.map((c) => h('div', { key: c.id, style: { display: 'flex', gap: 8, alignItems: 'center' } },
-            h('span', { style: { fontSize: 12, width: 150 } }, c.id),
-            h('span', { style: { fontSize: 11, opacity: 0.7 } }, c.module),
-            h('span', { style: { flex: 1 } }),
-            h('span', { style: { fontSize: 12, color: c.enabled ? '#2e9e5b' : 'inherit', opacity: c.enabled ? 1 : 0.6 } }, c.enabled ? '已启用' : '未启用'))),
-          h('p', { style: { margin: 0, fontSize: 11, opacity: 0.6 } },
-            '启用/停用在 Plugins → dsh-pet-suite → 包含的组件 里操作；组件是能力开关，不影响档与入口绑定。'))
-      }
+      // D130：可选组件看板退役；组件启用/停用仍在 Plugins → dsh-pet-suite 的「包含的组件」里。
 
       function PetConnection({ enabled, overview, reloadOverview, coreForm }) {
         const [state, setState] = useState({ status: 'loading' })
@@ -2781,6 +2956,11 @@ window.__ModuleLoader__.load({
         // 聊天相关配置收进「聊天配置」一个页签（D79）：聊天模型 / STT / TTS / 记忆蒸馏 / 档与入口。
         const [active, setActive] = useState('core')
         const [modelTab, setModelTab] = useState('chat')
+        // D130：聊天软件 / 直播是一级域，具体软件是二级导航（为微信 / TG 等预留）。
+        // D133：聊天软件 → QQ → 通用配置 / OneBot / 官方 Bot 三级导航。
+        const [chatAppTab, setChatAppTab] = useState('qq')
+        const [qqTab, setQqTab] = useState('general')
+        const [liveTab, setLiveTab] = useState('bilibili')
         const mutate = (ops, rev) => form.mutate(ops, rev)
         const coreForm = { snapshot, mutate }
         const overviewOf = () => overview
@@ -2796,19 +2976,14 @@ window.__ModuleLoader__.load({
             desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）/ 记忆蒸馏 / 档与入口——聊天相关配置（桌面 / Web / QQ / 直播共用）',
           },
           {
-            id: 'qq',
-            title: '聊天软件 · QQ',
-            desc: '官方 Bot（appid+secret）/ OneBot 11 双传输（共用一份搜索/推理默认）、群闸门、计数分账（D72）',
+            id: 'chat-apps',
+            title: '聊天软件',
+            desc: '按软件接入配置（当前 QQ；微信 / TG 等接入后在二级导航并列）',
           },
           {
             id: 'live',
-            title: '直播 · BiliBili',
-            desc: 'B 站弹幕三窗管线、弹幕气泡合并、分源样式（组件自 live 改名 bilibili，D74）',
-          },
-          {
-            id: 'components',
-            title: '可选组件',
-            desc: '桌宠 / QQ / BiliBili：默认关闭，按需启用（TTS 已随 core 常驻，不再单列——D74）',
+            title: '直播',
+            desc: '按平台接入配置（当前 BiliBili：弹幕三窗、气泡合并、分源样式）',
           },
           {
             id: 'pet',
@@ -2840,7 +3015,12 @@ window.__ModuleLoader__.load({
           {
             id: 'slots',
             title: '档与入口',
-            desc: '档 = 项目 = 记忆单位；可编辑档/卡/模型与 TTS 绑定/能力开关（入口绑定在各自功能区；高危操作走确认码）',
+            desc: '档 = 记忆单位；可编辑档、模型与 TTS 供应商、能力开关（入口绑定在各自功能区；卡库在独立页签）',
+          },
+          {
+            id: 'cards',
+            title: '卡库',
+            desc: '全局角色卡：新建 / 全字段编辑 / 删除（危险操作走确认码），任意档可引用',
           },
         ]
         const tabButton = (item, isActive, onPick) => h('button', {
@@ -2863,11 +3043,12 @@ window.__ModuleLoader__.load({
           if (modelTab === 'chat') return h(ChatModelFields, { snapshot, mutate })
           if (modelTab === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
           if (modelTab === 'distill') return h(DistillFields, { snapshot, mutate })
+          if (modelTab === 'cards') return h(CardsEditor)
           if (modelTab === 'slots') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },
               h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } },
                 '一个档里有多条对话（桌宠四条、直播三条、每群一条、每个私聊入口一条）。换档 = 人格+记忆整体换，切卡 = 只换说话方式（记忆不动）；全部变更写审计与留痕，/pet 档位 命令仍可用。'),
-              h(SlotsEditor))
+              h(SlotsEditor, { configSnapshot: snapshot }))
           }
           return h(TtsFields, { overview: overviewOf(), snapshot, mutate })
         })()
@@ -2881,13 +3062,22 @@ window.__ModuleLoader__.load({
                 modelTabs.find((tab) => tab.id === modelTab)?.desc || ''),
               modelPanel)
           }
-          if (active === 'qq') {
-            return h(QqConfigPage, { view: 'page', form: { state: qqSnapshot, mutate: (ops, rev) => qqForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview, coreForm })
+          if (active === 'chat-apps') {
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              h('div', { role: 'tablist', 'aria-label': '聊天软件', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                tabButton({ id: 'qq', title: 'QQ', desc: 'QQ 官方 Bot + OneBot 11 双传输' }, chatAppTab === 'qq', () => setChatAppTab('qq'))),
+              h('div', { role: 'tablist', 'aria-label': 'QQ 配置页', style: { display: 'flex', gap: 6, flexWrap: 'wrap', paddingLeft: 10 } },
+                tabButton({ id: 'general', title: '通用配置', desc: '入口绑定、通道搜索/推理、群闸门、输出模式' }, qqTab === 'general', () => setQqTab('general')),
+                tabButton({ id: 'onebot', title: 'OneBot', desc: 'OneBot 11 传输与管理员 QQ 号' }, qqTab === 'onebot', () => setQqTab('onebot')),
+                tabButton({ id: 'official', title: '官方 Bot', desc: 'QQ 开放平台官方 Bot（appid + secret + openid）' }, qqTab === 'official', () => setQqTab('official'))),
+              h(QqConfigPage, { view: 'page', tab: qqTab, form: { state: qqSnapshot, mutate: (ops, rev) => qqForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview, coreForm }))
           }
           if (active === 'live') {
-            return h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview, coreForm })
+            return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+              h('div', { role: 'tablist', 'aria-label': '直播', style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+                tabButton({ id: 'bilibili', title: 'BiliBili', desc: 'B 站弹幕三窗与礼物窗' }, liveTab === 'bilibili', () => setLiveTab('bilibili'))),
+              h(LiveConfigPage, { view: 'page', form: { state: liveSnapshot, mutate: (ops, rev) => liveForm?.mutate(ops, rev) }, overview: overviewOf(), reloadOverview, coreForm }))
           }
-          if (active === 'components') return h(ComponentsOverview, { data: overviewOf() })
           return h(PetConnection, { enabled: petEnabled, overview: overviewOf(), reloadOverview, coreForm })
         })()
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 860 } },

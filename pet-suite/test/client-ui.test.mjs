@@ -70,6 +70,92 @@ test('聊天模型保存：不在 DSH 目录里的供应商会被移除（目录
   assert.match(chat, /不在 DSH 目录里，保存时会被移除/, '界面必须显式列出将被移除的供应商')
 })
 
+test('D130：TTS 音色下拉 + 音调字段（0 = 默认）', () => {
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(tts, /fetch\('\/pet\/v1\/admin\/tts\/voices'\)/, '音色目录走管理端点')
+  assert.doesNotMatch(tts, /value: ring\.voice, placeholder: protocol\.voice/, '旧的手填音色文本框已退役')
+  assert.match(tts, /selectInput\([\s\S]{0,300}voiceList/, '音色改成下拉（仍用 selectInput/#48 护栏）')
+  assert.match(tts, /'音调（Hz，0 = 默认）'/, '音调字段存在')
+  assert.match(tts, /pitch: Math\.max\(-100, Math\.min\(100, Math\.round\(Number\(ring\.pitch\)/, '音调随保存落配置')
+})
+
+test('D133：聊天软件 → QQ → 三页三级导航；群入口可删除；QQ 主人多 ID 口径', () => {
+  const settings = source.slice(source.indexOf('function PetSuiteSettings'))
+  assert.match(settings, /const \[qqTab, setQqTab\]/, 'QQ 内部三页状态')
+  assert.match(settings, /tabButton\(\{ id: 'qq', title: 'QQ'/, '聊天软件下保留 QQ 菜单项')
+  assert.match(settings, /'aria-label': 'QQ 配置页'/, 'QQ 三页是 QQ 的下级导航')
+  assert.match(settings, /tab: qqTab/, 'QqConfigPage 接 QQ 内部 tab')
+  const bindings = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  assert.match(bindings, /removeEntry/, '群入口有删除处理')
+  assert.match(bindings, /'删除'\)/, '群入口行显示删除按钮')
+  // D134：field 与裸按钮同排时按钮必须 32px + alignSelf:flex-end（贴输入框底边）
+  assert.doesNotMatch(bindings, /style: buttonStyle/, '绑定区按钮不得用 30px 裸按钮样式')
+  assert.match(bindings, /style: fieldButtonStyle, title: '从入口列表移除/, '删除按钮用与输入框等高的样式')
+  assert.match(bindings, /style: fieldButtonStyle, onClick: addGroup/, '添加群入口按钮用与输入框等高的样式')
+  assert.match(source, /const fieldButtonStyle = \{ \.\.\.buttonStyle, height: 32, alignSelf: 'flex-end' \}/, '公共定义：按钮与输入框同高且贴底对齐')
+  assert.match(source, /QQ 主人 \/ 群聊/, '入口绑定标题改名')
+  assert.match(source, /多个号都算同一个主人/, '管理员多 ID 主人口径写进界面')
+})
+
+test('D132：档卡推理等级删除（默认按模型 + 通道默认），卡库独立成聊天配置页签，QQ 分三页', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.doesNotMatch(editor, /推理等级/, '档卡不再重复推理等级')
+  const settings = source.slice(source.indexOf('function PetSuiteSettings'))
+  assert.match(settings, /id: 'cards',\n\s*title: '卡库'/, '卡库是聊天配置里的独立页签')
+  assert.match(settings, /if \(modelTab === 'cards'\) return h\(CardsEditor\)/, '卡库页签接 CardsEditor')
+  const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  assert.doesNotMatch(slots, /function CardRow|＋ 新建卡/, '档与入口页不再含卡库')
+  assert.match(settings, /title: '通用配置'/, 'QQ 通用配置页')
+  assert.match(settings, /title: 'OneBot'/, 'QQ OneBot 页')
+  assert.match(settings, /title: '官方 Bot'/, 'QQ 官方 Bot 页')
+  const qq = source.slice(source.indexOf('function QqConfigPage'), source.indexOf('function LiveConfigPage'))
+  assert.match(qq, /tab === 'general'/, 'QQ 页按 tab 分区')
+  assert.match(qq, /tab === 'onebot'/, 'OneBot 分区')
+  assert.match(qq, /tab === 'official'/, '官方 Bot 分区')
+})
+
+test('D131：档卡绑定只选供应商，模型 / 音色 / 语速 / 音调不再重复配置；Edge TTS 必须出现在下拉里', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.doesNotMatch(editor, /field\('模型',/, '档卡不再让用户重选模型 id')
+  assert.doesNotMatch(editor, /field\('音色（下拉）'/, '档卡不再让用户重选音色')
+  assert.doesNotMatch(editor, /field\('语速|field\('音调/, '档卡不再重复语速/音调输入框')
+  assert.match(editor, /configuredChatProviders\.find\(\(o\) => o\.value === provider\)/, '模型 id 从聊天链里已配的供应商带出')
+  assert.match(editor, /voiceIds: \[\]/, 'TTS 绑定不写音色，执行时走环默认')
+  const slotEditor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function ComponentsOverview'))
+  assert.match(slotEditor, /data\.ttsChannels/, 'TTS 下拉融合总览渠道（Edge TTS 等从 patch 来的环不能漏）')
+})
+
+test('D130：四链供应商可命名，档卡绑定下拉读已配置的名字', () => {
+  assert.match(source, /供应商名（显示名，空 = 用协议\/序号）/, 'STT 环有名字输入框')
+  assert.match(source, /供应商名（档卡绑定下拉显示）/, 'TTS 环有名字输入框')
+  assert.match(source, /供应商名（档卡模型下拉显示）/, '聊天链环有名字输入框')
+  assert.match(source, /视觉供应商名（显示名）/, '视觉模型有名字输入框')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.doesNotMatch(editor, /'＋ 绑定模型'|'＋ 绑定 TTS'/, '档卡不再有绑定按钮')
+  assert.match(editor, /'（未绑定，走链首）'/, '聊天模型常驻下拉含未绑定项')
+  assert.match(editor, /'（未绑定，走链首 \+ 环默认音色）'/, 'TTS 常驻下拉含未绑定项')
+  assert.match(editor, /configuredChatProviders/, '聊天下拉来自聊天链已配置供应商')
+  assert.match(editor, /configuredTtsChannels/, 'TTS 下拉来自语音合成链已配置供应商')
+})
+
+test('D130：导航改为聊天软件/直播二级菜单，可选组件菜单退役', () => {
+  assert.match(source, /const \[chatAppTab, setChatAppTab\]/, '聊天软件二级导航状态')
+  assert.match(source, /const \[liveTab, setLiveTab\]/, '直播二级导航状态')
+  assert.match(source, /title: '聊天软件'/, '顶栏一级 = 聊天软件')
+  assert.match(source, /title: '直播'/, '顶栏一级 = 直播')
+  assert.doesNotMatch(source, /title: '可选组件'/, '可选组件菜单删除')
+  assert.doesNotMatch(source, /function ComponentsOverview/, '组件看板死代码删除')
+  assert.match(source, /aria-label': '聊天软件'/, '聊天软件子导航语义')
+  assert.match(source, /aria-label': '直播'/, '直播子导航语义')
+})
+
+test('D130：直播三窗对话名 = b站-礼物 / b站-主人 / b站-弹幕', () => {
+  assert.match(source, /b站-礼物/, '礼物窗')
+  assert.match(source, /b站-主人/, '主人窗')
+  assert.match(source, /b站-弹幕/, '弹幕窗')
+  assert.doesNotMatch(source, /直播 \$\{room\}\$\{name \? `·\$\{name\}` : ''\}/, '不再用「直播 房号·功能」当对话名')
+})
+
 test('D129：通道旋钮分散到各功能区——聊天模型页不再有通道默认，QQ 两种传输共用一份', () => {
   const chat = source.slice(source.indexOf('function ChatModelFieldsInner'), source.indexOf('function TtsFields'))
   assert.doesNotMatch(chat, /通道默认（联网搜索 \/ 推理等级）/, '聊天模型页不再堆通道旋钮')
@@ -118,7 +204,7 @@ test('package.json 必须注入 dsh-client-ui-chat（assistant-actions 插槽的
 
 test('QQ 配置页：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.config（D77 收敛）', () => {
   assert.doesNotMatch(source, /ctx\.slots\.inject\('plugins\.row\.config'/, 'D77：各行不再挂插件页行配置槽（唯一入口 = 设置 → 鲸鱼娘）')
-  assert.match(source, /h\(QqConfigPage, \{ view: 'page', form: \{ state: qqSnapshot/, 'QqConfigPage 必须由设置 → 鲸鱼娘 QQ 页签挂载')
+  assert.match(source, /h\(QqConfigPage, \{ view: 'page', tab: qqTab,[\s\S]{0,80}form: \{ state: qqSnapshot/, 'QqConfigPage 必须由设置 → 鲸鱼娘 QQ 页签挂载')
   assert.match(source, /function QqConfigPage/, 'QqConfigPage 必须存在')
   assert.match(source, /function QqStatusCard/, '连接状态卡必须存在')
   // 表单面字段齐全（红线 8：QQ 的 AI 相关配置全在 DSH 插件设置）
@@ -137,7 +223,7 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   assert.match(source, /AppID/, 'appId 字段')
   assert.match(source, /AppSecret 凭据名（DSH 凭据文件 \/ 环境变量）/, 'secretEnv 字段')
   assert.match(source, /AppSecret（明文，可留空则用凭据名）/, 'appSecret 字段')
-  assert.match(source, /主人 openid 列表（逗号分隔；官方传输 owner 判定）/, 'ownerOpenids 字段')
+  assert.match(source, /主人 openid 列表（逗号分隔；多个 ID 都算同一个主人/, 'ownerOpenids 字段')
   assert.match(source, /私聊机器人一句即出现在「添加」面板；也可手填/, 'openid 出处指引（添加面板联动）')
   // 草稿归一 + 保存 ops（照 onebot 整对象模式）
   assert.match(source, /official: \{\s*enabled: ofc\.enabled === true/, 'draft 归一：official 对象')
@@ -214,7 +300,8 @@ test('记忆蒸馏（M1.5/D79/D101）：聊天配置子页签 + 开关/时刻/�
   assert.match(source, /蒸馏模型（D101）/, '蒸馏模型配置区块可见')
   assert.match(source, /fetch\('\/pet\/v1\/admin\/models'\)[\s\S]*distill/, '蒸馏页签拉 DSH 模型目录')
   assert.match(source, /path: \['distill'\]/, '模型随 distill 路径一起保存')
-  assert.match(source, /contextWindow（当前 400k）/, '上下文/压缩遵循 DSH 模型的口径写进页面')
+  assert.match(source, /contextWindow，具体容量以 DSH 当前配置为准/, '上下文/压缩遵循 DSH 模型的口径写进页面（不写死数值）')
+  assert.doesNotMatch(source, /当前 400k/, '不得写死 contextWindow 数值（口径漂移）')
 })
 
 /* ---------------------------------------------------------------- D64 档卡编辑器 */
@@ -223,11 +310,11 @@ test('档卡编辑器（D64/D79）：SlotsEditor/SlotCard/CardRow 组件与聊�
   assert.match(source, /function SlotsEditor/, 'SlotsEditor 必须存在')
   assert.match(source, /function SlotCard/, '单档编辑卡必须存在')
   assert.match(source, /function CardRow/, '卡库行编辑器必须存在')
-  assert.match(source, /h\(SlotsEditor\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
+  assert.match(source, /h\(SlotsEditor, \{ configSnapshot: snapshot \}\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
   assert.doesNotMatch(source, /SlotsOverview/, '旧只读 SlotsOverview 已退役（不留死代码）')
-  assert.match(source, /可编辑档\/卡\/模型与 TTS 绑定\/能力开关/, '子页签 desc 必须声明可编辑')
+  assert.match(source, /可编辑档、模型与 TTS 供应商、能力开关/, '子页签 desc 必须声明可编辑')
   assert.match(source, /入口绑定在各自功能区/, '子页签 desc 必须指路功能区')
-  assert.match(source, /卡库（全局角色卡，任意档可引用）/, '卡库区必须存在')
+  assert.match(source, /卡库 = 全局角色卡，任意档可引用/, '卡库区必须存在')
 })
 
 test('档卡编辑器：三个 admin 写端点 + 数据源（overview/models）接线（D64）', () => {
@@ -279,7 +366,7 @@ test('D129：档卡只有一个「保存」按钮（基本信息 / 模型 / TTS 
   const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
   assert.match(editor, /const saveAll = async/, '统一保存入口必须存在')
   assert.doesNotMatch(editor, /'保存基本信息'|'保存模型绑定'|'保存 TTS 绑定'|'保存能力开关'/, '分段保存按钮全部退役')
-  assert.match(editor, /onClick: saveAll }, isNew \? '保存（新建档）' : '保存'\)/, '只留一个「保存」按钮')
+  assert.match(editor, /onClick: saveAll,[\s\S]{0,80}justSaved \? '✓ 已保存' : \(isNew \? '保存（新建档）' : '保存'\)/, '只留一个「保存」按钮（带保存成功回显）')
   for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-reply-char-limit', 'set-chat-model', 'set-tts-binding', 'set-capability']) {
     assert.match(editor, new RegExp(`op: '${op}'`), `统一保存必须覆盖 ${op}`)
   }
@@ -287,23 +374,24 @@ test('D129：档卡只有一个「保存」按钮（基本信息 / 模型 / TTS 
 })
 
 test('D129：卡名 everywhere——新建档主卡下拉与卡库不再显示 card-xxx', () => {
-  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function ComponentsOverview'))
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardsEditor'))
   assert.match(editor, /cards\.map\(\(c\) => \(\{ value: c\.id, label: c\.name \}\)\)/, '档卡主卡下拉用卡名做标签')
   assert.match(editor, /cardOptions = cards\.map/, '新建档主卡下拉同样按卡名渲染')
   assert.doesNotMatch(editor, /h\('code', \{ style: \{ fontSize: 11, opacity: 0\.7 \} \}, card\.id\)/, '卡库行不再露 card id')
   assert.match(source, /卡库显示卡名/, '卡库说明写明按卡名')
 })
 
-test('D129：点新建档 / 新建卡直接展开全配置表单，删除旧的三框 / 两框快捷表单', () => {
-  const editor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function ComponentsOverview'))
-  assert.match(editor, /const \[creatingSlot, setCreatingSlot\]/, '新建档展开状态')
-  assert.match(editor, /const \[creatingCard, setCreatingCard\]/, '新建卡展开状态')
-  assert.match(editor, /h\(SlotCard, \{[\s\S]{0,300}isNew: true/, '新建档复用完整档卡表单')
-  assert.match(editor, /h\(CardRow, \{[\s\S]{0,200}isNew: true/, '新建卡复用完整卡表单')
-  assert.doesNotMatch(editor, /field\('新档名'/, '旧「新档名 + 主卡 + 文件夹」三框快捷表单已删')
-  assert.doesNotMatch(editor, /field\('新卡名'/, '旧「新卡名 + personaPrompt」两框快捷表单已删')
+test('D129/D132：点新建档 / 新建卡直接展开全配置表单，删除旧的三框 / 两框快捷表单', () => {
+  const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  const cards = source.slice(source.indexOf('function CardsEditor'), source.indexOf('function PetConnection'))
+  assert.match(slots, /const \[creatingSlot, setCreatingSlot\]/, '新建档展开状态')
+  assert.match(cards, /const \[creatingCard, setCreatingCard\]/, '新建卡展开状态（已迁到卡库页）')
+  assert.match(slots, /h\(SlotCard, \{[\s\S]{0,300}isNew: true/, '新建档复用完整档卡表单')
+  assert.match(cards, /h\(CardRow, \{[\s\S]{0,200}isNew: true/, '新建卡复用完整卡表单')
+  assert.doesNotMatch(slots, /field\('新档名'/, '旧「新档名 + 主卡 + 文件夹」三框快捷表单已删')
+  assert.doesNotMatch(cards, /field\('新卡名'/, '旧「新卡名 + personaPrompt」两框快捷表单已删')
   assert.match(source, /op: 'create', name,[\s\S]{0,500}capabilities:/, '新建档保存一次带全套配置')
-  assert.match(editor, /op: 'create', name: draft\.name, personaPrompt: draft\.personaPrompt,[\s\S]{0,80}style: draft\.style/, '新建卡保存一次带全字段')
+  assert.match(cards, /op: 'create', name: draft\.name, personaPrompt: draft\.personaPrompt,[\s\S]{0,80}style: draft\.style/, '新建卡保存一次带全字段')
   assert.match(source, /保存（新建档）/, '新建档按钮文案 = 保存即建档')
   assert.match(source, /保存（新建卡）/, '新建卡按钮文案 = 保存即建卡')
 })
@@ -319,8 +407,8 @@ test('D113/D114：入口绑定一律显示中文名（不再露 pet-ai 等原始
 test('D114：入口绑定按通道分散到各自功能区（档与入口页不再长列表）', () => {
   assert.match(source, /function EntryBindingSection/, '共用绑定控件必须存在')
   assert.match(source, /title: '入口绑定（桌宠四窗）'/, '桌宠连接页含桌宠四窗')
-  assert.match(source, /title: '入口绑定（QQ 私聊 \/ 群聊）'/, 'QQ 页含私聊 + 群聊')
-  assert.match(source, /title: '入口绑定（直播礼物 \/ 主人 \/ 弹幕）'/, '直播页含三窗')
+  assert.match(source, /title: '入口绑定（QQ 主人 \/ 群聊）'/, 'QQ 页含主人 + 群聊')
+  assert.match(source, /title: '入口绑定（b站-礼物 \/ b站-主人 \/ b站-弹幕）'/, '直播页含三窗')
   assert.match(source, /base\.roomId[\s\S]{0,160}live:\$\{String\(base\.roomId\)\.trim\(\)\}:\$\{p\}/, '直播三窗按当前房号生成候选')
   assert.match(source, /allowCustomGroup: true/, 'QQ 页可加未出现过的群号')
   assert.match(source, /op: 'unbind'/, '「未绑定」走显式解绑')
@@ -403,7 +491,7 @@ test('直播呈现面（D69）：合并窗 + 三色可配落表单与 patch（�
 })
 
 test('直播页面文案（D66）：三窗 + D22 + 在线门口径写进页面', () => {
-  assert.match(source, /「直播·主人」窗/, '主人窗口径')
+  assert.match(source, /「b站-主人」窗/, '主人窗口径')
   assert.match(source, /三窗出厂不绑档（D22 零自动建档）/, 'D22 口径')
   assert.match(source, /桌宠离线时暂停全部生成（桌宠是唯一投递面）/, '在线门口径')
 })
@@ -447,8 +535,8 @@ test('聊天配置（D79）：记忆蒸馏 / 档与入口 并入，顶部导航�
   assert.doesNotMatch(source, /id: 'model',/, '旧「模型配置」页签 id 必须退役')
   // 顶层导航只剩六项
   const top = source.slice(source.indexOf('const sections = ['), source.indexOf('const modelTabs = ['))
-  const ids = [...top.matchAll(/id: '([a-z]+)',/g)].map((m) => m[1])
-  assert.deepEqual(ids, ['core', 'chat', 'qq', 'live', 'components', 'pet'], `顶层页签实际 = ${ids.join(',')}`)
+  const ids = [...top.matchAll(/id: '([a-z-]+)',/g)].map((m) => m[1])
+  assert.deepEqual(ids, ['core', 'chat', 'chat-apps', 'live', 'pet'], `顶层页签实际 = ${ids.join(',')}`)
 })
 
 /* ---------------------------------------------------------------- D83/D84 配置面 */
@@ -488,6 +576,27 @@ test('档与入口（D119/D121）：回复字数上限按档配置、空 = 不�
   assert.match(source, /回复 ≤\$\{slot\.replyCharLimit\} 字/, '档卡抬头直接显示已设上限')
   // 通道页：字段已迁走，保存也不再写已停用的 maxReplyChars（整组 gate 替换时直接不带这个键）
   assert.doesNotMatch(source, /maxReplyChars/, '客户端不再读写 maxReplyChars')
-  assert.match(source, /回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」）：设了才写进提示词让她照着写短、发送时超出才截断；留空 = 不限制/, 'QQ 页指路')
+  assert.match(source, /回复字数上限按档设置，档与入口里每个档卡单独填/, 'QQ 页指路')
   assert.match(source, /回复字数上限按档设置（「档与入口」里每个档卡的「回复字数上限」；谢礼与弹幕回复同一口径），留空 = 不限制/, '直播页指路')
+})
+
+/* ---------------------------------------------------------------- D134 UI 反馈 */
+
+test('D134：档编辑器保存按钮脏状态——无变化置灰不可点，保存后短暂回显', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /const dirty = \(\(\) => \{/, '整卡脏状态必须存在')
+  assert.match(editor, /if \(isNew\) return true/, '新建档永远可保存')
+  assert.match(editor, /if \(!dirty\) \{ setStatus\('没有需要保存的更改'\); return \}/, '无变化点击直接拦截')
+  assert.match(editor, /disabled: !dirty/, '按钮随脏状态禁用')
+  assert.match(editor, /opacity: dirty \? 1 : 0\.45/, '禁用态视觉置灰')
+  assert.match(editor, /cursor: dirty \? 'pointer' : 'not-allowed'/, '禁用态光标提示')
+  assert.match(editor, /title: dirty \? undefined : '没有需要保存的更改'/, '禁用原因可见')
+  assert.match(editor, /justSaved \? '✓ 已保存'/, '保存成功按钮文案回显')
+  assert.match(editor, /setJustSaved\(true\)/, '保存成功后设置回显标记')
+  assert.match(editor, /setTimeout\(\(\) => setJustSaved\(false\), 1800\)/, '回显自动消失')
+  assert.match(editor, /useEffect\(\(\) => \{ if \(dirty\) setJustSaved\(false\) \}, \[dirty\]\)/, '再次编辑立即取消回显')
+  // 脏状态口径必须覆盖统一保存涉及的全部字段
+  for (const field of ['nameDraft', 'folderDraft', 'limitDraft', 'mainCardDraft', 'readChat', 'readTts', 'readCaps']) {
+    assert.match(editor, new RegExp(field), `脏状态覆盖 ${field}`)
+  }
 })

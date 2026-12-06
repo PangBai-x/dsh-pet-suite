@@ -52,7 +52,7 @@ import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
-import { getTtsService } from './tts.js'
+import { getTtsService, ttsVoicesForRing } from './tts.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin.js'
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getLiveService } from './live.js'
@@ -408,6 +408,23 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     if (req.method === 'GET' && normalized === '/pet/v1/admin/models') {
       const catalog = await buildModels(ctx)
       return sendJson(res, 200, { ...catalog, time: Date.now() })
+    }
+
+    // ── D130 TTS 音色目录（音色下拉的数据源；地址/密钥不下发）──────────
+    if (req.method === 'GET' && normalized === '/pet/v1/admin/tts/voices') {
+      const channels = await Promise.all(cfg.ttsChain.map(async (ring, i) => {
+        const id = String(ring.channelId ?? '').trim() || ring.id || `ring-${i + 1}`
+        const result = await ttsVoicesForRing(ring)
+        return {
+          id,
+          name: String(ring.name ?? '').trim() || id,
+          voice: ring.voice,
+          voices: result.voices,
+          source: result.source,
+          ...(result.error ? { error: result.error } : {}),
+        }
+      }))
+      return sendJson(res, 200, { ok: true, channels, time: Date.now() })
     }
 
     // ── D64 档/卡编辑器写面（M1.5 第二刀，§9.2.1）：op 路由 + 确认码两段式 ──

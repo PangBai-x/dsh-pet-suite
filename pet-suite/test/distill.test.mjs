@@ -596,8 +596,8 @@ test('D116 collectFeed：逐行标说话人——桌宠/私聊/主人弹幕 = �
     assert.match(prompt, /\[QQ 群 42\] 群成员: 张三\[QQ:123456\]：/)
     assert.match(prompt, /\[QQ 群 42\] 主人: 我周日有空/)
     assert.match(prompt, /\[私聊 10001\] 私聊对方: 我是私聊来的/)
-    assert.match(prompt, /\[直播 1234·弹幕\] 观众: 路人\[UID:9\]：/)
-    assert.match(prompt, /\[直播 1234·礼物\] 事件: \[谢礼物\] 老板\[UID:7\]/)
+    assert.match(prompt, /\[b站-弹幕\] 观众: 路人\[UID:9\]：/)
+    assert.match(prompt, /\[b站-礼物\] 事件: \[谢礼物\] 老板\[UID:7\]/)
     for (const rule of [
       '关于主人的事实（喜好、约定、计划、身份）只能来自「主人」行',
       '绝不能写成主人的属性、喜好或意愿',

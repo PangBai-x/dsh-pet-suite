@@ -76,6 +76,8 @@ export interface ModelBinding {
   provider: string
   model: string
   reasoningEffort?: 'default' | 'low' | 'medium' | 'high'
+  /** D130：只用于聊天链 / 视觉模型配置里的显示名；档级绑定不写这个字段。 */
+  name?: string
 }
 
 /** D20：TTS 绑定 = 先选渠道，再从该渠道音色列表选音色 id（渠道可配多音色）。 */

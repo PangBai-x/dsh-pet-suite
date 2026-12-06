@@ -10,7 +10,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
 import { canonicalSttProtocol } from './stt.js'
 import type { DistillConfig } from './distill.js'
-import { TTS_FORM_HINT, type TtsRingConfig } from './tts.js'
+import { TTS_FORM_HINT, normalizeTtsConfig, type TtsRingConfig } from './tts.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
 export type ReasoningEffort = (typeof REASONING_EFFORTS)[number]
@@ -24,6 +24,8 @@ export interface SttRingBinding {
   /** 协议 id（§11.3）：funasr-local（本地，链首首选）| openai-chat |
    *  dashscope-multimodal | whisper-transcriptions；旧 openai-chat-audio 归一化为 openai-chat。 */
   id: string
+  /** D130：供应商名字（界面显示；空 = 用协议/序号）。 */
+  name?: string
   /** API 地址（Base URL，不含协议路径）；适配器按 id 追加对应 endpoint。本地环忽略。 */
   baseUrl: string
   apiKey: string
@@ -84,6 +86,8 @@ export const ConfigSchema = z.object({
       z.object({
         provider: z.string(),
         model: z.string(),
+        // D130：给「供应商 1/2」起名字，档卡绑定下拉显示这个名字。
+        name: z.string().default(''),
       }),
     )
     .default([])
@@ -94,6 +98,7 @@ export const ConfigSchema = z.object({
     .object({
       provider: z.string().default('').description('视觉模型供应商（DSH 设置 → 模型 里已配的那些）'),
       model: z.string().default('').description('视觉模型 id；留空 = 跟随聊天链'),
+      name: z.string().default('').description('这个视觉供应商的名字（界面显示）'),
     })
     .default({ provider: '', model: '' })
     .volatile(),
@@ -104,6 +109,7 @@ export const ConfigSchema = z.object({
           .string()
           .default('openai-chat')
           .description('识别协议：funasr-local（本地 FunASR，链首首选）/ openai-chat / dashscope-multimodal / whisper-transcriptions'),
+        name: z.string().default('').description('供应商名字（界面显示；空 = 用协议/序号）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /chat/completions 等协议路径）'),
         apiKey: z.string().default('').description('API Key（可选；留空则读下面的凭据名）'),
         apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据层，如 XIAOMI_API_KEY / DASHSCOPE_API_KEY）'),
@@ -207,10 +213,18 @@ export function normalizeConfig(raw: unknown): CoreConfig {
             && typeof c.provider === 'string' && c.provider.trim()
             && typeof c.model === 'string' && c.model.trim())
           // D49：环级 reasoningEffort 已废弃——存量配置里的该字段直接忽略（不迁移）
-          .map((c) => ({ provider: c.provider!, model: c.model! }))
+          .map((c) => ({
+            provider: c.provider!, model: c.model!,
+            ...(typeof c.name === 'string' && c.name.trim() ? { name: c.name.trim() } : {}),
+          }))
       : [],
     // D83：视觉模型——provider/model 任一为空 = 未配置（视觉入口跟随聊天链）
-    visionModel: visionProvider && visionModelId ? { provider: visionProvider, model: visionModelId } : undefined,
+    visionModel: visionProvider && visionModelId
+      ? {
+        provider: visionProvider, model: visionModelId,
+        ...(typeof visionObj.name === 'string' && visionObj.name.trim() ? { name: visionObj.name.trim() } : {}),
+      }
+      : undefined,
     // sttChain：M3.3 新形状 = 环对象；M1 占位遗留的字符串环当未配置处理（无环参数不可用）
     sttChain: Array.isArray(sttChain)
       ? (sttChain as unknown[])
@@ -220,6 +234,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
           )
           .map((r) => ({
             id: canonicalSttProtocol(r.id),
+            name: typeof r.name === 'string' ? r.name.trim() : '',
             baseUrl: typeof r.baseUrl === 'string' ? r.baseUrl : '',
             apiKey: typeof r.apiKey === 'string' ? r.apiKey : '',
             apiKeyEnv: typeof r.apiKeyEnv === 'string' ? r.apiKeyEnv : '',
@@ -248,11 +263,8 @@ export function normalizeConfig(raw: unknown): CoreConfig {
       return Number.isFinite(n) ? Math.min(2_000_000, Math.max(0, Math.floor(n))) : 0
     })(),
     localToken: typeof localToken === 'string' ? localToken : '',
-    // D74：ttsChain 归并进 core config——宽容归一（环对象收 id/baseUrl/model/voice/speed/凭据）
-    ttsChain: Array.isArray(valueOf<unknown>(cfg.ttsChain))
-      ? ((valueOf<unknown>(cfg.ttsChain) as unknown[]).filter(
-          (r): r is TtsRingConfig => r != null && typeof r === 'object' && typeof (r as TtsRingConfig).baseUrl === 'string',
-        ) as TtsRingConfig[])
-      : [],
+    // D74/D130：ttsChain 归并进 core config——复用 tts.ts 的归一（edge 环没有 baseUrl 也要保留，
+    // 名字 / 音调随环读回）。
+    ttsChain: normalizeTtsConfig({ ttsChain: valueOf<unknown>(cfg.ttsChain) }).ttsChain,
   }
 }

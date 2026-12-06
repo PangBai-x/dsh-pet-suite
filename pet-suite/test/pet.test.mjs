@@ -9,6 +9,7 @@ import assert from 'node:assert/strict'
 import { apply as applyPet, Config as PetConfig } from '../package/dist/pet.js'
 import { getPetSurface, setPetCore, setPetSurface } from '../package/dist/coreregistry.js'
 import { buildOverview } from '../package/dist/api.js'
+import { entryLabel } from '../package/dist/sessionmap.js'
 import { setLiveService } from '../package/dist/live.js'
 import { setQqService } from '../package/dist/qq.js'
 
@@ -157,9 +158,13 @@ test('buildOverview：档、绑定、档内对话、组件状态', () => {
   assert.equal('replyCharDefaults' in out, false, 'D121：不再下发通道默认（已取消）')
   // D113：入口中文标签与会话标题同源，存量群入口也进绑定列表
   assert.equal(out.entryLabels['pet-ai'], '桌宠·对话')
-  assert.equal(out.entryLabels['qq-private'], 'QQ 私聊')
+  assert.equal(out.entryLabels['qq-private'], 'QQ 主人')
   assert.equal(out.entryLabels['qq-group:1'], 'QQ 群 1')
   assert.equal(out.entryLabels['qq-official-group:abc'], 'QQ 群 abc（官方）')
+  // D130：直播三窗按功能命名，不再把 p0/p1/p2 或房号塞进对话名
+  assert.equal(entryLabel('live:12345:p0'), 'b站-礼物')
+  assert.equal(entryLabel('live:12345:p1'), 'b站-主人')
+  assert.equal(entryLabel('live:12345:p2'), 'b站-弹幕')
   assert.ok(out.knownEntries.includes('qq-group:1'))
   // 已知组件清单打底 + 实测行覆盖：可选组件即使禁用也在列（设置页要显示开关状态）
   assert.deepEqual(

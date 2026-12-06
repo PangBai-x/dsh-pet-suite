@@ -7,11 +7,12 @@
 档级 D22 闸门。视觉模型（D83）在 设置 → 鲸鱼娘 → 聊天配置 · 聊天模型 单独配置，
 `pet-shot` / `pet-screen` 两个识图入口优先使用。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（D79 起六个页签：
 必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·档与入口〕/ 聊天软件·QQ / 直播·BiliBili /
-可选组件 / 桌宠连接）——插件页的行**不再有「配置」入口**，`plugins.row.config`
+可选组件 / 桌宠连接；**D130 起导航已重排、「可选组件」已删，现行结构见下段**）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
+**D130/D131/D132 补充**：顶栏按「必备配置 / 聊天配置 / 聊天软件 / 直播 / 桌宠连接」分域——聊天软件下的 QQ 再分通用配置 / OneBot / 官方 Bot 三页，直播下为 BiliBili；「可选组件」看板已删（组件启停仍在 Plugins 页）。聊天配置里「卡库」独立成页签，不再和档挤在一起。四条链的供应商都能起名；档卡模型/TTS 绑定只选供应商（模型 id / 音色 / 语速 / 音调都从对应链带出或走环默认），不再重复配置。TTS 音色走下拉（Edge 实时目录 / OpenAI 内置名单），音调 0 = 默认（仅 Edge 生效）；直播三窗显示名为 b站-礼物 / b站-主人 / b站-弹幕；QQ 私聊入口改叫「QQ 主人」，多个管理员 QQ 号 / 多个主人 openid 都算同一个主人、私聊共用同一入口。
 **§9.4 通道旋钮已接线（D62，D129 归位）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
-每轮注入先搜后答指令；reasoning = 档级显式 effort > 通道默认 > 出厂矩阵（走
+每轮注入先搜后答指令；reasoning = 通道默认 > 出厂矩阵（D132 起档卡不再有推理等级；存量档里旧的档级值在重新保存前仍优先，重存即清）（走
 `agent.model.select`）；scope 覆盖（粘性）= `/pet 搜索`、`/pet 推理`（平台拒中文
 命令名，故挂 /pet 子命令 + /pet-search /pet-reasoning ASCII 别名）。通道枚举含
 `pet / web / qq / live`——**QQ 官方 Bot 与 OneBot 共用 `qq` 一份**（D129；老

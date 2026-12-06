@@ -37,6 +37,8 @@ export type TtsProtocol = (typeof TTS_PROTOCOLS)[number]
 export const TTS_FORM_HINT = TTS_PROTOCOLS.join(' / ')
 /** D84：edge-tts 缺省音色（环 voice 空或残留 openai 默认音色时用）。 */
 export const DEFAULT_EDGE_VOICE = 'zh-CN-XiaoxiaoNeural'
+/** D130：OpenAI 兼容 /audio/speech 的标准音色（该协议无列目录端点，用官方内置名单）。 */
+export const OPENAI_SPEECH_VOICES = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'] as const
 
 /** 单次合成的文本上限（字符）：再长由调用方切段。 */
 export const MAX_TTS_CHARS = 600
@@ -60,6 +62,10 @@ export interface TtsRingConfig {
   voice: string
   /** 语速倍率（0.5–2.0，1 = 原速）。 */
   speed?: number
+  /** D130：音调偏移（Hz，-100..100，0 = 默认）。目前仅 edge-tts 生效。 */
+  pitch?: number
+  /** D130：供应商自定义名字（界面下拉显示；空 = 用序号/协议）。 */
+  name?: string
 }
 
 export interface TtsRequest {
@@ -67,6 +73,8 @@ export interface TtsRequest {
   /** 指定音色（覆盖环默认）；空 = 用环自己的 voice。 */
   voice?: string
   speed?: number
+  /** D130：音调偏移（Hz，0 = 默认）；覆盖环默认。 */
+  pitch?: number
 }
 
 export interface TtsResult {
@@ -99,6 +107,65 @@ export function cleanTtsSpeed(value: unknown, fallback = 1): number {
   return Math.min(2, Math.max(0.5, Math.round(n * 100) / 100))
 }
 
+/** D130：音调 = 相对默认音高的 Hz 偏移；0 = 默认，-100..100，取整。 */
+export function cleanTtsPitch(value: unknown, fallback = 0): number {
+  const n = Number(value)
+  if (!Number.isFinite(n)) return fallback
+  return Math.min(100, Math.max(-100, Math.round(n)))
+}
+
+/** SSML prosody 的 pitch 写法（msedge-tts 接受 +0Hz / -15Hz 这种相对值）。 */
+export function ttsPitchSsml(value: unknown): string {
+  const n = cleanTtsPitch(value)
+  return `${n >= 0 ? '+' : ''}${n}Hz`
+}
+
+export interface TtsVoiceEntry {
+  id: string
+  name: string
+  locale?: string
+}
+
+/** D130：音色目录。edge 环实时拉微软目录；openai 环用官方内置名单（该 API 无列目录端点）。
+ *  拉取失败不静默：回退到当前音色并在结果里带 error，界面显式提示。 */
+export async function ttsVoicesForRing(
+  ring: TtsRingConfig,
+  deps: {
+    edgeVoices?: () => Promise<Array<Record<string, unknown>>>
+  } = {},
+): Promise<{ voices: TtsVoiceEntry[]; source: 'edge' | 'openai-static' | 'fallback'; error?: string }> {
+  if (ring.id === 'edge-tts') {
+    try {
+      const raw = await (deps.edgeVoices ?? (async () => {
+        const { MsEdgeTTS } = await import('msedge-tts')
+        return new MsEdgeTTS().getVoices()
+      }))()
+      const voices = (raw || [])
+        .filter((v) => v && typeof v === 'object' && typeof (v as Record<string, unknown>).ShortName === 'string')
+        .map((item) => {
+          const v = item as Record<string, unknown>
+          return {
+            id: String(v.ShortName),
+            name: String(v.DisplayName || v.ShortName),
+            ...(typeof v.Locale === 'string' ? { locale: v.Locale } : {}),
+          }
+        })
+      if (voices.length === 0) throw new Error('微软音色目录为空')
+      return { voices, source: 'edge' }
+    } catch (error) {
+      return {
+        voices: [{ id: ring.voice || DEFAULT_EDGE_VOICE, name: '晓晓（默认）' }],
+        source: 'fallback',
+        error: `Edge 音色目录读取失败：${error instanceof Error ? error.message : String(error)}`,
+      }
+    }
+  }
+  return {
+    voices: OPENAI_SPEECH_VOICES.map((id) => ({ id, name: id })),
+    source: 'openai-static',
+  }
+}
+
 /** 缓存键：只放影响音频内容的东西（地址进键：换服务器后不该命中旧音频）。 */
 export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
   const material = [
@@ -108,6 +175,7 @@ export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
     String(ring.model || '').trim(),
     String(req.voice || ring.voice || '').trim(),
     String(cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))),
+    String(ttsPitchSsml(req.pitch ?? ring.pitch ?? 0)),
     cleanTtsText(req.text),
   ].join('\u0000')
   return crypto.createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32)
@@ -136,6 +204,9 @@ export function applyTtsBinding(
 
 /** 渠道展示名（admin UI 下拉用）：渠道 id · 模型 · 主机。 */
 export function ttsChannelLabel(ring: TtsRingConfig, index: number): string {
+  // D130：自定义名字 = 界面唯一标签（不在下拉里再露 channelId / provider id）。
+  const named = String(ring.name ?? '').trim()
+  if (named) return named
   const id = String(ring.channelId ?? '').trim() || ring.id || `环${index + 1}`
   if (String(ring.id || '').trim() === 'edge-tts') {
     return `${id} · Edge TTS · ${ring.voice || DEFAULT_EDGE_VOICE}`
@@ -183,7 +254,7 @@ function pruneCache(dir: string, keep = TTS_CACHE_MAX_FILES): void {
 
 // ── D84：edge-tts（微软 Edge 在线朗读，免费兜底） ──────────────────────────
 /** 合成器接缝：测试注入假实现，生产用 msedge-tts（MIT，随库维护 Sec-MS-GEC）。 */
-export type EdgeSynthLike = (voice: string, text: string, speed: number) => Promise<Uint8Array>
+export type EdgeSynthLike = (voice: string, text: string, speed: number, pitch: string) => Promise<Uint8Array>
 
 /** msedge-tts 把文本原样塞进 SSML——先做 XML 转义，防用户文本破坏/注入 SSML。 */
 export function escapeTtsXml(value: string): string {
@@ -195,14 +266,14 @@ export function escapeTtsXml(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
-const edgeSynth: EdgeSynthLike = async (voice, text, speed) => {
+const edgeSynth: EdgeSynthLike = async (voice, text, speed, pitch) => {
   const client = new MsEdgeTTS({
     connectionTimeoutMs: TTS_TIMEOUT_MS,
     synthesisTimeoutMs: TTS_TIMEOUT_MS,
   })
   try {
     await client.setMetadata(voice, OUTPUT_FORMAT.AUDIO_24KHZ_48KBITRATE_MONO_MP3)
-    const { audioStream } = client.toStream(escapeTtsXml(text), { rate: speed })
+    const { audioStream } = client.toStream(escapeTtsXml(text), { rate: speed, pitch })
     const chunks: Buffer[] = []
     for await (const chunk of audioStream) chunks.push(Buffer.from(chunk as Uint8Array))
     return new Uint8Array(Buffer.concat(chunks))
@@ -212,7 +283,7 @@ const edgeSynth: EdgeSynthLike = async (voice, text, speed) => {
   }
 }
 
-/** edge 环：只认 voice + speed；地址/凭据/模型忽略（D84）。 */
+/** edge 环：只认 voice + speed + pitch；地址/凭据/模型忽略（D84/D130）。 */
 export async function synthesizeEdgeRing(
   ring: TtsRingConfig,
   req: TtsRequest,
@@ -224,7 +295,8 @@ export async function synthesizeEdgeRing(
   // 从 openai-speech 环切协议时可能残留 alloy——落回默认中文音色，不把无效音色发给微软
   const voice = !configured || configured === 'alloy' ? DEFAULT_EDGE_VOICE : configured
   const speed = cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))
-  const bytes = await synth(voice, text, speed)
+  const pitch = ttsPitchSsml(req.pitch ?? ring.pitch ?? 0)
+  const bytes = await synth(voice, text, speed, pitch)
   if (!bytes || bytes.byteLength === 0) throw new Error('Edge TTS 未返回音频（空文件）')
   return bytes
 }
@@ -412,6 +484,7 @@ export const Config = z.object({
     .array(
       z.object({
         id: z.string().default('openai-speech').description(`合成协议：${TTS_FORM_HINT}`),
+        name: z.string().default('').description('供应商名字（界面下拉显示；空 = 用协议/序号）'),
         channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
         apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
@@ -419,6 +492,7 @@ export const Config = z.object({
         model: z.string().default('tts-1').description('模型 id'),
         voice: z.string().default('alloy').description('默认音色 id（档级绑定可覆盖）'),
         speed: z.number().default(1).description('语速倍率（0.5–2.0）'),
+        pitch: z.number().default(0).description('音调偏移 Hz（-100..100，0 = 默认；仅 edge-tts 生效）'),
       }),
     )
     .default([])
@@ -449,6 +523,7 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
       ttsChain.push({
         // 未知协议归一为 openai-speech（绝不把畸形 id 静默当 edge 处理）
         id: (TTS_PROTOCOLS as readonly string[]).includes(protocol) ? protocol : 'openai-speech',
+        name: String(row.name ?? '').trim(),
         channelId: String(row.channelId ?? '').trim(),
         baseUrl: String(row.baseUrl ?? '').trim(),
         apiKey: String(row.apiKey ?? '').trim(),
@@ -456,6 +531,7 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
         model: String(row.model ?? '').trim(),
         voice: String(row.voice ?? '').trim(),
         speed: cleanTtsSpeed(row.speed, 1),
+        pitch: cleanTtsPitch(row.pitch, 0),
       })
     }
   }

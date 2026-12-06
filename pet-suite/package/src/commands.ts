@@ -273,7 +273,7 @@ function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): Com
   if (input === '提炼' || input === '蒸馏') {
     if (!deps.distill) return { kind: 'error', text: '蒸馏服务不可用（core 未挂载 DistillService）' }
     if (!isOwnerEntry(entry)) {
-      return { kind: 'error', text: '群聊/直播入口不能发起记忆提炼（红线 3：管理指令只在桌宠或 QQ 私聊入口可用）——请在主人入口使用' }
+      return { kind: 'error', text: '群聊/直播入口不能发起记忆提炼（红线 3：管理指令只在桌宠或 QQ 主人入口可用）——请在主人入口使用' }
     }
     if (!isDistillEnabledForSlot(deps.store.get(), resolved.slot.id)) {
       return { kind: 'error', text: `档「${resolved.slot.name}」未开启蒸馏：请在 档与入口 勾选该档的「启用蒸馏」后重试` }

@@ -154,7 +154,9 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
  * 私聊非 owner = dm-other（按人独立入口，原文进上下文；蒸馏时同样只记成「关于别人」）。
  */
 export function classifyTrust(senderId: number | string | null, adminQqs: readonly number[], isGroup: boolean): MessageTrust {
-  if (senderId !== null && adminQqs.includes(senderId as number)) return 'owner'
+  // D133：主人可以有多个 QQ 号（都算同一个人）；OneBot 正常给 number，兼容字符串形态。
+  const id = Number(senderId)
+  if (senderId !== null && Number.isFinite(id) && adminQqs.includes(id)) return 'owner'
   return isGroup ? 'group-other' : 'dm-other'
 }
 

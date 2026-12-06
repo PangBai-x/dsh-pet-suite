@@ -114,6 +114,16 @@ test('trust 分级：adminQqs = owner（群私同判）；群内非 owner / 私�
   assert.equal(classifyTrust(null, admins, true), 'group-other')
 })
 
+test('D133：多个主人 / 管理员 ID 都判成 owner（同一个人的多个号）；字符串号码也认', () => {
+  const admins = [10000, 12345, 999]
+  for (const id of admins) {
+    assert.equal(classifyTrust(id, admins, false), 'owner', `私聊 ${id} 是主人`)
+    assert.equal(classifyTrust(id, admins, true), 'owner', `群聊 ${id} 是主人`)
+    assert.equal(classifyTrust(String(id), admins, false), 'owner', `字符串 ${id} 也是主人`)
+  }
+  assert.equal(classifyTrust(2001, admins, false), 'dm-other')
+})
+
 /* ------------------------------------------------- QqGate */
 
 /** 闸门吃的是解析后的消息（ParsedQqMessage），不是原始 frame。 */
