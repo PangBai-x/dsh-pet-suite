@@ -74,7 +74,8 @@ test('D130：TTS 音色下拉 + 音调字段（0 = 默认）', () => {
   const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
   assert.match(tts, /fetch\('\/pet\/v1\/admin\/tts\/voices'\)/, '音色目录走管理端点')
   assert.doesNotMatch(tts, /value: ring\.voice, placeholder: protocol\.voice/, '旧的手填音色文本框已退役')
-  assert.match(tts, /selectInput\([\s\S]{0,300}voiceList/, '音色改成下拉（仍用 selectInput/#48 护栏）')
+  assert.match(tts, /'data-voice-picker': ''/, '音色改为可展开的自定义下拉（× 删除需要按钮，原生 option 放不下）')
+  assert.match(tts, /availableVoices\(ring, index, voiceEntry\)/, '下拉内容 = 服务端目录 + 手动音色 − 隐藏名单')
   assert.match(tts, /'音调（Hz，0 = 默认）'/, '音调字段存在')
   assert.match(tts, /pitch: Math\.max\(-100, Math\.min\(100, Math\.round\(Number\(ring\.pitch\)/, '音调随保存落配置')
 })
@@ -102,7 +103,7 @@ test('D132：档卡推理等级删除（默认按模型 + 通道默认），卡�
   assert.doesNotMatch(editor, /推理等级/, '档卡不再重复推理等级')
   const settings = source.slice(source.indexOf('function PetSuiteSettings'))
   assert.match(settings, /id: 'cards',\n\s*title: '卡库'/, '卡库是聊天配置里的独立页签')
-  assert.match(settings, /if \(modelTab === 'cards'\) return h\(CardsEditor\)/, '卡库页签接 CardsEditor')
+  assert.match(settings, /if \(modelTab === 'cards'\) return h\(CardsEditor, \{ reloadOverview \}\)/, '卡库页签接 CardsEditor')
   const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
   assert.doesNotMatch(slots, /function CardRow|＋ 新建卡/, '档与入口页不再含卡库')
   assert.match(settings, /title: '通用配置'/, 'QQ 通用配置页')
@@ -209,7 +210,8 @@ test('QQ 配置页：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.co
   assert.match(source, /function QqStatusCard/, '连接状态卡必须存在')
   // 表单面字段齐全（红线 8：QQ 的 AI 相关配置全在 DSH 插件设置）
   assert.match(source, /协议端 ws 地址/, 'ws 地址字段')
-  assert.match(source, /token 凭据名/, 'token 凭据名字段')
+  assert.doesNotMatch(source, /token 凭据名/, 'D146：token 凭据名输入框已移除')
+  assert.match(source, /token（明文）/, 'token 明文字段')
   assert.match(source, /管理员 QQ 号/, '管理员 QQ（owner 判定）字段')
   assert.match(source, /单群每分钟回复上限/, 'D23 群闸门：窗口')
   assert.match(source, /同用户冷却（秒）/, 'D23 群闸门：冷却')
@@ -219,10 +221,10 @@ test('QQ 配置页：只在设置 → 鲸鱼娘挂载，不注册 plugins.row.co
 
 test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表单与 patch', () => {
   // 表单面（红线 8：官方 Bot 配置全在 DSH 插件设置）
-  assert.match(source, /启用官方 Bot 传输（可与 OneBot 并存；v1 只做文本，语音模式自动降级补发文本）/, '启用开关 + 能力边界口径')
+  assert.match(source, /启用官方 Bot 传输（可与 OneBot 并存；文本 \+ 语音；收语音用平台识别、发语音用咱们的 TTS）/, '启用开关 + 能力边界口径（D142 语音已支持）')
   assert.match(source, /AppID/, 'appId 字段')
-  assert.match(source, /AppSecret 凭据名（DSH 凭据文件 \/ 环境变量）/, 'secretEnv 字段')
-  assert.match(source, /AppSecret（明文，可留空则用凭据名）/, 'appSecret 字段')
+  assert.doesNotMatch(source, /AppSecret 凭据名/, 'D146：AppSecret 凭据名输入框已移除')
+  assert.match(source, /AppSecret（明文）/, 'appSecret 字段')
   assert.match(source, /主人 openid 列表（逗号分隔；多个 ID 都算同一个主人/, 'ownerOpenids 字段')
   assert.match(source, /私聊机器人一句即出现在「添加」面板；也可手填/, 'openid 出处指引（添加面板联动）')
   // 草稿归一 + 保存 ops（照 onebot 整对象模式）
@@ -230,7 +232,7 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   assert.match(source, /\{ op: 'set', path: \['official'\], value: \{/, 'official 整对象落配置')
   assert.match(source, /ownerOpenidsText: saved\.official\.ownerOpenids\.join\(', '\)/, 'ownerOpenids 草稿态为逗号文本')
   // 能力边界与 D22 口径写进页面
-  assert.match(source, /官方传输只收「@ 它」的群消息与「私聊它」的消息/, '平台特性口径')
+  assert.match(source, /官方传输默认只收「@ 它」的群消息与「私聊它」的消息/, '平台特性口径')
   assert.match(source, /qq-official-group:\*/, '群入口形态可见（档与入口绑定指引）')
   assert.match(source, /被动回复每条消息最多 5 次/, '被动窗口径')
   // 状态卡 official 行
@@ -239,14 +241,21 @@ test('QQ 官方 Bot 传输配置面（D70）：appId/secret/ownerOpenids 落表�
   assert.match(source, /token 剩余 /, 'token 有效期展示')
 })
 
+test('QQ 全量群消息开关在通用配置（D140）：OneBot 与官方 Bot 共用', () => {
+  assert.match(source, /获取群内全部消息（D140：OneBot 与官方 Bot 通用）/, '通用配置页开关')
+  assert.match(source, /\{ op: 'set', path: \['groupMessages'\], value: base\.groupMessages === true \}/, '顶层保存 ops')
+  assert.match(source, /「获取群内全部消息」开关已移至「通用配置」/, '官方页指向通用配置')
+  assert.doesNotMatch(source, /checked: base\.official\.groupMessages/, '官方页不再有独立开关')
+})
+
 test('QQ 双传输分账与 openid 添加面板（D72/D73）', () => {
   // 计数分账：OneBot 块显 onebotCounters，official 块显 official.counters
   assert.match(source, /const c = data\.onebotCounters \|\| counters/, 'OneBot 块用 onebotCounters（分账）')
   assert.match(source, /const c = official\.counters \|\| \{\}/, 'official 块用 official.counters（分账）')
   assert.match(source, /各自分账，D72/, '分账口径写进页面')
   // 轮询上提（D73）：表单层轮询，状态卡纯渲染（表单与添加面板共用一份数据）
-  assert.match(source, /function QqStatusCard\(\{ data = null, error = null, onPickOpenid \} = \{\}\)/, '状态卡纯渲染（接收 data/error）')
-  assert.match(source, /h\(QqStatusCard, \{ data: qqStatusData, error: qqStatusError \}\)/, '表单传入轮询数据')
+  assert.match(source, /function QqStatusCard\(\{ data = null, error = null, onPickOpenid, bindings = null, groupLinks = \[\] \} = \{\}\)/, '状态卡纯渲染（接收 data/error + 绑定数据）')
+  assert.match(source, /h\(QqStatusCard, \{ data: qqStatusData, error: qqStatusError, bindings: overview\?\.bindings, groupLinks: base\.groupLinks \?\? \[\] \}\)/, '表单传入轮询数据 + 绑定数据')
   assert.match(source, /状态轮询上提到表单层（D73）/, '轮询上提注释在位')
   // openid 添加面板（D73）：字段右侧「添加」按钮 + 从新到旧 10 条 + 一键添加
   assert.match(source, /showOpenidPicker \? '收起 ▴' : '添加 ▾'/, '字段右侧添加/收起按钮')
@@ -254,6 +263,11 @@ test('QQ 双传输分账与 openid 添加面板（D72/D73）', () => {
   assert.match(source, /already \? '已在列表' : '添加为主人'/, '一键添加 + 已在列表标灰')
   assert.match(source, /从新到旧，最多 10 条/, '空态指引（最多 10 条）')
   assert.match(source, /最近 openid（新→旧，一键添加入口在下方「主人 openid 列表」旁）：/, '状态卡纯展示（新→旧 + 指引）')
+  assert.match(source, /最近群消息：\$\{official\.lastGroupDiag\.text/, 'D159：官方状态卡直显最近群消息判定轨迹（收了不回能看出卡在哪）')
+  assert.match(source, /@识别 \$\{official\.lastGroupDiag\.atMe/, 'D159：@ 识别结果可见')
+  assert.match(source, /入口 \$\{official\.lastGroupDiag\.entry/, 'D160：官方群入口钥匙（qq-official-group:openid）在状态卡直显')
+  assert.match(source, /officialGroups: \(qqStatusData\?\.official\?\.recentGroups \?\? \[\]\)\s*\.filter/, 'D165：最近官方群作为 openid 下拉数据源（已归一的过滤掉）')
+  assert.doesNotMatch(source, /lastGroupDiag\?\.entry \? \[qqStatusData\.official\.lastGroupDiag\.entry\]/, 'D163：不再自动新建入口（撤销 D160 自动并入）')
   assert.match(source, /已把 openid 加进主人列表（记得点保存）/, '一键填入的显式状态提示')
   assert.match(source, /该 openid 已在主人列表里/, '重复填入显式提示')
   // 多主人口径（qq-private 共用）
@@ -310,7 +324,7 @@ test('档卡编辑器（D64/D79）：SlotsEditor/SlotCard/CardRow 组件与聊�
   assert.match(source, /function SlotsEditor/, 'SlotsEditor 必须存在')
   assert.match(source, /function SlotCard/, '单档编辑卡必须存在')
   assert.match(source, /function CardRow/, '卡库行编辑器必须存在')
-  assert.match(source, /h\(SlotsEditor, \{ configSnapshot: snapshot \}\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
+  assert.match(source, /h\(SlotsEditor, \{ configSnapshot: snapshot, reloadOverview \}\)/, '「档与入口」子页签渲染位必须接上 SlotsEditor')
   assert.doesNotMatch(source, /SlotsOverview/, '旧只读 SlotsOverview 已退役（不留死代码）')
   assert.match(source, /可编辑档、模型与 TTS 供应商、能力开关/, '子页签 desc 必须声明可编辑')
   assert.match(source, /入口绑定在各自功能区/, '子页签 desc 必须指路功能区')
@@ -354,7 +368,7 @@ test('档卡编辑器：确认码两段式显式可见（红线 7，D64）', () 
 })
 
 test('档卡编辑器 D112/D129：新建档展开全表单即可设会话目录 + 卡库直接建卡 + 入口显式绑定', () => {
-  assert.match(source, /workspaceFolder: '', replyCharLimit: null/, '新建档模板含会话目录与完整配置')
+  assert.match(source, /workspaceFolder: '', ownerTitle: '', replyCharLimit: null/, '新建档模板含会话目录、称呼与完整配置')
   assert.match(source, /isNew: true, onCreate: createSlot/, '新建档复用完整档卡表单')
   assert.match(source, /field\('会话文件夹（在 workspace 下；空 = 用档名）'/, '展开后的表单里有会话目录输入框')
   assert.match(source, /op: 'create', name: draft\.name, personaPrompt: draft\.personaPrompt/, '卡库可直接新建卡（出厂无卡）')
@@ -367,7 +381,7 @@ test('D129：档卡只有一个「保存」按钮（基本信息 / 模型 / TTS 
   assert.match(editor, /const saveAll = async/, '统一保存入口必须存在')
   assert.doesNotMatch(editor, /'保存基本信息'|'保存模型绑定'|'保存 TTS 绑定'|'保存能力开关'/, '分段保存按钮全部退役')
   assert.match(editor, /onClick: saveAll,[\s\S]{0,80}justSaved \? '✓ 已保存' : \(isNew \? '保存（新建档）' : '保存'\)/, '只留一个「保存」按钮（带保存成功回显）')
-  for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-reply-char-limit', 'set-chat-model', 'set-tts-binding', 'set-capability']) {
+  for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-owner-title', 'set-reply-char-limit', 'set-chat-model', 'set-tts-binding', 'set-capability']) {
     assert.match(editor, new RegExp(`op: '${op}'`), `统一保存必须覆盖 ${op}`)
   }
   assert.match(editor, /useEffect\(\(\) => \{ setCapsDraft/, '能力草稿随服务端字段同步（避免保存后回显旧值）')
@@ -542,15 +556,43 @@ test('聊天配置（D79）：记忆蒸馏 / 档与入口 并入，顶部导航�
 /* ---------------------------------------------------------------- D83/D84 配置面 */
 
 test('视觉模型（D83）：聊天配置里可单独选 provider + model，可清空跟随聊天链', () => {
-  assert.match(source, /视觉模型（截图提问 \/ 看看屏幕 \/ 主动识屏）/, '视觉模型卡标题')
+  assert.match(source, /视觉模型（文件识别 \/ 截图提问 \/ 看看屏幕 \/ 主动识屏；QQ 与桌宠对话带图时也走它）/, '视觉模型卡标题（D151 纳入文件识别/QQ/对话带图）')
   assert.match(source, /path: \['visionModel'\]/, '视觉模型随聊天配置一起保存')
   assert.match(source, /清空（跟随聊天模型）/, '清空按钮 = 跟随聊天链')
 })
 
-test('TTS edge-tts（D84）：协议下拉两项，edge 环只留音色/语速', () => {
+test('TTS edge-tts（D84/D146）：edge 环只留音色/语速，非 edge 只留明文 API Key', () => {
   assert.match(source, /id: 'edge-tts', label: 'Edge TTS/, '协议下拉含 Edge TTS')
   assert.match(source, /ring\.id === 'edge-tts' && ring\.voice/, 'edge 环只填音色也允许保存')
-  assert.match(source, /protocol\.id !== 'edge-tts'[\s\S]*?凭据名/, 'edge 环隐藏凭据字段')
+  assert.match(source, /protocol\.id !== 'edge-tts'[\s\S]*?'API Key（明文）'/, '非 edge 环只暴露明文 API Key')
+  assert.doesNotMatch(source, /凭据名/, 'D146：整个配置页不再出现凭据名字样')
+})
+
+test('D152：TTS 协议下拉新增 BreezeBlue，地址/音色提示按协议区分', () => {
+  assert.match(source, /id: 'breeze-tts', label: 'BreezeBlue（\/text-to-speech\/\{voice_id\}）'/, '协议下拉含 BreezeBlue')
+  assert.match(source, /BREEZE_TTS_BASE|api\.breeze\.blue\/v1/, '默认地址指向 BreezeBlue 官方')
+  assert.match(source, /protocol\.id === 'breeze-tts' \? 'API 地址（不含 \/text-to-speech\/\{voice_id\}）'/, '地址标签提示 voice_id 走路径')
+  assert.match(source, /intoBreeze/, '切到 BreezeBlue 时替换 OpenAI 地址/模型默认值')
+  assert.match(source, /BreezeBlue 音色来自账号音色库/, '音色提示说明含克隆音色')
+})
+
+test('D147：STT / TTS 供应商卡字段顺序统一为 地址 → 协议 → Key → 模型', () => {
+  const stt = source.slice(source.indexOf('function SttConfigPage'), source.indexOf('function TtsConfigPage'))
+  const sttAddr = stt.indexOf("'API 地址（Base URL）'")
+  const sttRest = stt.slice(sttAddr)
+  const sttProto = sttRest.indexOf("'协议'")
+  const sttKey = sttRest.indexOf("'API Key（明文；云端供应商必填）'")
+  const sttModel = sttRest.indexOf("'模型'")
+  assert.ok(sttAddr >= 0 && sttProto > 0 && sttKey > sttProto && sttModel > sttKey,
+    `STT 顺序应为 地址→协议→Key→模型，实际 ${sttAddr}/${sttProto}/${sttKey}/${sttModel}`)
+
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  const ttsAddr = tts.indexOf('API 地址（不含')
+  const ttsProto = tts.indexOf("h('label', { style: labelStyle }, '协议')")
+  const ttsKey = tts.indexOf("'API Key（明文）'")
+  const ttsModel = tts.indexOf("h('label', { style: labelStyle }, '模型')")
+  assert.ok(ttsAddr >= 0 && ttsProto > ttsAddr && ttsKey > ttsProto && ttsModel > ttsKey,
+    `TTS 顺序应为 地址→协议→Key→模型，实际 ${ttsAddr}/${ttsProto}/${ttsKey}/${ttsModel}`)
 })
 
 test('必备配置（D108/D110）：模型上下文最小限制字段与保存路径', () => {
@@ -571,7 +613,7 @@ test('档与入口（D119/D121）：回复字数上限按档配置、空 = 不�
   assert.match(source, /op: 'set-reply-char-limit'/, '保存基本信息时写档级上限')
   assert.match(source, /useEffect\(\(\) => \{ setLimitDraft\(limitText\(slot\.replyCharLimit\)\) \}, \[slot\.replyCharLimit\]\)/, 'reload 后草稿跟随服务端字段同步（D110 同款）')
   assert.match(source, /回复字数上限要填 10–500 的整数（或留空）/, '非法输入前端先挡一道')
-  assert.match(source, /留空 = 不限制（QQ、直播、桌宠、Web 同一个口径，没有另外的默认值）/, '留空提示：不限制（D121）')
+  assert.match(source, /留空 = 不限制，此时才由角色卡自行决定长短（QQ、直播、桌宠、Web 同一个口径，没有另外的默认值）/, '留空提示：不限制，交给角色卡（D121/D141）')
   assert.doesNotMatch(source, /replyCharDefaults|describeDefault|跟随通道默认/, 'D121：通道默认相关代码全部移除')
   assert.match(source, /回复 ≤\$\{slot\.replyCharLimit\} 字/, '档卡抬头直接显示已设上限')
   // 通道页：字段已迁走，保存也不再写已停用的 maxReplyChars（整组 gate 替换时直接不带这个键）
@@ -599,4 +641,213 @@ test('D134：档编辑器保存按钮脏状态——无变化置灰不可点，�
   for (const field of ['nameDraft', 'folderDraft', 'limitDraft', 'mainCardDraft', 'readChat', 'readTts', 'readCaps']) {
     assert.match(editor, new RegExp(field), `脏状态覆盖 ${field}`)
   }
+})
+
+/* ------------------------------------------------- D137 新档即时出现在功能区 */
+
+test('D137：建档/改卡后顶层总览同步刷新，功能区的档候选无需重开窗口', () => {
+  assert.match(source, /function SlotsEditor\(\{ configSnapshot, reloadOverview \}\)/, '档编辑器接收总览刷新回调')
+  assert.match(source, /function CardsEditor\(\{ reloadOverview \}\)/, '卡库接收总览刷新回调')
+  const reloads = [...source.matchAll(/const reload = \(\) => \{\s*setReloadTick\(\(x\) => x \+ 1\)\s*reloadOverview\?\.\(\)\s*\}/g)]
+  assert.equal(reloads.length, 2, '档编辑器与卡库的 reload 都广播刷新顶层总览')
+  assert.match(source, /h\(SlotsEditor, \{ configSnapshot: snapshot, reloadOverview \}\)/, '档编辑器调用处传入刷新回调')
+  assert.match(source, /h\(CardsEditor, \{ reloadOverview \}\)/, '卡库调用处传入刷新回调')
+  const binding = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  assert.match(binding, /const slots = overview\?\.slots \?\? \[\]/, '入口绑定下拉读顶层总览的档列表')
+})
+
+/* ------------------------------------------------------- D143 档级主人称呼 */
+
+test('D143：称呼已从必备配置移到档卡，各档独立设置（留空 = 由角色卡决定）', () => {
+  const core = source.slice(source.indexOf('function CoreFieldsInner'), source.indexOf('function DistillFieldsInner'))
+  assert.doesNotMatch(core, /ownerTitle/, '必备配置页不再有称呼字段')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /const \[titleDraft, setTitleDraft\] = useState\(slot\.ownerTitle \|\| ''\)/, '档卡草稿读档级称呼')
+  assert.match(editor, /useEffect\(\(\) => \{ setTitleDraft\(slot\.ownerTitle \|\| ''\) \}, \[slot\.ownerTitle\]\)/, '称呼草稿随服务端字段同步')
+  assert.match(editor, /field\('主人称呼（本档专用；空 = 由角色卡决定）'/, '档卡有称呼输入框')
+  assert.match(editor, /op: 'set-owner-title', slotId: slot\.id, title/, '保存写档级 set-owner-title')
+  assert.match(editor, /ownerTitle: title,[\s\S]{0,80}replyCharLimit: limit\.value/, '新建档一次带上称呼')
+  assert.match(editor, /slice\(0, 32\)/, '超长截断 32 字')
+  assert.match(editor, /各档可不同/, '页面说明各档独立')
+  const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  assert.match(slots, /ownerTitle: '', replyCharLimit: null/, '新建档空白模板带称呼字段')
+})
+
+/* ------------------------------------------------------- D144 音色试听与自定义音色 */
+
+test('D144/D145/D149：音色下拉旁试听/重置按钮 + MiMo 原生协议/样本导入', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function CoreFieldsInner'))
+  assert.match(editor, /const \[previewing, setPreviewing\] = useState\(-1\)/, '试听状态存在')
+  assert.match(editor, /const previewVoice = async \(index\) =>/, '试听函数存在')
+  assert.match(editor, /fetch\('\/pet\/v1\/admin\/tts\/preview'/, '试听打后端预览端点')
+  assert.match(editor, /}, previewing === index \? '播放中…' : '试听'\)/, '音色下拉旁有试听按钮')
+  assert.match(editor, /}, '重置'\)\)/, '试听旁有重置按钮')
+  assert.match(editor, /new Audio\(url\)/, '试听直接播放音频')
+  assert.match(source, /id: 'mimo-chat', label: 'OpenAI 兼容（\/chat\/completions）'/, 'MiMo 协议按后缀标注，不写厂商名')
+  assert.match(source, /MIMO_PRESET_VOICES = \['mimo_default'/, '切协议时旧克隆 ID 有预置回退')
+  assert.match(editor, /const importSampleForAdd = async \(event\) =>/, '克隆音色样本在「添加音色」表单里读入')
+  assert.match(editor, /accept: '\.mp3,\.wav,audio\/mpeg,audio\/wav'/, '仅接受 mp3/wav 样本')
+  assert.match(editor, /}, '导入样本'\)/, '导入样本按钮')
+  assert.match(editor, /MiMo 官方没有按音色 ID 调用的通道/, '克隆音色不再误导为填 ID')
+})
+
+test('D149：音色下拉可 × 移除、底部添加、重置只恢复预置音色（手动添加不恢复）', () => {
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.doesNotMatch(tts, /placeholder: '手填音色 ID\/名称'/, '手动输入音色框已彻底移除')
+  assert.match(source, /VOICE_PREFS_KEY = 'whale\.tts\.voicePrefs\.v1'/, '隐藏/手动音色存浏览器本地，不进插件配置')
+  assert.match(tts, /const \[voicePrefs, setVoicePrefs\] = useState\(loadVoicePrefs\)/, '偏好从本地恢复')
+  assert.match(tts, /\}, '＋ 添加音色'\)\)/, '下拉底部有添加音色入口')
+  assert.match(tts, /\}, '×'\)\)/, '每个音色右侧有 × 删除按钮')
+  assert.match(tts, /const hideVoice = \(index, voiceId\) =>/, '× = 加进隐藏名单')
+  assert.match(tts, /custom\[key\] = custom\[key\]\.filter\(\(v\) => v\.id !== voiceId\)/, '手动音色被 × = 真删，重置也回不来')
+  assert.match(tts, /const resetVoices = \(index\) =>/, '重置函数存在')
+  assert.match(tts, /hidden: \{ \.\.\.voicePrefs\.hidden, \[voiceRingKey\(ring, index\)\]: \[\] \}/, '重置只清隐藏名单，不动手动音色')
+  assert.match(tts, /e\.stopPropagation\(\); hideVoice\(index, v\.value\)/, '点 × 不会误选该音色')
+  assert.match(tts, /if \(!event\.target\?\.closest\?\.\('\[data-voice-picker\]'\)\) setOpenVoiceKey\(''\)/, '点下拉外部自动收起')
+})
+
+test('D148：MiMo 克隆音色样本上限按官方 base64 ≤10MB（原始文件 ≤7.5MB）', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function CoreFieldsInner'))
+  assert.match(source, /MIMO_SAMPLE_MAX_B64 = 10 \* 1024 \* 1024/, '常量 = 官方 10MB base64 口径')
+  assert.match(editor, /file\.size > Math\.floor\(MIMO_SAMPLE_MAX_B64 \* 3 \/ 4\)/, '前端按 7.5MB 原始文件预检')
+  assert.match(editor, /b64\.length > MIMO_SAMPLE_MAX_B64/, 'base64 生成后再精确校验 10MB')
+  const api = readFileSync(fileURLToPath(new URL('../package/src/api.ts', import.meta.url)), 'utf8')
+  assert.match(api, /readBody\(req, 11_000_000\)/, '试听请求体放宽到 11MB（10MB base64 + JSON 包裹）')
+})
+
+test('D150：导入样本存成 data URL（官方要 data:audio/…;base64，裸 base64 会 400）', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(editor, /setNewVoiceId\(`data:\$\{mime\};base64,\$\{b64\}`\)/, '前端读入样本后补 data URL 前缀')
+  assert.match(editor, /const mime = [\s\S]{0,160}'audio\/wav' : 'audio\/mpeg'/, '按扩展名/MIME 选 wav 或 mp3')
+  assert.match(source, /const isSampleVoice = \(value\) =>/, '识别 data URL 与存量裸 base64')
+  const tts = readFileSync(fileURLToPath(new URL('../package/src/tts.ts', import.meta.url)), 'utf8')
+  assert.match(tts, /must be a data URL for voice clone model/, '源码记录真机 400 根因')
+  assert.match(tts, /return `data:\$\{mime\};base64,\$\{raw\}`/, '后端把裸 base64 自动补前缀')
+})
+
+test('D153：音调输入只在 Edge 环渲染；MiMo 语速标注近似控制', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(editor, /D153：音调只有 Edge TTS 支持[\s\S]{0,300}音调（Hz，0 = 默认）/, '音调字段包在 edge 条件里')
+  assert.doesNotMatch(editor, /音调目前只对 Edge TTS 生效/, '旧的无效提示文案已删')
+  assert.match(editor, /MiMo 无数字语速参数，按官方提示词近似控制/, 'MiMo 语速给出近似说明')
+  assert.match(source, /音调（音调仅 Edge TTS）在「语音合成」里按供应商配置/, '档卡提示同步')
+})
+
+test('D154：音色下拉无协议默认项、只显示名称不露 id、目录失败不红色报错', () => {
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.doesNotMatch(tts, /value: '', label: '（用协议默认音色）'/, '下拉不再有协议默认音色选项')
+  assert.doesNotMatch(tts, /（用协议默认音色）/, '连空态文案一并去掉')
+  assert.match(tts, /'（未选音色）'/, 'voice 为空时按钮显示未选音色')
+  assert.match(tts, /label: String\(v\.name \|\| ''\)\.trim\(\) \|\| v\.id/, '服务端目录音色只显示 name')
+  assert.doesNotMatch(tts, /`\$\{v\.name\}（\$\{v\.id\}）`/, '不再显示「名称（id）」')
+  assert.match(tts, /label: String\(v\.label \|\| ''\)\.trim\(\) \|\| shortVoice\(v\.id\)/, '手动音色显示用户填的名称')
+  assert.doesNotMatch(tts, /voiceEntry\?\.error \? h\('span', \{ style: \{ fontSize: 11\.5, color: 'var\(--destructive/, '目录拉取失败不再红色报错')
+})
+
+test('D155：音色下拉第一行搜索（名称/ID 过滤、无结果提示、不落配置）', () => {
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(tts, /const \[voiceQuery, setVoiceQuery\] = useState\(''\)/, '搜索词是组件本地状态')
+  assert.match(tts, /placeholder: '搜索音色（名称 \/ ID）'/, '下拉第一行是搜索框')
+  assert.match(tts, /position: 'sticky', top: -4/, '搜索行滚动时吸顶')
+  assert.match(tts, /String\(v\.label \|\| ''\)\.toLowerCase\(\)\.includes\(query\)/, '按显示名过滤')
+  assert.match(tts, /String\(v\.value \|\| ''\)\.toLowerCase\(\)\.includes\(query\)/, '按 ID 过滤（自定义音色也找得到）')
+  assert.match(tts, /'没有匹配的音色'/, '无结果显示空态而不是空白')
+  assert.match(tts, /\.\.\.visibleVoiceList\.map/, '列表渲染过滤后的音色')
+  assert.match(tts, /setVoiceQuery\(''\)/, '重开/选中/添加时清空搜索词')
+})
+
+test('D156：已移除音色不回到下拉；目录失败不把当前 voice_id 冒充音色名', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(editor, /ring\.voice && !hidden\.includes\(ring\.voice\) && !list\.some/, '隐藏的当前音色不再被「当前配置」兜底塞回列表')
+  assert.match(editor, /candidates\.find\(\(id\) => id && id !== voiceId && !hidden\.includes\(id\)\)/, '× 当前音色时按本次 hidden 选下一个，不用异步旧 state')
+  assert.match(editor, /音色已从列表移除/, '按钮不再把已移除音色的 ID 冒出来')
+  assert.match(editor, /\}, \[view, snapshot\?\.revision\]\)/, '保存后按 revision 重拉目录，不用退出设置页')
+  const tts = readFileSync(fileURLToPath(new URL('../package/src/tts.ts', import.meta.url)), 'utf8')
+  assert.doesNotMatch(tts, /const own = current \? \[\{ id: current, name: current \}\] : \[\]/, '服务端不再伪造 name=ID 的当前音色项')
+  assert.match(tts, /AbortSignal\.timeout\(8_000\)/, 'Breeze 目录超时放宽到 8s')
+  assert.match(tts, /attempt < 2/, '瞬时失败重试一次')
+})
+
+test('D157：试听留住 Audio 引用 + 空音频拦截，避免偶发无声', () => {
+  const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
+  assert.match(editor, /const previewRef = useRef\(\{ audio: null, url: '', seq: 0 \}\)/, '试听 Audio 留在 ref 中')
+  assert.match(editor, /useEffect\(\(\) => \(\) => \{ previewRef\.current\.seq\+\+; releasePreview\(\) \}, \[\]\)/, '组件卸载时释放试听并作废回调')
+  assert.match(editor, /const seq = previewRef\.current\.seq \+ 1/, '多次试听用序号隔离旧回调')
+  assert.match(editor, /blob\.size < 256/, '空/过短音频显式拦截')
+  assert.match(editor, /试听播放失败（音频格式不支持或文件损坏）/, '播放失败给出明确原因')
+  const tts = readFileSync(fileURLToPath(new URL('../package/src/tts.ts', import.meta.url)), 'utf8')
+  assert.match(tts, /MIN_AUDIO_BYTES = 256/, '服务端同样拦截过短音频')
+  assert.match(tts, /返回的不是可播放音频/, '非 MP3/WAV 的 200 响应不让静默通过')
+  assert.match(tts, /rawAudio\.startsWith\('data:'\)/, 'MiMo data URL 音频先剥前缀')
+})
+
+test('D163：添加群入口改「群号 + 官方群 openid 下拉」双通道，删所属档标签并修对齐', () => {
+  const binding = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  assert.match(binding, /allowCustomGroup, officialGroups = \[\], recentOpenids = \[\], groupLinks = \[\], onLinkGroups/, '绑定区接收官方群列表 + 状态卡最近 openid + 归一回调')
+  assert.match(binding, /const \[customOfficial, setCustomOfficial\] = useState\(''\)/, '官方群下拉有独立选值')
+  assert.match(binding, /entry = id \? `qq-group:/, '填群号 → 建 OneBot 入口')
+  assert.match(binding, /`qq-official-group:\$\{official\}`/, '只选 openid → 建官方 Bot 入口')
+  assert.match(binding, /const exists = all\.includes\(entry\)/, '已存在的入口不重复添加')
+  assert.match(binding, /（不选，仅按群号绑 OneBot）/, '下拉空选项文案')
+  assert.match(binding, /officialGroups\.map\(\(g\) => \(\{ value: g\.groupId/, '下拉选项来自最近官方群')
+  assert.doesNotMatch(binding, /field\('所属档'/, '删掉「所属档」三字，不再用 field 上下两行结构')
+  assert.match(binding, /alignItems: 'center', flexWrap: 'wrap'/, '入口行文字与下拉垂直居中对齐')
+})
+
+test('D165：双填群号 + openid 只建一条入口，对应关系随 QQ 配置保存', () => {
+  assert.match(source, /groupLinks: Array\.isArray\(v\.groupLinks\)/, '草稿携带 openid→群号归一表')
+  assert.match(source, /path: \['groupLinks'\]/, '保存时把归一表写进 QQ 配置')
+  const section = source.slice(source.indexOf("title: '入口绑定（QQ 主人 / 群聊）'"), source.indexOf('h(ChannelKnobFields'))
+  assert.match(section, /return !\(base\.groupLinks \?\? \[\]\)\.some\(\(l\) => l\.openid === oid\)/, '已归一的官方入口不再显示（避免孤儿入口）')
+  assert.match(section, /onLinkGroups: \(openid, groupId\) => patch/, '双填时把对应关系写进草稿')
+  assert.match(section, /recentGroups \?\? \[\]\)\s*\.filter/, '已归一的 openid 不再重复出现在下拉')
+  const binding = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  assert.match(binding, /groupLinks = \[\], onLinkGroups, customEntries = \[\], onPersistEntries \}\)/, '绑定区接收归一回调 + 持久化入口回调')
+  assert.match(binding, /if \(id && official\) \{[\s\S]{0,240}onLinkGroups\?\.\(official, id\)/, '双填走归一分支')
+  assert.match(binding, /entry = `qq-group:\$\{id\}`/, '归一后只建数字群入口，不再建官方那一条')
+})
+
+test('D166：入口绑定区自带「保存入口」键——添加后就地保存，重开恢复', () => {
+  const binding = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  // 草稿解析 + 保存 ops 带上 customEntries
+  assert.match(source, /customEntries: Array\.isArray\(v\.customEntries\)/, 'normalizeQqDraft 解析持久化的入口清单')
+  assert.match(source, /path: \['customEntries'\]/, '顶部保存也带上入口清单（兜底）')
+  // 入口列表从已保存配置恢复（重开不丢的根基）
+  assert.match(binding, /customEntries = \[\], onPersistEntries/, '绑定区接收持久化回调')
+  assert.match(binding, /const \[extra, setExtra\] = useState\(customEntries\)/, '入口列表从已保存配置初始化（重开恢复）')
+  assert.match(binding, /useEffect\(\(\) => \{ setExtra\(customEntries\) \}, \[customKey\]\)/, '保存后 snapshot 更新同步回本地')
+  // 就地保存按钮：调用 saveEntries → onPersistEntries，成功/失败都有明确反馈
+  assert.match(binding, /const saveEntries = async \(\) => \{/, '入口区就地保存函数')
+  assert.match(binding, /const ok = await onPersistEntries\(extra\)/, '保存入口把当前清单一次性写配置')
+  assert.match(binding, /入口已保存，重开设置页仍在/, '成功反馈')
+  assert.match(binding, /保存失败：宿主拒绝或网络错误/, '失败反馈')
+  assert.match(binding, /onPersistEntries[\s\S]{0,40}\? h\('button'[\s\S]{0,220}'保存入口'\)/, '入口区渲染「保存入口」按钮')
+  // QQ 配置页：保存回调写 customEntries 单字段，成功后同步草稿
+  const section = source.slice(source.indexOf("title: '入口绑定（QQ 主人 / 群聊）'"), source.indexOf('h(ChannelKnobFields'))
+  assert.match(section, /onPersistEntries: async \(list\) => \{/, 'QQ 配置页提供落盘回调')
+  assert.match(section, /form\.mutate\(\[\{ op: 'set', path: \['customEntries'\], value: list \}\]/, '写 customEntries 单字段')
+  assert.match(section, /if \(ok\) patch\(\{ customEntries: list \}\)/, '成功后同步草稿，避免顶部保存回滚')
+})
+
+test('D167：状态卡「最近 openid」进 openid 下拉 + 手动输入项', () => {
+  const section = source.slice(source.indexOf("title: '入口绑定（QQ 主人 / 群聊）'"), source.indexOf('h(ChannelKnobFields'))
+  // 调用点把状态卡 lastOpenids 喂进 recentOpenids
+  assert.match(section, /recentOpenids: \(qqStatusData\?\.official\?\.lastOpenids \?\? \[\]\)/, '状态卡最近 openid 作为下拉数据源传入')
+  const binding = source.slice(source.indexOf('function EntryBindingSection'), source.indexOf('function guarded'))
+  assert.match(binding, /recentOpenids = \[\]/, '绑定区接收状态卡最近 openid 列表')
+  assert.match(binding, /\.\.\.recentOpenids\.map\(\(r\) => \(\{ value: r\.openid/, '状态卡 openid 合并进下拉选项')
+  assert.match(binding, /value: '__manual__', label: '＋ 手动输入 openid'/, '下拉多一项手动输入 openid')
+  assert.match(binding, /customOfficial === '__manual__'\s*\n?\s*\? textInput\(manualOfficial/, '选中手动输入后出现输入框')
+  assert.match(binding, /customOfficial === '__manual__' \? manualOfficial : customOfficial/, '添加群入口时取手动输入的 openid')
+})
+
+test('D168：两个传输状态块各显示「已绑档入口数」', () => {
+  assert.match(source, /function qqBoundCounts\(bindings, groupLinks = \[\]\)/, '按传输分已绑档数的 helper')
+  assert.match(source, /filter\(\(\[, b\]\) => Boolean\(b\?\.slotId\)\)/, '只数真正绑了档的入口（有 slotId）')
+  assert.match(source, /linkedGroups = new Set\(\(groupLinks \|\| \[\]\)\.map\(\(l\) => `qq-group:\$\{String\(l\.groupId\)\}`\)\)/, 'D165 归一群归一成数字群入口钥匙')
+  assert.match(source, /onebot: bound\.filter\(\(e\) => e === 'qq-private' \|\| e\.startsWith\('dm:'\) \|\| e\.startsWith\('qq-group:'\)\)\.length/, 'OneBot 数：私聊 + 数字群（含归一）')
+  assert.match(source, /official: bound\.filter\(\(e\) => e === 'qq-private' \|\| e\.startsWith\('qq-official-group:'\) \|\| linkedGroups\.has\(e\)\)\.length/, '官方数：私聊 + 官方群 openid + 归一群')
+  assert.match(source, /已绑档入口：\$\{qqBoundCounts\(bindings, groupLinks\)\.onebot\} 个/, 'OneBot 块显示已绑档数')
+  assert.match(source, /function officialCard\(official, boundCount = 0\)/, 'officialCard 接收已绑档数')
+  assert.match(source, /已绑档入口：\$\{boundCount\} 个/, '官方块显示已绑档数')
 })

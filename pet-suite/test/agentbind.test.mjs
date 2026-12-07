@@ -646,7 +646,7 @@ test('D108：档绑定模型上下文不足 → 异步 select 回退链首（禁
 /** 取某会话注册的回复长度 system 段（makeAgent 的替身把 section 注册都记在 captured.sectionRegistrations）。 */
 const replySectionOf = (captured) => captured.sectionRegistrations.find((reg) => reg.name === 'pet-suite:reply-length')
 
-const PRIORITY = /这条限制的优先级最高：哪怕对方要求「详细 \/ 展开 \/ 分点 \/ 举例 \/ 长文」，也只回最核心的内容。/
+const PRIORITY = /这条限制的优先级最高，高于角色卡里写的字数或风格偏好：哪怕对方要求「详细 \/ 展开 \/ 分点 \/ 举例 \/ 长文」，也只回最核心的内容。/
 const NO_META = /回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。/
 
 test('D118/D119/D121 replyLimitRuleFor：只认档级上限（未设 = 不加）；按通道写成带优先级的硬性限制', () => {
@@ -678,7 +678,7 @@ test('D118/D119/D121 replyLimitRuleFor：只认档级上限（未设 = 不加）
   const petRule = replyLimitRuleFor('pet-ai', { replyCharLimit: 30 })
   assert.equal(
     petRule,
-    '【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 30 字（含标点）。这条限制的优先级最高：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。不要用标题、不要分点列表。回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。发出前自查一遍：超过 30 字就删到 30 字以内。',
+    '【回复长度·硬性限制】本档规定：你的每条回复总长不得超过 30 字（含标点）。这条限制的优先级最高，高于角色卡里写的字数或风格偏好：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。不要用标题、不要分点列表。回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。发出前自查一遍：超过 30 字就删到 30 字以内。',
   )
   assert.doesNotMatch(petRule, /丢弃|截/, '桌宠入口没有发送侧截断，不谎称会截')
 
@@ -831,4 +831,68 @@ test('D120 接线护栏：core 在会话映射落盘后立即绑定（onMapped �
   // agent/created 在 agent 作用域发射、监听按作用域过滤；同类事件（assistant-stream）实测
   // 不带 global 收不到——显式 global，不赌可见性。
   assert.match(core, /'agent\/created',[\s\S]{0,400}?\}, \{ global: true \}\)/, 'agent/created 必须 global')
+})
+
+test('D143：主人称呼读档级 slot.ownerTitle，persona 每轮现读（改档下一轮生效）', () => {
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    store.mutate((d) => {
+      const cardId = Object.keys(d.cards)[0]
+      d.slots.default.ownerTitle = '主人'
+      d.bindings['dm:2002'] = { slotId: 'default', cardId }
+      d.sessionMap['dm:2002|default'] = { sessionId: 'sess-dm', createdAt: Date.now(), cardId }
+      d.bindings['live:123:p2'] = { slotId: 'default', cardId }
+      d.sessionMap['live:123:p2|default'] = { sessionId: 'sess-p2', createdAt: Date.now(), cardId }
+    })
+    const deps = makeDeps(store)
+    const personaText = (sessionId = 'sess-p', d = deps) => {
+      disposeAllBindings()
+      const { agent, captured } = makeAgent(sessionId)
+      bindAgent(agent, d)
+      return captured.personaRegistrations.at(-1).text()
+    }
+    const text = personaText()
+    assert.match(text, /【称呼】称呼用户为「主人」/, '档级称呼注入 persona')
+    assert.match(text, /优先于角色卡里关于称呼的泛化写法/, '称呼段声明压过角色卡')
+    assert.match(text, /带 \[ID\] 标签的是别人/, '称呼段声明别人不叫主人')
+    assert.match(personaText('sess-g'), /【称呼】称呼用户为「主人」/, '群会话也注入（按行区分主人/成员）')
+    store.mutate((d) => { d.slots.default.ownerTitle = '小主人' })
+    assert.match(personaText(), /【称呼】称呼用户为「小主人」/, '改档下一轮生效')
+    store.mutate((d) => { delete d.slots.default.ownerTitle })
+    assert.doesNotMatch(personaText(), /【称呼】/, 'D141 留空 = 整段不注入，由角色卡决定')
+    assert.doesNotMatch(personaText('sess-dm'), /【称呼】/, '别人的私聊不叫对方主人')
+    assert.doesNotMatch(personaText('sess-p2'), /【称呼】/, '直播观众窗不叫观众主人')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('D143：各档称呼独立——同入口切档后按新档称呼，旧档不受影响', () => {
+  const dir = tmpDir()
+  try {
+    const store = makeStore(dir)
+    store.mutate((d) => {
+      const cardId = Object.keys(d.cards)[0]
+      d.slots.default.ownerTitle = '主人'
+      d.slots['slot-other'] = {
+        id: 'slot-other', name: '另一个档', mainCardId: cardId,
+        capabilities: d.slots.default.capabilities, createdAt: Date.now(),
+        ownerTitle: '小主人',
+      }
+      d.bindings['qq-group:43'] = { slotId: 'slot-other', cardId }
+      d.sessionMap['qq-group:43|slot-other'] = { sessionId: 'sess-other', createdAt: Date.now(), cardId }
+    })
+    const deps = makeDeps(store)
+    const textFor = (sessionId) => {
+      disposeAllBindings()
+      const { agent, captured } = makeAgent(sessionId)
+      bindAgent(agent, deps)
+      return captured.personaRegistrations.at(-1).text()
+    }
+    assert.match(textFor('sess-p'), /【称呼】称呼用户为「主人」/, '原档仍用自己的称呼')
+    assert.match(textFor('sess-other'), /【称呼】称呼用户为「小主人」/, '另一档用另一档的称呼')
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true })
+  }
 })

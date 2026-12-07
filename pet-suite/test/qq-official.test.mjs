@@ -174,7 +174,8 @@ test('事件归一：群 @（剥 <@…> 段、atMe、openid 形态）与 C2C（�
   await flush()
   assert.deepEqual(handle.messages, [{
     kind: 'message', self: false, source: 'official', isGroup: true, messageId: 'm1',
-    selfId: null, senderId: 'u1', groupId: 'g1', text: '你好呀', atMe: true, voice: null,
+    selfId: null, senderId: 'u1', groupId: 'g1', text: '你好呀', atMe: true, voice: null, images: [],
+    rawContent: '<@!BOT_9> 你好呀',
   }])
   ws.serverSend({ op: 0, t: 'C2C_MESSAGE_CREATE', s: 3, d: { id: 'm2', author: { user_openid: 'u2' }, content: '私聊正文' } })
   await flush()
@@ -326,6 +327,118 @@ test('网关拉取失败回落官方常量 ws 地址；token 获取失败 → �
   assert.equal(failHandle.t.state, 'connecting', 'token 失败 = 退避等待（不是 error 也不是静默）')
   assert.equal(failHandle.t.reconnects, 1)
   assert.ok(failHandle.logs.some((l) => l.includes('100016')), '业务错误码进日志（红线 7）')
+})
+
+test('D139/D158 全量群消息事件归一：带 @ 走回复、没 @ 才 observeOnly + 正文剥 @', async () => {
+  const g = parseOfficialDispatch('GROUP_MESSAGE_CREATE', {
+    id: 'obs-1', author: { id: 'u1', username: '路人' }, content: '大家在聊 <@!BOT_9> 哈哈', group_openid: 'g1',
+  })
+  assert.equal(g.isGroup, true)
+  assert.equal(g.groupId, 'g1')
+  assert.equal(g.senderId, 'u1')
+  assert.equal(g.senderName, '路人')
+  assert.equal(g.text, '大家在聊 哈哈', '@ 段剥离')
+  assert.equal(g.atMe, true, '正文含 @ 机器人 → atMe=true')
+  assert.ok(!g.observeOnly, 'D158：带 @ 的全量消息不再只记不回，走正常回复')
+  // D159：真机有的客户端把 @ 从 content 里剥掉，只有 mentions.bot 标记——这才是权威字段
+  const gm = parseOfficialDispatch('GROUP_MESSAGE_CREATE', {
+    id: 'obs-m', author: { id: 'u-m' }, content: ' 你好', group_openid: 'g1',
+    mentions: [{ id: 'BOT_9', bot: true }],
+  })
+  assert.equal(gm.atMe, true, 'D159：正文无 <@…> 但 mentions.bot=true → atMe=true')
+  assert.ok(!gm.observeOnly, 'mentions 命中机器人数不再只记不回')
+  assert.equal(gm.rawContent, '你好', '诊断原文保留（trim 后）')
+  const g2 = parseOfficialDispatch('GROUP_MESSAGE_CREATE', { id: 'obs-2', author: { id: 'u2' }, content: '没 @ 的闲聊', group_openid: 'g1' })
+  assert.equal(g2.atMe, false, '没 @ → atMe=false')
+  assert.equal(g2.observeOnly, true)
+  // 无 group_openid / 无 senderId → null
+  assert.equal(parseOfficialDispatch('GROUP_MESSAGE_CREATE', { author: { id: 'u' }, content: 'x' }), null)
+  // 事件名可配：换名后默认名不再解析，自定义名解析
+  assert.equal(parseOfficialDispatch('GROUP_MESSAGE_CREATE', { author: { id: 'u' }, content: 'x', group_openid: 'g' }, 'MY_GROUP_EVENT'), null)
+  assert.equal(parseOfficialDispatch('MY_GROUP_EVENT', { author: { id: 'u' }, content: 'x', group_openid: 'g' }, 'MY_GROUP_EVENT')?.observeOnly, true)
+  // 传空串 = 关闭
+  assert.equal(parseOfficialDispatch('GROUP_MESSAGE_CREATE', { author: { id: 'u' }, content: 'x', group_openid: 'g' }, ''), null)
+})
+
+test('D142 语音附件归一：asr_refer_text 优先填正文；缺 ASR 时 voice_wav_url/url 兜底（// 补 https）', async () => {
+  const base = { id: 'm1', author: { user_openid: 'u1' } }
+  const withAsr = parseOfficialDispatch('C2C_MESSAGE_CREATE', {
+    ...base, content: '',
+    attachments: [{ content_type: 'voice', asr_refer_text: ' 你好呀 ', voice_wav_url: 'https://x/v.wav', url: 'https://x/v.silk' }],
+  })
+  assert.equal(withAsr.text, '你好呀', '平台 ASR 文本进正文')
+  assert.equal(withAsr.voice, 'https://x/v.wav', 'wav 直链优先于原始 silk')
+  const noAsr = parseOfficialDispatch('C2C_MESSAGE_CREATE', {
+    ...base, content: '',
+    attachments: [{ content_type: 'voice', url: '//x/v.silk' }],
+  })
+  assert.equal(noAsr.text, '', '无 ASR 时正文空（上层按 STT 兜底）')
+  assert.equal(noAsr.voice, 'https://x/v.silk', '省略 scheme 的 URL 自动补 https')
+  const groupVoice = parseOfficialDispatch('GROUP_AT_MESSAGE_CREATE', {
+    ...base, group_openid: 'g1', content: '<@!BOT> ',
+    attachments: [{ content_type: 'voice', asr_refer_text: '群里说一句' }],
+  })
+  assert.equal(groupVoice.text, '群里说一句', '群 @ 语音也用平台 ASR')
+  assert.equal(groupVoice.atMe, true)
+  const unrelated = parseOfficialDispatch('C2C_MESSAGE_CREATE', {
+    ...base, content: '文字', attachments: [{ content_type: 'image/png', url: 'https://x/a.png' }],
+  })
+  assert.equal(unrelated.voice, null, '图片附件不当语音')
+  assert.equal(unrelated.text, '文字')
+})
+
+test('D151 图片附件归一：content_type=image / image/* / 图片扩展名都提成 images URL', async () => {
+  const base = { id: 'm1', author: { user_openid: 'u1' } }
+  const c2c = parseOfficialDispatch('C2C_MESSAGE_CREATE', {
+    ...base, content: '看图',
+    attachments: [
+      { content_type: 'image', url: 'https://x/a.png' },
+      { content_type: 'image/jpeg', url: '//x/b.jpg' },
+      { filename: 'c.gif', url: 'https://x/c.gif' },
+      { content_type: 'voice', url: 'https://x/v.silk' },
+      { content_type: 'image', url: 'ftp://x/bad.png' },
+    ],
+  })
+  assert.deepEqual(c2c.images, ['https://x/a.png', 'https://x/b.jpg', 'https://x/c.gif'], '三种图片形态都收，语音与非 http 协议不收')
+  const group = parseOfficialDispatch('GROUP_AT_MESSAGE_CREATE', {
+    ...base, group_openid: 'g1', content: '<@!BOT> 这图啥意思',
+    attachments: [{ content_type: 'image', url: 'https://x/g.webp' }],
+  })
+  assert.deepEqual(group.images, ['https://x/g.webp'], '群消息同样提出图片')
+  assert.equal(group.atMe, true, '有 @ 仍触发回复')
+})
+
+test('D139 主动发送：无 msg_id + msg_seq 递增（连续主动发不撞去重）；目标 URL 编码', async () => {
+  FakeWebSocket.instances.length = 0
+  const handle = makeTransport()
+  handle.t.start()
+  await flush(); await flush()
+  const ws = FakeWebSocket.instances.at(-1)
+  await connect(handle.t, ws)
+  await handle.t.sendProactiveGroupText('g1', '定时播报一')
+  await handle.t.sendProactiveGroupText('g1', '定时播报二')
+  await handle.t.sendProactivePrivateText('u1', '私信提醒')
+  const sends = handle.calls.filter((c) => c.url.includes('/messages'))
+  assert.equal(sends.length, 3)
+  assert.equal(sends[0].url, 'https://api.bot.qq.com/v2/groups/g1/messages')
+  assert.deepEqual(JSON.parse(sends[0].init.body), { msg_type: 0, content: '定时播报一', msg_seq: 1 }, '无 msg_id')
+  assert.deepEqual(JSON.parse(sends[1].init.body), { msg_type: 0, content: '定时播报二', msg_seq: 2 }, '固定 key 递增')
+  assert.equal(sends[2].url, 'https://api.bot.qq.com/v2/users/u1/messages')
+  assert.deepEqual(JSON.parse(sends[2].init.body), { msg_type: 0, content: '私信提醒', msg_seq: 3 })
+})
+
+test('D139 主动发送配额/业务错误显式报错（body code≠0，红线 7）', async () => {
+  FakeWebSocket.instances.length = 0
+  const handle = makeTransport({ onCall: (call) => (call.url.includes('/messages') ? { status: 200, json: { code: 40054012, message: '主动消息次数用尽' } } : undefined) })
+  handle.t.start()
+  await flush(); await flush()
+  const ws = FakeWebSocket.instances.at(-1)
+  await connect(handle.t, ws)
+  await assert.rejects(
+    handle.t.sendProactiveGroupText('g1', '超限'),
+    /code=40054012 主动消息次数用尽/,
+    '主动消息额度不足显式抛（不静默）',
+  )
 })
 
 test('group-openid 含特殊字符时 URL 编码', async () => {

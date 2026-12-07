@@ -69,6 +69,9 @@ export interface CoreConfig {
   /** D108/D110：模型上下文最小限制（token，0 = 不启用）。低于此值的模型只在
    *  当前会话上下文已达其 80% 压缩阈值时跳过；新/短对话放行。 */
   minContextWindow: number
+  /** @deprecated D143：称呼已移到档级 `slot.ownerTitle`（各档独立）。本字段仅保留兼容
+   *  存量配置读取，不再注入 persona；设置页也不再展示。 */
+  ownerTitle: string
   /** D14：/pet/v1 管理级 token。空 = 同机开发开放；跨机/组网场景必须配（D14 硬基线）。 */
   localToken: string
 }
@@ -111,8 +114,8 @@ export const ConfigSchema = z.object({
           .description('识别协议：funasr-local（本地 FunASR，链首首选）/ openai-chat / dashscope-multimodal / whisper-transcriptions'),
         name: z.string().default('').description('供应商名字（界面显示；空 = 用协议/序号）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /chat/completions 等协议路径）'),
-        apiKey: z.string().default('').description('API Key（可选；留空则读下面的凭据名）'),
-        apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据层，如 XIAOMI_API_KEY / DASHSCOPE_API_KEY）'),
+        apiKey: z.string().default('').description('API Key（明文；本地 funasr-local 环不需要）'),
+        apiKeyEnv: z.string().default('').description('凭据名（兼容字段，界面已不提供；明文 Key 为空时兜底读环境变量 / .credentials.yaml）'),
         model: z.string().default('').description('模型 id（如 mimo-v2.5-asr / qwen-audio-3.0-asr-flash；funasr-local 环忽略）'),
         language: z
           .string()
@@ -153,6 +156,9 @@ export const ConfigSchema = z.object({
   conversationWindow: z.number().default(100).volatile(),
   // D108/D110：模型上下文最小限制（token；0 = 关闭；如 400000）
   minContextWindow: z.number().default(0).volatile(),
+  // D138/D141：称呼只是口吻偏好（进 persona 的【称呼】段），不影响身份/信任/记忆归属。
+  // D141：留空 = 不注入称呼段，怎么称呼完全交给角色卡（留白而非回退「主人」）。
+  ownerTitle: z.string().default('').description('D143 起停用：称呼已移到档级 slot.ownerTitle；保留仅为兼容存量配置').volatile(),
   localToken: z.string().default('').volatile(),
   ttsChain: z
     .array(
@@ -160,9 +166,9 @@ export const ConfigSchema = z.object({
       z.object({
         id: z.string().default('openai-speech').description(`合成协议：${TTS_FORM_HINT}`),
         channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
-        baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
-        apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
-        apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据文件 / 环境变量）'),
+        baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech 或 /chat/completions）'),
+        apiKey: z.string().default('').description('API Key（明文存插件配置；Edge 环不需要）'),
+        apiKeyEnv: z.string().default('').description('凭据名（兼容字段，界面已不提供；明文 Key 为空时兜底读环境变量 / .credentials.yaml）'),
         model: z.string().default('tts-1').description('模型 id'),
         voice: z.string().default('alloy').description('默认音色 id（档级绑定可覆盖）'),
         speed: z.number().default(1).description('语速倍率（0.5–2.0）'),
@@ -199,6 +205,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
   const distillModelProvider = typeof distillModelObj.provider === 'string' ? distillModelObj.provider.trim() : ''
   const distillModelId = typeof distillModelObj.model === 'string' ? distillModelObj.model.trim() : ''
   const localToken = valueOf<unknown>(cfg.localToken)
+  const ownerTitleRaw = valueOf<unknown>(cfg.ownerTitle)
   const visionObj = (visionModelRaw && typeof visionModelRaw === 'object' ? visionModelRaw : {}) as Record<string, unknown>
   const visionProvider = typeof visionObj.provider === 'string' ? visionObj.provider.trim() : ''
   const visionModelId = typeof visionObj.model === 'string' ? visionObj.model.trim() : ''
@@ -262,6 +269,8 @@ export function normalizeConfig(raw: unknown): CoreConfig {
       const n = Number(valueOf<unknown>(cfg.minContextWindow))
       return Number.isFinite(n) ? Math.min(2_000_000, Math.max(0, Math.floor(n))) : 0
     })(),
+    // D141：空白/非字符串 = 空串（不注入称呼段，由角色卡决定），超长截断（防一段话灌进 prompt）
+    ownerTitle: typeof ownerTitleRaw === 'string' ? ownerTitleRaw.trim().slice(0, 32) : '',
     localToken: typeof localToken === 'string' ? localToken : '',
     // D74/D130：ttsChain 归并进 core config——复用 tts.ts 的归一（edge 环没有 baseUrl 也要保留，
     // 名字 / 音调随环读回）。

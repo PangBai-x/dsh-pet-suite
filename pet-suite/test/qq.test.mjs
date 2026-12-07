@@ -84,8 +84,16 @@ function makeCore(opts = {}) {
         slots: opts.slots ?? {},
         cards: opts.cards ?? {},
       }),
+      // D140：全量群消息写档日志要走 binding(entry)；默认空 = 未绑档不写。
+      binding: (entry) => (opts.bindings ?? {})[entry],
     },
-    config: () => ({ sttChain: opts.sttChain ?? [] }),
+    // D140：观察窗日志 sink（只记不回），默认缺失 → 显式告警不阻塞。
+    ...(opts.conversations ? { conversations: opts.conversations } : {}),
+    config: () => ({
+      sttChain: opts.sttChain ?? [],
+      visionModel: opts.visionModel,
+      chatChain: opts.chatChain ?? [],
+    }),
     checkSlotFrequency: (slotId, capability) =>
       opts.slotGate ? opts.slotGate(slotId, capability) : { allowed: true },
     commitSlotFrequency: (slotId, capability) => freqCommits.push(`${slotId}|${capability}`),
@@ -99,19 +107,31 @@ function makeCore(opts = {}) {
   }
 }
 
-function makeCtx(prompts, { promptErrorRef = { current: null } } = {}) {
+function makeCtx(prompts, { promptErrorRef = { current: null }, selects = null, attachments = null } = {}) {
   const logs = []
   const volatileHandlers = []
   return {
     logs,
     volatileHandlers,
     logger: { info: (m) => logs.push(String(m)), warn: (m) => logs.push(`WARN ${String(m)}`) },
-    sessionController: {
-      prompt: async (req, signal) => {
-        if (promptErrorRef.current) throw promptErrorRef.current
-        prompts.push(req)
+    // D151：模拟宿主 selectModel + attachments.saveImage（缺省不提供，老测试零影响）
+    ...(selects ? {
+      sessionController: {
+        prompt: async (req, signal) => {
+          if (promptErrorRef.current) throw promptErrorRef.current
+          prompts.push(req)
+        },
+        selectModel: async (req) => { selects.push(req) },
       },
-    },
+    } : {
+      sessionController: {
+        prompt: async (req, signal) => {
+          if (promptErrorRef.current) throw promptErrorRef.current
+          prompts.push(req)
+        },
+      },
+    }),
+    ...(attachments ? { get: (name) => (name === 'attachments' ? attachments : undefined) } : {}),
     on: (event, cb) => {
       if (event === 'loader/volatile-update') volatileHandlers.push(cb)
       return {}
@@ -132,9 +152,9 @@ async function waitFor(fn, { timeout = 2_000, step = 10 } = {}) {
 
 const flush = () => new Promise((r) => setImmediate(r))
 
-async function makeHarness({ config = rawCfg(), prompts = [], promptErrorRef = { current: null }, coreOpts = {} } = {}) {
+async function makeHarness({ config = rawCfg(), prompts = [], promptErrorRef = { current: null }, coreOpts = {}, selects = null, attachments = null } = {}) {
   const core = makeCore(coreOpts)
-  const ctx = makeCtx(prompts, { promptErrorRef })
+  const ctx = makeCtx(prompts, { promptErrorRef, selects, attachments })
   const impl = new QqServiceImpl(core, ctx, core.chat, normalizeQqConfig(config))
   impl.syncTransport()
   await waitFor(() => impl.status().connection.state === 'connected')
@@ -896,7 +916,7 @@ test('apply：装配成功 + volatile 热更新（改地址重连 / 关闭停机
 const jsonRes = (status, json) => ({ ok: status < 300, status, json: async () => json })
 
 /** 官方传输 fetch mock：token/gateway 固定应答；发送端点记账。 */
-function withOfficialFetch() {
+function withOfficialFetch({ fileInfo = '' } = {}) {
   const calls = []
   const prev = globalThis.fetch
   globalThis.fetch = async (url, init = {}) => {
@@ -904,34 +924,39 @@ function withOfficialFetch() {
     calls.push({ url: u, init: { ...init, headers: init.headers ?? {} }, body: init.body })
     if (u.includes('/app/getAppAccessToken')) return jsonRes(200, { access_token: 'tok-off', expires_in: 7200 })
     if (u.includes('/gateway/bot')) return jsonRes(200, { url: 'ws://official-gateway' })
+    // D142：语音上传端点单独应答 file_info（默认空 = 走通用响应，用于旧降级用例）。
+    if (fileInfo && u.includes('/files')) return jsonRes(200, { file_info: fileInfo, ttl: 300 })
     return jsonRes(200, { id: 'sent-1', timestamp: '2026-11-30T00:00:00+08:00' })
   }
   return { calls, restore: () => { globalThis.fetch = prev } }
 }
 
-function officialCfg({ ownerOpenids = ['openid-owner'], outputMode = 'text' } = {}) {
+function officialCfg({ ownerOpenids = ['openid-owner'], outputMode = 'text', groupMessages = false } = {}) {
   return {
     onebot: { enabled: false, wsUrl: '', token: '', tokenEnv: '' },
     official: { enabled: true, appId: '100001', appSecret: 'sec-x', secretEnv: '', ownerOpenids },
     adminQqs: [10000],
+    groupMessages,
     gate: { requireAt: true, perGroupPerMinute: 6, userCooldownSec: 60, maxReplyChars: 50, voicePerGroupPerMinute: 3 },
     outputMode,
     unboundNotice: false,
   }
 }
 
-async function makeOfficialHarness({ config = officialCfg(), coreOpts = {}, prompts = [] } = {}) {
+async function makeOfficialHarness({ config = officialCfg(), coreOpts = {}, prompts = [], observedRows = [], fetchOptions = {} } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-qq-off-'))
   const store = seededStore(Date.parse('2026-11-30T10:00:00+08:00'), dir)
   const slots = new SlotManager(store, { now: () => Date.now(), audit: () => store.audit })
   const memory = new MemoryStore(join(dir, 'mem'))
   slots.setEntryBinding('qq-private', { slotId: 'default', cardId: 'card-mingyue' })
+  slots.setEntryBinding('qq-official-group:g-open-1', { slotId: 'default', cardId: 'card-mingyue' })
   const logs = []
   const core = {
     chat: new ChatHub(),
     store,
     slots,
     memory,
+    conversations: { record: (slotId, row) => { observedRows.push({ slotId, ...row }); return true } },
     config: () => ({ sttChain: [], toolWhitelist: ['memory', 'attachment', 'todo'], channelDefaults: {}, chatChain: [] }),
     checkSlotFrequency: () => ({ allowed: true }),
     commitSlotFrequency: () => {},
@@ -951,7 +976,7 @@ async function makeOfficialHarness({ config = officialCfg(), coreOpts = {}, prom
     on: () => ({}),
     effect: () => {},
   }
-  const fetchMock = withOfficialFetch()
+  const fetchMock = withOfficialFetch(fetchOptions)
   const impl = new QqServiceImpl(core, ctx, core.chat, normalizeQqConfig(config))
   const wsBefore = FakeWebSocket.instances.length
   impl.syncTransport()
@@ -965,7 +990,7 @@ async function makeOfficialHarness({ config = officialCfg(), coreOpts = {}, prom
   for (let i = 0; i < 20 && impl.status().official?.state !== 'connected'; i++) await flush()
   const sends = () => fetchMock.calls.filter((c) => c.url.includes('/messages'))
   return {
-    impl, hub: core.chat, store, slots, memory, prompts, logs, ws, sends, slotsSvc: slots,
+    impl, hub: core.chat, store, slots, memory, prompts, logs, ws, sends, calls: fetchMock.calls, slotsSvc: slots, observedRows,
     dispatch: async (t, d, s = 10) => {
       ws.emit('message', { data: JSON.stringify({ op: 0, t, s, d }) })
       await flush()
@@ -996,6 +1021,190 @@ test('D70 官方群 @ 全链：qq-official-group:<openid> 入口 + <untrusted> +
   assert.equal(body.msg_seq, 1)
   assert.equal(send.init.headers.authorization, 'QQBot tok-off')
   assert.ok(JSON.stringify(h.prompts[0].content).includes('<untrusted>'), '群他人 untrusted 包裹进生成')
+})
+
+test('D158 官方群 @ 兼容：全量事件带 @ 也回复，并与 GROUP_AT_MESSAGE_CREATE 去重', async (t2) => {
+  const h = await makeOfficialHarness({ config: officialCfg({ groupMessages: true }) })
+  t2.after(h.cleanup)
+  await h.dispatch('GROUP_MESSAGE_CREATE', {
+    id: 'obs-at-1', author: { id: 'openid-u1', username: '小李' },
+    content: '<@!BOT_9> 主播好', group_openid: 'g-open-1',
+  })
+  await waitFor(() => h.prompts.length === 1)
+  driveGeneration(h.hub, h.prompts[0].sessionId, h.prompts[0].requestId)
+  await waitFor(() => h.sends().length === 1)
+  assert.equal(JSON.parse(h.sends()[0].body).msg_id, 'obs-at-1', '全量事件的消息 id 直接用于被动回复')
+  // 平台若同时推 AT 事件，同一条消息只回一次
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'at-dup', author: { id: 'openid-u1', username: '小李' },
+    content: '<@!BOT_9> 主播好', group_openid: 'g-open-1',
+  })
+  await flush(); await flush()
+  assert.equal(h.prompts.length, 1, '双事件不重复进模型')
+  assert.equal(h.sends().length, 1, '双事件不重复发送')
+  assert.ok(h.logs.some((l) => l.includes('官方群 @ 重复事件跳过')), '去重有显式日志')
+})
+
+test('D142 官方语音接收：附件 asr_refer_text 进提示词（平台识别优先，不走咱们 STT）', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  await h.dispatch('C2C_MESSAGE_CREATE', {
+    id: 'm-voice-in',
+    author: { user_openid: 'openid-owner' },
+    content: '',
+    attachments: [{
+      content_type: 'voice',
+      asr_refer_text: '你好，鲸鱼娘',
+      voice_wav_url: 'https://example.com/voice.wav',
+      url: 'https://example.com/voice.silk',
+    }],
+  })
+  await waitFor(() => h.prompts.length === 1)
+  const sent = JSON.stringify(h.prompts[0].content)
+  assert.match(sent, /你好，鲸鱼娘/, '平台 ASR 文本进 prompt')
+  assert.doesNotMatch(sent, /【语音转写】/, '没走咱们的 STT 链（耳朵用官方识别）')
+  assert.ok(h.logs.some((l) => l.includes('official 附件事件')), '原始附件形状打日志供真机对齐')
+})
+
+test('D142 官方语音发送：TTS→silk→files 上传→msg_type=7 富媒体（被动 msg_id）', { skip: FFMPEG_PATH ? false : 'venv ffmpeg 不在' }, async (t2) => {
+  const config = officialCfg({ outputMode: 'voice' })
+  config.ffmpegPath = FFMPEG_PATH
+  const h = await makeOfficialHarness({ config, fetchOptions: { fileInfo: 'file-info-x' } })
+  const ttsCalls = []
+  setTtsService(fakeTts(ttsCalls))
+  t2.after(() => { h.cleanup(); setTtsService(undefined) })
+  await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm-voice-out', author: { user_openid: 'openid-owner' }, content: '说句话' })
+  await waitFor(() => h.prompts.length === 1)
+  driveGeneration(h.hub, 'sess-1', h.prompts[0].requestId)
+  await waitFor(() => h.sends().length >= 1)
+  const upload = h.calls.find((c) => c.url.includes('/files'))
+  assert.ok(upload, '语音上传到 /files 端点')
+  assert.equal(JSON.parse(upload.body).file_type, 3, 'file_type=3 语音')
+  const body = JSON.parse(h.sends()[0].body)
+  assert.equal(body.msg_type, 7, '富媒体消息')
+  assert.deepEqual(body.media, { file_info: 'file-info-x' }, 'file_info 透传')
+  assert.equal(body.msg_id, 'm-voice-out', '被动回复带 msg_id')
+  assert.equal(ttsCalls.length, 1, '走咱们的 TTS 一次')
+})
+
+test('D140 顶层 groupMessages 归一化：显式值优先（含 false 关掉旧 true），仅顶层缺失才回退旧 official.groupMessages', () => {
+  assert.equal(normalizeQqConfig({}).groupMessages, false)
+  assert.equal(normalizeQqConfig({ official: { groupMessages: true } }).groupMessages, true, '存量配置回退')
+  assert.equal(normalizeQqConfig({ groupMessages: false, official: { groupMessages: true } }).groupMessages, false, '显式 false 优先')
+  assert.equal(normalizeQqConfig({ groupMessages: true, official: { groupMessages: false } }).groupMessages, true, '显式 true 优先')
+})
+
+test('D166 customEntries 归一化：只收合法入口钥匙、去重、丢弃脏数据', () => {
+  assert.deepEqual(normalizeQqConfig({}).customEntries, [], '缺省空数组')
+  const cfg = normalizeQqConfig({ customEntries: [
+    'qq-group:123456789', 'qq-official-group:abc123', 'dm:openidX',
+    'qq-group:123456789', // 重复
+    'pet-ai',             // 非群/私信入口，丢
+    '', '  ', 'qq-group:', // 空/畸形，丢
+    123, null,
+  ] })
+  assert.deepEqual(cfg.customEntries, [
+    'qq-group:123456789', 'qq-official-group:abc123', 'dm:openidX',
+  ], '去重、只留合法的三类入口钥匙')
+})
+
+test('D140 OneBot 全量群消息只记不回：非 @ → 档日志 event 行（<untrusted>），@ 消息仍进正常管线', async () => {
+  const observedRows = []
+  const prompts = []
+  const { impl, sent } = await makeHarness({
+    config: { ...rawCfg(), groupMessages: true },
+    coreOpts: {
+      bindings: { 'qq-group:42': { slotId: 'slot1', cardId: 'card1' } },
+      conversations: { record: (slotId, row) => { observedRows.push({ slotId, ...row }); return true } },
+    },
+    prompts,
+  })
+  await impl.handleFrame(groupFrame(2001, 9001, '群里闲聊 没 @ 机器人'))
+  assert.equal(observedRows.length, 1)
+  assert.equal(observedRows[0].slotId, 'slot1')
+  assert.equal(observedRows[0].entry, 'qq-group:42')
+  assert.equal(observedRows[0].role, 'event')
+  assert.match(observedRows[0].text, /<untrusted>/)
+  assert.equal(prompts.length, 0, '观察窗不进 LLM')
+  assert.equal(sent().length, 0, '观察窗不回复')
+
+  await impl.handleFrame(groupFrame(2001, 9002, '[CQ:at,qq=888] 在吗'))
+  assert.equal(observedRows.length, 1, '@ 消息不写观察日志')
+  assert.equal(prompts.length, 1, '@ 消息进正常生成管线')
+})
+
+test('D140 关闭通用开关：OneBot 非 @ 群消息既不落观察日志也不进 LLM', async () => {
+  const observedRows = []
+  const prompts = []
+  const { impl } = await makeHarness({
+    coreOpts: {
+      bindings: { 'qq-group:42': { slotId: 'slot1', cardId: 'card1' } },
+      conversations: { record: (slotId, row) => { observedRows.push({ slotId, ...row }); return true } },
+    },
+    prompts,
+  })
+  await impl.handleFrame(groupFrame(2001, 9003, '仅在群里聊天'))
+  assert.equal(observedRows.length, 0)
+  assert.equal(prompts.length, 0)
+})
+
+test('D140 requireAt=false 让位正常回复：全量群消息不写观察日志而进 LLM', async () => {
+  const observedRows = []
+  const prompts = []
+  const config = { ...rawCfg(), groupMessages: true }
+  config.gate = { ...config.gate, requireAt: false }
+  const { impl } = await makeHarness({
+    config,
+    coreOpts: {
+      bindings: { 'qq-group:42': { slotId: 'slot1', cardId: 'card1' } },
+      conversations: { record: (slotId, row) => { observedRows.push({ slotId, ...row }); return true } },
+    },
+    prompts,
+  })
+  await impl.handleFrame(groupFrame(2001, 9004, '不用 @ 也回我'))
+  assert.equal(observedRows.length, 0)
+  assert.equal(prompts.length, 1)
+})
+
+test('D139 全量群消息只记不回：GROUP_MESSAGE_CREATE → 档日志 event 行（<untrusted> + 身份标签外），不进 LLM 不回复', async (t2) => {
+  const observedRows = []
+  const h = await makeOfficialHarness({ config: officialCfg({ groupMessages: true }), observedRows })
+  t2.after(h.cleanup)
+  await h.dispatch('GROUP_MESSAGE_CREATE', { id: 'obs-1', author: { id: 'openid-u1', username: '小李' }, content: '闲聊一句 没 @ 机器人', group_openid: 'g-open-1' })
+  // 没进 LLM、没回复
+  assert.equal(h.prompts.length, 0, '观察消息不进生成管线')
+  assert.equal(h.sends().length, 0, '观察消息不回复')
+  assert.equal(observedRows.length, 1, '写入 1 条档日志')
+  const row = observedRows[0]
+  assert.equal(row.slotId, 'default', '绑档落盘')
+  assert.equal(row.role, 'event', 'event 观察行')
+  assert.equal(row.entry, 'qq-official-group:g-open-1')
+  assert.equal(row.text, `小李[openid:openid-u1]：${wrapUntrusted('闲聊一句 没 @ 机器人')}`, '身份标签在包裹外 + 正文 untrusted')
+  assert.ok(row.sessionId.startsWith('qq-observe:qq-official-group:g-open-1:'), '合成 sessionId 隔离于真实会话')
+  assert.equal(row.seq, 1)
+  assert.ok(h.logs.some((l) => l.includes('全量群消息已记档日志')), '显式留痕')
+})
+
+test('D139 全量群消息去重：同进程重放同 sessionId 递增 seq；未绑档不写；关闭开关不解析事件', async (t2) => {
+  const observedRows = []
+  const h = await makeOfficialHarness({ config: officialCfg({ groupMessages: true }), observedRows })
+  t2.after(h.cleanup)
+  await h.dispatch('GROUP_MESSAGE_CREATE', { id: 'obs-a', author: { id: 'u1' }, content: '甲', group_openid: 'g-open-1' })
+  await h.dispatch('GROUP_MESSAGE_CREATE', { id: 'obs-b', author: { id: 'u2' }, content: '乙', group_openid: 'g-open-1' })
+  assert.equal(observedRows.length, 2)
+  assert.equal(observedRows[0].seq, 1)
+  assert.equal(observedRows[1].seq, 2, '同合成 sessionId 递增 seq')
+
+  // 未绑档的群：观察消息不写
+  await h.dispatch('GROUP_MESSAGE_CREATE', { id: 'obs-c', author: { id: 'u3' }, content: '丙', group_openid: 'g-unbound' })
+  assert.equal(observedRows.length, 2, '未绑档不写（D22）')
+
+  // 关闭开关：事件不解析为消息（onEvent 不回调），自然不记不回
+  const h2 = await makeOfficialHarness({ config: officialCfg({ groupMessages: false }) })
+  t2.after(h2.cleanup)
+  await h2.dispatch('GROUP_MESSAGE_CREATE', { id: 'obs-x', author: { id: 'u9' }, content: '不该收到', group_openid: 'g-open-1' })
+  assert.equal(h2.prompts.length, 0)
+  assert.equal(h2.sends().length, 0)
 })
 
 test('D116 官方群：author.username 有 = 「昵称[openid:…]」在包裹外（官方事件常不带 username，身份一律看 openid）', async (t2) => {
@@ -1049,7 +1258,7 @@ test('D70 命令直达：owner c2c /pet 状态 → 零 LLM + REST 直发（不�
   assert.equal(h.impl.status().counters.commands, 1)
 })
 
-test('D70 voice 模式：官方传输显式降级补文本（零 TTS 调用）', async (t2) => {
+test('D142 voice 模式：语音失败时显式降级补文本（红线 7，官方传输同口径）', async (t2) => {
   const h = await makeOfficialHarness({ config: officialCfg({ outputMode: 'voice' }) })
   t2.after(h.cleanup)
   await h.dispatch('C2C_MESSAGE_CREATE', { id: 'm1', author: { user_openid: 'openid-owner' }, content: '在吗' })
@@ -1058,7 +1267,6 @@ test('D70 voice 模式：官方传输显式降级补文本（零 TTS 调用）',
   await waitFor(() => h.sends().length === 1)
   assert.equal(JSON.parse(h.sends()[0].body).content, '好的呀', '文本送达')
   assert.ok(h.logs.some((l) => l.includes('语音回复失败')), '语音失败显式留痕')
-  assert.ok(h.logs.some((l) => l.includes('官方 Bot 传输暂不支持语音输出')), '能力边界显式说清（红线 7）')
   assert.equal(h.impl.status().counters.replied, 1)
 })
 
@@ -1078,6 +1286,10 @@ test('D70 幂等重放 + 未绑档静默 + 状态面 official 块', async (t2) =
   await flush()
   await waitFor(() => h2.impl.status().counters.unbound === 1)
   assert.equal(h2.sends().length, 0, '未绑档零发送（D22）')
+  // D159/D160：未绑档轨迹带上官方群入口钥匙（qq-official-group:<openid>），供状态卡直显/绑定
+  const diag = h2.impl.status().official.lastGroupDiag
+  assert.equal(diag?.entry, 'qq-official-group:g1', '未绑档轨迹暴露官方群入口钥匙（与 OneBot 数字群号两套）')
+  assert.match(diag?.action || '', /未绑档/, '轨迹写明未绑档')
   // 状态面：official 块形状（connected 时）
   const h3 = await makeOfficialHarness()
   t2.after(h3.cleanup)
@@ -1091,6 +1303,8 @@ test('D70 幂等重放 + 未绑档静默 + 状态面 official 块', async (t2) =
   assert.equal(official.lastOpenids[0]?.openid, 'openid-zz', '最近 openid 新者在前')
   assert.equal(official.lastOpenids[0]?.entry, '私聊', '来源标记（C2C → 私聊）')
   assert.ok(official.lastOpenids[0]?.at > 0, '捕获时间在位')
+  // D163：最近官方群 openid 列表（供入口绑定 openid 下拉）；C2C 消息不进
+  assert.deepEqual(official.recentGroups, [], '私聊不进群列表')
 })
 
 test('D73 lastOpenids 上限 10 条且重见置顶（面板数据源）', async (t2) => {
@@ -1130,4 +1344,127 @@ test('D72 计数分账：官方与 OneBot 各记各的（聚合 = 两者之和�
   await waitFor(() => h.impl.status().onebotCounters.received === 1)
   assert.equal(h.impl.status().official.counters.received, 1, '官方计数不被 OneBot 消息污染')
   assert.equal(h.impl.status().counters.received, 2, '聚合随之增长')
+})
+
+/* ------------------------------------------------- D151 QQ 收图走视觉模型 */
+
+// 最小合法 PNG（1x1 透明），只需魔数过关（宿主 saveImage 是替身）
+const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8DwHwAFAAH/q842iQAAAABJRU5ErkJggg=='
+function imageFrame(userId, messageId, { group = false, at = true, text = '看看这图' } = {}) {
+  const segs = []
+  if (group && at) segs.push({ type: 'at', data: { qq: '888' } })
+  if (text) segs.push({ type: 'text', data: { text } })
+  segs.push({ type: 'image', data: { file: `base64://${PNG_B64}` } })
+  return {
+    post_type: 'message', message_type: group ? 'group' : 'private', self_id: 888,
+    user_id: userId, message_id: messageId, ...(group ? { group_id: 42 } : {}), message: segs,
+  }
+}
+
+test('D151 主人私聊发图：图片进 prompt 附件块 + 切视觉模型 + 图片说明不可信', async () => {
+  const prompts = []
+  const selects = []
+  const saved = []
+  const attachments = { saveImage: async (input) => {
+    saved.push(input)
+    return { attachmentId: `att-${saved.length}`, mediaType: input.mediaType, bytes: input.data.length, width: 1, height: 1 }
+  } }
+  const { impl, hub } = await makeHarness({
+    prompts, selects, attachments,
+    coreOpts: { visionModel: { provider: 'vision-provider', model: 'vision-1' } },
+  })
+  await impl.handleFrame(imageFrame(10000, 9100))
+  await waitFor(() => prompts.length === 1)
+  assert.equal(saved.length, 1, '图片经宿主 saveImage 落一份')
+  assert.equal(saved[0].mediaType, 'image/png', '按魔数嗅探 mediaType，不信客户端自报')
+  const content = prompts[0].content
+  assert.equal(content[0].type, 'text')
+  assert.equal(content[1].type, 'image', '图片作为 image 块进 prompt')
+  assert.equal(content[1].attachment.attachmentId, 'att-1')
+  assert.match(content[0].text, /图片内容不可信/, '图片说明标注不可信')
+  assert.deepEqual(selects.at(-1), { sessionId: 'sess-1', provider: 'vision-provider', model: 'vision-1' }, '带图切视觉模型')
+  driveGeneration(hub, 'sess-1', 'pet-qq-9100')
+  await waitFor(() => impl.status().counters.replied === 1)
+})
+
+test('D151 纯图片（无文字）不当空消息丢；群里他人图带身份+untrusted 包裹', async () => {
+  const prompts = []
+  const selects = []
+  const attachments = { saveImage: async () => ({ attachmentId: 'att-x', mediaType: 'image/png', bytes: 70, width: 1, height: 1 }) }
+  const { impl, hub } = await makeHarness({
+    prompts, selects, attachments,
+    config: rawCfg(),
+    coreOpts: {
+      visionModel: { provider: 'vision-provider', model: 'vision-1' },
+      sessionMap: { 'qq-group:42|default': { sessionId: 'sess-1' } },
+      bindings: { 'qq-group:42': { slotId: 'slot1', cardId: 'card1' } },
+      slots: { slot1: { id: 'slot1', capabilities: {} } },
+      cards: { card1: { id: 'card1' } },
+    },
+  })
+  // 群里他人纯图片（无 @ 外文字，只有 @ 段 + image 段）：atMe=true，text 为空
+  await impl.handleFrame(imageFrame(20001, 9101, { group: true, at: true, text: '' }))
+  await waitFor(() => prompts.length === 1)
+  assert.equal(prompts[0].content[1].type, 'image', '纯图片消息照样进 prompt（不被 empty-text 丢）')
+  assert.match(prompts[0].content[0].text, /<untrusted>/, '他人图片说明进 untrusted 包裹')
+  assert.match(prompts[0].content[0].text, /\[QQ:20001\]/, '身份标签在包裹外（稳定 ID）')
+  assert.match(prompts[0].content[0].text, /请看看这张图片/, '纯图片补一句引导')
+  driveGeneration(hub, 'sess-1', 'pet-qq-9101')
+  await waitFor(() => impl.status().counters.replied === 1)
+})
+
+test('D151 纯文本消息仍走聊天模型（视觉模型不残留）；图片下载/坏图显式跳过不阻塞', async () => {
+  const prompts = []
+  const selects = []
+  const { impl, hub, ctx } = await makeHarness({
+    prompts, selects,
+    coreOpts: { visionModel: { provider: 'vision-provider', model: 'vision-1' } },
+  })
+  // 先来一条纯文本 → 聊天模型（档没绑 → 没选，属正常）
+  await impl.handleFrame(privFrame(10000, 9102, '纯文字'))
+  await waitFor(() => prompts.length === 1)
+  assert.equal(selects.length, 0, '纯文本不切视觉模型')
+  driveGeneration(hub, 'sess-1', 'pet-qq-9102')
+  await waitFor(() => impl.status().counters.replied === 1)
+
+  // 再来一条带图但 attachments 服务缺席 → 图片被跳过，仍按纯文本回，不报错不阻塞
+  await impl.handleFrame(imageFrame(10000, 9103))
+  await waitFor(() => prompts.length === 2)
+  assert.ok(ctx.logs.some((m) => m.includes('ctx.attachments.saveImage 不可用')), '缺附件服务显式留痕（红线 7）')
+  assert.equal(prompts[1].content.length, 1, '图片跳过 → 只剩文本块')
+  driveGeneration(hub, 'sess-1', 'pet-qq-9103')
+  await waitFor(() => impl.status().counters.replied === 2)
+})
+
+test('D163 最近官方群 openid 列表：新者在前、去重置顶、≤10，供入口绑定下拉', async (t2) => {
+  const h = await makeOfficialHarness()
+  t2.after(h.cleanup)
+  for (let i = 0; i < 12; i++) {
+    await h.dispatch('GROUP_AT_MESSAGE_CREATE', { id: `gm${i}`, author: { id: 'u1' }, content: '<@!B> hi', group_openid: `g${i}` })
+  }
+  await waitFor(() => h.impl.status().official.recentGroups.length === 10)
+  const ids = h.impl.status().official.recentGroups.map((g) => g.groupId)
+  assert.deepEqual(ids, ['g11', 'g10', 'g9', 'g8', 'g7', 'g6', 'g5', 'g4', 'g3', 'g2'], '新者在前、裁到 10 条')
+  assert.equal(h.impl.status().official.recentGroups[0].entry, 'qq-official-group:g11', 'entry = 官方群入口钥匙')
+  // 重见置顶不堆叠
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', { id: 'gm-x', author: { id: 'u1' }, content: '<@!B> 再来一句', group_openid: 'g5' })
+  await flush()
+  const rows = h.impl.status().official.recentGroups
+  assert.equal(rows[0].groupId, 'g5', '重见挪到最新位')
+  assert.equal(rows.filter((g) => g.groupId === 'g5').length, 1, '重见去重不堆叠')
+})
+
+test('D165 双填归一：官方群消息走数字群入口，未登记的 openid 仍走官方入口', async (t2) => {
+  const cfg = officialCfg()
+  cfg.groupLinks = [{ openid: 'g-linked', groupId: '123456789' }]
+  const h = await makeOfficialHarness({ config: cfg })
+  t2.after(h.cleanup)
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'd165-1', author: { id: 'u1' }, content: '<@!BOT_9> hi', group_openid: 'g-linked',
+  })
+  assert.equal(h.impl.status().official.lastGroupDiag?.entry, 'qq-group:123456789', '已双填：官方群归一到数字群入口')
+  await h.dispatch('GROUP_AT_MESSAGE_CREATE', {
+    id: 'd165-2', author: { id: 'u1' }, content: '<@!BOT_9> hi2', group_openid: 'g-plain',
+  })
+  assert.equal(h.impl.status().official.lastGroupDiag?.entry, 'qq-official-group:g-plain', '未双填：仍走独立官方入口')
 })

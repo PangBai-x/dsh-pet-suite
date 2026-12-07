@@ -33,6 +33,7 @@ import type { AttachmentRefBlock, EntryId } from './model.js'
 import {
   MAX_ATTACHMENT_BYTES,
   buildPromptContent,
+  modelForPrompt,
   resolveEntry,
   sniffImageMediaType,
   validateAttachmentRefs,
@@ -52,12 +53,12 @@ import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
-import { getTtsService, ttsVoicesForRing } from './tts.js'
+import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, ttsVoicesForRing } from './tts.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin.js'
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getLiveService } from './live.js'
 import { getQqService } from './qq.js'
-import { normalizeReplyCharLimit, PET_ENTRIES } from './model.js'
+import { normalizeOwnerTitle, normalizeReplyCharLimit, PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
 const QUERY_TIMEOUT_MS = 15_000
@@ -117,6 +118,8 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
        *  （D115 教训）。脏值（越界 / 非数字，如手改数据文件）按未设下发：运行时本来就当未设处理
        *  （resolveReplyLimit），界面不能显示一个不生效的数。 */
       replyCharLimit: normalizeReplyCharLimit(slot.replyCharLimit) ?? null,
+      /** D143：档级主人称呼（空字符串 = 交给角色卡）。必须下发——档卡输入框据此回显（D115 教训）。 */
+      ownerTitle: normalizeOwnerTitle(slot.ownerTitle) ?? '',
       /** D112：仅存量旧数据的历史标记，新档不再产出；旧出厂档同样可删。 */
       factory: Boolean(slot.factory),
       entries,
@@ -156,6 +159,12 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
       name: card.name,
       version: card.version,
       updatedAt: card.updatedAt,
+      // D169：卡库编辑页要回填这四段内容——原来只吐字数，CardRow 读 card.personaPrompt
+      // 永远是 undefined，保存后重开就是空的。字数保留供列表/诊断。
+      personaPrompt: card.personaPrompt ?? '',
+      style: card.style ?? '',
+      taboos: card.taboos ?? '',
+      examples: card.examples ?? '',
       personaPromptChars: (card.personaPrompt ?? '').length,
       styleChars: (card.style ?? '').length,
       taboosChars: (card.taboos ?? '').length,
@@ -425,6 +434,35 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         }
       }))
       return sendJson(res, 200, { ok: true, channels, time: Date.now() })
+    }
+
+    // ── D144 TTS 音色试听：用设置页当前草稿环合成一小段，不落缓存、不计档闸门 ──
+    // 凭据只来自请求体且绝不入日志；失败显式回错误码（红线 7）。
+    if (req.method === 'POST' && normalized === '/pet/v1/admin/tts/preview') {
+      let body: unknown
+      try {
+        // D148：MiMo voiceclone 样本 base64 官方上限 10MB（10*1024*1024）→ 请求体多留 ~0.5MB 给 JSON 包裹。
+        body = JSON.parse((await readBody(req, 11_000_000)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const previewRing = normalizeTtsPreviewRing(body)
+      if (!previewRing) return sendError(res, 400, 'bad-request', 'ring 必填（当前供应商配置）')
+      const text = String((body as { text?: unknown }).text ?? '').trim().slice(0, 200) || '你好，我是鲸鱼娘，这是音色试听。'
+      try {
+        const bytes = await synthesizeRing(previewRing, { text })
+        res.writeHead(200, {
+          'content-type': 'audio/mpeg',
+          'content-length': String(bytes.byteLength),
+          'cache-control': 'no-store',
+          'x-tts-preview': '1',
+          ...(echo ?? {}),
+        })
+        res.end(Buffer.from(bytes))
+        return
+      } catch (error) {
+        return sendError(res, 502, 'tts-preview-failed', error instanceof Error ? error.message : String(error))
+      }
     }
 
     // ── D64 档/卡编辑器写面（M1.5 第二刀，§9.2.1）：op 路由 + 确认码两段式 ──
@@ -858,6 +896,21 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
       deps.chat.markSeen(voiceId, clientMsgId)
 
+      // D151：截图并发送（带 refBlocks）→ 视觉模型；纯语音 → 聊天模型。
+      const targetModel = modelForPrompt({
+        entry,
+        hasImages: refBlocks.some((r) => r.type === 'image'),
+        visionModel: cfg.visionModel,
+        slotChatModel: resolved.slot.chatModel,
+        chainDefault: cfg.chatChain[0],
+      })
+      if (targetModel && sc.selectModel) {
+        try {
+          await withTimeout(sc.selectModel({ sessionId: voiceId, provider: targetModel.provider, model: targetModel.model }), 'selectModel')
+        } catch (error) {
+          ctx.logger?.warn?.(`[pet-suite] 会话模型切换失败（沿用当前模型）：${error instanceof Error ? error.message : String(error)}`)
+        }
+      }
       const sub = deps.chat.subscribe(voiceId, requestId, (m) => ctx.logger?.info?.(m))
       try {
         await withTimeout(sc.prompt({
@@ -921,6 +974,22 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       const sc = ctx.sessionController
       if (!sc?.prompt) {
         return sendError(res, 503, 'session-controller-unavailable', 'sessionController.prompt 服务不可用（宿主版本或注入缺失）')
+      }
+      // D151：带图 → 视觉模型；纯文本 → 聊天模型。逐条落，避免视觉模型残留到下一轮。
+      const cfg = deps.config()
+      const targetModel = modelForPrompt({
+        entry,
+        hasImages: refs.refs.some((r) => r.type === 'image'),
+        visionModel: cfg.visionModel,
+        slotChatModel: resolved.slot.chatModel,
+        chainDefault: cfg.chatChain[0],
+      })
+      if (targetModel && sc.selectModel) {
+        try {
+          await withTimeout(sc.selectModel({ sessionId, provider: targetModel.provider, model: targetModel.model }), 'selectModel')
+        } catch (error) {
+          ctx.logger?.warn?.(`[pet-suite] 会话模型切换失败（沿用当前模型）：${error instanceof Error ? error.message : String(error)}`)
+        }
       }
       const sub = deps.chat.subscribe(sessionId, requestId, (m) => ctx.logger?.info?.(m))
       try {

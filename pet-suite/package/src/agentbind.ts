@@ -20,10 +20,10 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { composeToolAllowlist, intersectKnownTools, isVisionEntry, resolveEntry, resolveReplyLimit, type EntryId, type ModelBinding } from './model.js'
+import { composeToolAllowlist, intersectKnownTools, isVisionEntry, normalizeOwnerTitle, resolveEntry, resolveReplyLimit, type EntryId, type ModelBinding } from './model.js'
 import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
-import { SPEAKER_LABEL, speakerLabelOfRow } from './identity.js'
+import { SPEAKER_LABEL, speakerLabelOfRow, speakerRoleOf } from './identity.js'
 import { neutralizeUntrustedTags, splitWrappedUntrusted } from './memory.js'
 import type { PetStore } from './store.js'
 import type { AgentsServiceLike, PetAgentLike, SystemPromptServiceLike, ToolsServiceLike } from './hostservices.js'
@@ -264,6 +264,17 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // 组装现算，开关下一轮生效；off/auto 不加话）。
     const knobs = knobsForEntry(sessionId, deps).knobs
     const searchLine = knobs?.search === 'always' ? '\n【搜索策略】本入口要求先联网搜索、再回答（/搜索 自动 可改回按需搜索）。' : ''
+    // D143：称呼改为档级（slot.ownerTitle），本档所有入口共用、各档可不同；text() 每轮现读，
+    // 改档下一轮生效。只给主人本人，群聊/直播里带 [ID] 标签的是别人——与 D116 身份口径同源。
+    // 留空 = 整段不注入，怎么称呼完全交给角色卡（personaPrompt / style，D141）。
+    const configuredTitle = normalizeOwnerTitle(resolved.slot.ownerTitle) ?? ''
+    // 只在主人入口（桌宠 / QQ 主人 / 直播主人窗）和群会话注入：dm:* 是别人的私聊、
+    // live:p0 是礼物事件、live:p2 是观众弹幕——这些会话里把对方叫「主人」是串身份。
+    const titleEntry = speakerRoleOf(entry) === 'owner'
+      || entry.startsWith('qq-group:') || entry.startsWith('qq-official-group:')
+    const ownerTitleLine = titleEntry && configuredTitle
+      ? `\n【称呼】称呼用户为「${configuredTitle}」——这条优先于角色卡里关于称呼的泛化写法。群聊/直播里带 [ID] 标签的是别人，不要这样称呼他们；这个称呼只用于主人本人。`
+      : ''
     // D118/D119 回复长度规则的兜底副本（主副本在 system 段，见 bindAgent 与 replyLimitRuleFor）：
     // persona 上下文是宿主的「会话背景信息」快照，约束力弱——放在本段最末尾，宿主没有
     // section()、或 system 段被整段替换式预设挤掉时，至少还有这一份。
@@ -284,7 +295,7 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // 「谁送了什么×几个」。礼物名/数量是平台事件元数据，不包裹 <untrusted>
     //（D116：「谁」= 带 UID 的身份标签，认人只看 UID）。
     const giftLine = liveSlot ? giftBlockFor(deps) : ''
-    return `${block}${searchLine}${memoryLine}${conversationLine}${liveLine}${giftLine}${replyLimitRule ? `\n${replyLimitRule}` : ''}`
+    return `${block}${ownerTitleLine}${searchLine}${memoryLine}${conversationLine}${liveLine}${giftLine}${replyLimitRule ? `\n${replyLimitRule}` : ''}`
 }
 
 /** D119：system 段文本 = 本会话入口 / 档当前生效的回复长度规则；无上限 = 空串（宿主丢弃该段）。
@@ -313,7 +324,9 @@ export function replyLimitRuleFor(entry: EntryId, slot: Pick<Slot, 'replyCharLim
   const channel = channelOfEntry(entry)
   const limit = resolveReplyLimit(slot)
   if (!limit) return ''
-  const priority = '这条限制的优先级最高：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。'
+  // D141：明说压过角色卡里的字数/风格偏好——卡里的写法只是 persona 软措辞，档字数
+  // 才是本档所有入口的唯一硬上限（发送侧还有一道截断兜底，见 qq.ts / live.ts）。
+  const priority = '这条限制的优先级最高，高于角色卡里写的字数或风格偏好：哪怕对方要求「详细 / 展开 / 分点 / 举例 / 长文」，也只回最核心的内容。'
   const layout = limit < 100 ? '不要用标题、不要分点列表。' : ''
   const noMeta = '回复从第一个字起就是回答的内容：不要解释自己为什么简短，不要提字数或这条限制（不写「本条限 N 字」「字数有限」这类话），也不要让对方去别的入口要长文。'
   const selfCheck = `发出前自查一遍：超过 ${limit} 字就删到 ${limit} 字以内。`

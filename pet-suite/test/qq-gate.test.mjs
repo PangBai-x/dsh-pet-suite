@@ -330,3 +330,35 @@ test('snapshot 带 voiceGroups（/pet/v1/qq/status 闸门面）', () => {
   const snap = gate.snapshot()
   assert.deepEqual(snap.voiceGroups, [{ groupId: 42, windowCount: 1 }])
 })
+
+/* ------------------------------------------------- D151 图片解析与闸门 */
+
+test('D151：OneBot image 段（CQ 码/数组）提成 images，file 优先 url 兜底', () => {
+  const cq = parseOnebotFrame(frame({
+    message: '[CQ:image,file=base64://AAAA,url=https://x/a.png]文字[CQ:image,url=https://x/b.jpg]',
+  }))
+  assert.deepEqual(cq.images, ['base64://AAAA', 'https://x/b.jpg'], 'file 优先，无 file 用 url')
+
+  const arr = parseOnebotFrame(frame({
+    message: [
+      { type: 'text', data: { text: '看图' } },
+      { type: 'image', data: { file: 'base64://BBBB' } },
+      { type: 'record', data: { file: 'base64://voice' } },
+    ],
+  }))
+  assert.deepEqual(arr.images, ['base64://BBBB'], '数组形态只收 image 段，record 不混入')
+  assert.equal(arr.voice, 'base64://voice', '语音仍单独识别')
+  assert.equal(arr.text, '看图')
+})
+
+test('D151：闸门把「纯图片无文字」当有效内容，不再误判 empty-text', () => {
+  const gate = new QqGate({ requireAt: false, perGroupPerMinute: 6, userCooldownSec: 0, voicePerGroupPerMinute: 3 }, () => 0)
+  const msg = {
+    kind: 'message', self: false, source: 'onebot', isGroup: false, messageId: 'm1',
+    selfId: 888, senderId: 10000, groupId: null, text: '', atMe: false, voice: null,
+    images: ['https://x/a.png'],
+  }
+  assert.equal(gate.decide(msg, 'owner', 'qq-private').reason, 'ok', '纯图片消息放行')
+  const empty = { ...msg, images: [] }
+  assert.equal(gate.decide(empty, 'owner', 'qq-private').reason, 'empty-text', '真空消息仍拒绝')
+})

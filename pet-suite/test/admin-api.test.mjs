@@ -304,6 +304,27 @@ test('D109 admin slots set-workspace-folder：校验 + 持久化', (t) => {
   assert.equal(missing.status, 400)
 })
 
+test('D143 admin slots set-owner-title：字符串校验 + 落盘 + 空串清除', (t) => {
+  const { deps, store, cleanup } = setup()
+  t.after(cleanup)
+  const ok = handleAdminSlots(deps, { op: 'set-owner-title', slotId: 'default', title: '  小主人  ' })
+  assert.equal(ok.ok, true)
+  assert.equal(store.slot('default').ownerTitle, '小主人')
+  assert.match(ok.note, /只改口吻/)
+  const cleared = handleAdminSlots(deps, { op: 'set-owner-title', slotId: 'default', title: '  ' })
+  assert.equal(cleared.ok, true)
+  assert.equal(store.slot('default').ownerTitle, undefined)
+  for (const bad of [123, true, {}]) {
+    assert.equal(handleAdminSlots(deps, { op: 'set-owner-title', slotId: 'default', title: bad }).status, 400, `非法值 ${String(bad)} → 400`)
+  }
+  assert.equal(handleAdminSlots(deps, { op: 'set-owner-title', slotId: 'default', title: 'x'.repeat(100) }).ok, true, '超长截断')
+  assert.equal(store.slot('default').ownerTitle.length, 32)
+  assert.equal(handleAdminSlots(deps, { op: 'set-owner-title', title: '主人' }).status, 400)
+  const created = handleAdminSlots(deps, { op: 'create', name: '称呼档', ownerTitle: '老婆' })
+  assert.equal(created.ok, true)
+  assert.equal(store.slot(created.value.id).ownerTitle, '老婆', '建档即带称呼')
+})
+
 test('D119 admin slots set-reply-char-limit：10–500 整数校验 + 落盘 + null 清除', (t) => {
   const { deps, store, cleanup } = setup()
   t.after(cleanup)

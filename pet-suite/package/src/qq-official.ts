@@ -17,7 +17,10 @@
  * - 发送：REST POST /v2/groups|users/{openid}/messages（msg_type=0 纯文本）；
  *   恒带 msg_id 被动回复（60min 内最多 5 次）+ per-msgId 递增 msg_seq（同
  *   msg_id+msg_seq 会被去重 40054005）；401 → 强刷 token 重试一次。
- * - 语音：v1 不支持（capabilities.voice=false）——上层显式降级补文本。
+ * - 语音（D142 翻 D70 旧裁定）：收 = 附件 `content_type='voice'` 的 `asr_refer_text`
+ *   （平台识别，优先）/ `voice_wav_url` / `url`（走上层 STT 链兜底）；发 = 二进制直传
+ *   silk 到 `/v2/users|groups/{openid}/files`（file_type=3，≤5MB）拿 file_info →
+ *   `msg_type=7` + `media.file_info` 发送。平台现已支持语音收发（2026 能力）。
  *
  * 全部网络面可注入（WebSocketImpl / fetchImpl / clock / 定时器）——单测零真网。
  */
@@ -33,14 +36,23 @@ const BASE_URL = 'https://api.bot.qq.com'
 const GATEWAY_FALLBACK_WS = 'wss://api.bot.qq.com/websocket'
 /** GROUP_AND_C2C_EVENT：群 @ 消息 + 单聊消息（开放平台 v2 intents）。 */
 export const QQ_GROUP_C2C_INTENTS = 1 << 25
+/** D139：后台开通「获取群内全部消息」后推的全量群事件名。官方 v2 intents 文档（2026-09
+ *  版）尚未列出该事件，故事件名可配（默认社区/平台通用名 GROUP_MESSAGE_CREATE），真机
+ *  抓到实际 t 字段后改配置即可，无需改代码。与 @ 消息同属 1<<25 连接，intents 不变。 */
+export const QQ_GROUP_MESSAGE_EVENT = 'GROUP_MESSAGE_CREATE'
 /** seq 管理器 LRU 上限（msg_id 60 分钟过期，200 条远超任何真实窗口）。 */
 const SEQ_MAP_MAX = 200
+/** 主动消息无 msg_id，用固定 seq key 递增（防连续主动发同一目标被 40054005 去重）。 */
+const PROACTIVE_SEQ_KEY = 'proactive'
 
 export interface OfficialTransportOptions {
   appId: string
   appSecret: string
   /** REST 基域名（默认官方 api.bot.qq.com；沙箱/测试 mock 指向用）。 */
   baseUrl?: string
+  /** D139：全量群消息事件名（后台开通「获取群内全部消息」后平台推的 t 字段）。
+   *  默认 GROUP_MESSAGE_CREATE；真机抓到不同名字时改这里即可。传空串 = 关闭该事件解析。 */
+  groupMessageEvent?: string
   /** 官方事件归一产物（ParsedQqMessage）回调；非消息 dispatch（READY 等）不回调。 */
   onEvent: (message: ParsedQqMessage) => void
   onStateChange?: (state: OnebotState, detail?: string) => void
@@ -60,8 +72,13 @@ interface WsFrame {
   d?: unknown
 }
 
-/** 官方 dispatch 事件归一（导出供单测直驱）：非消息事件 → null。 */
-export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | null {
+/** 官方 dispatch 事件归一（导出供单测直驱）：非消息事件 → null。
+ *  groupMessageEvent 传空串 = 不解析全量群消息事件（默认解析 GROUP_MESSAGE_CREATE）。 */
+export function parseOfficialDispatch(
+  t: string,
+  d: unknown,
+  groupMessageEvent: string = QQ_GROUP_MESSAGE_EVENT,
+): ParsedQqMessage | null {
   if (!d || typeof d !== 'object') return null
   const payload = d as Record<string, unknown>
   const messageId = typeof payload.id === 'string' || typeof payload.id === 'number' ? String(payload.id) : ''
@@ -74,9 +91,25 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
   const senderName = typeof author.username === 'string' ? author.username.trim() : ''
   const nameField = senderName ? { senderName } : {}
   const content = String(payload.content ?? '').trim()
-  if (t === 'GROUP_AT_MESSAGE_CREATE') {
-    const groupId = typeof payload.group_openid === 'string' && payload.group_openid ? payload.group_openid : null
+  // D159：官方文档（GROUP_MESSAGE_CREATE）确认 @ 的用户列表在 mentions，条目带 bot 标记；
+  // 有的客户端版本把 @ 渲染成纯文本，content 正则兜不住，mentions 才是可靠信号。
+  const mentions = payload.mentions
+  const groupId = typeof payload.group_openid === 'string' && payload.group_openid ? payload.group_openid : null
+  // D142：语音附件——平台 ASR 文本优先（耳朵用官方识别），URL 仅作 STT 兜底。
+  const voiceInfo = voiceFromAttachments(payload)
+  // D151：图片附件——官方 v2 MessageAttachment 的 content_type='image' / url。拿到 URL
+  // 交给上层下载 + 魔数校验；真机字段形状可能不同，日志里已有原始 attachments 打点可校。
+  const images = imagesFromAttachments(payload)
+  if (t === 'GROUP_AT_MESSAGE_CREATE' || (groupMessageEvent !== '' && t === groupMessageEvent)) {
     if (!groupId) return null
+    const isAtEvent = t === 'GROUP_AT_MESSAGE_CREATE'
+    // D158/D159：真机反馈「官方群 @ 了也不回」——旧实现把所有全量群消息事件都标 observeOnly，
+    // 指望平台一定另推 GROUP_AT_MESSAGE_CREATE；但有的配置/版本只把 @ 消息塞进全量事件。
+    // 现在按「正文 <@…> 标记 或 mentions 里 bot=true」判：带 @ 的全量消息也走正常回复；
+    // 上层做 5s 去重防双发。官方文档里 mentions 才是 @ 列表的权威字段。
+    const mentionsBot = mentionsHasBot(mentions)
+    const atMention = hasAtMention(content) || mentionsBot
+    const observeOnly = !isAtEvent && !atMention
     return {
       kind: 'message',
       self: false,
@@ -87,10 +120,14 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
       senderId,
       ...nameField,
       groupId,
-      text: stripAtMentions(content),
-      // 平台只推「@ 机器人」的群消息（§12.1 能力边界）——群事件恒 atMe=true。
-      atMe: true,
-      voice: null,
+      // D142：正文为空时用平台 ASR 文本（语音消息 content 常空）。
+      text: stripAtMentions(content) || voiceInfo.asr,
+      atMe: isAtEvent || atMention,
+      voice: voiceInfo.file,
+      images,
+      // D159：诊断用——状态卡展示最近一条官方群消息原文，定位「@ 没识别到」。
+      rawContent: content,
+      ...(observeOnly ? { observeOnly: true } : {}),
     }
   }
   if (t === 'C2C_MESSAGE_CREATE') {
@@ -104,17 +141,78 @@ export function parseOfficialDispatch(t: string, d: unknown): ParsedQqMessage | 
       senderId,
       ...nameField,
       groupId: null,
-      text: content,
+      text: content || voiceInfo.asr,
       atMe: false,
-      voice: null,
+      voice: voiceInfo.file,
+      images,
     }
   }
   return null
 }
 
+/** D151：官方 attachments[] 里的图片 URL（content_type='image' 或图片扩展名）。 */
+function imagesFromAttachments(payload: Record<string, unknown>): string[] {
+  const list = payload.attachments
+  if (!Array.isArray(list)) return []
+  const out: string[] = []
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const att = item as Record<string, unknown>
+    const contentType = String(att.content_type ?? '').toLowerCase()
+    const filename = String(att.filename ?? '')
+    if (contentType !== 'image' && !contentType.startsWith('image/') && !/\.(png|jpe?g|gif|webp)$/i.test(filename)) continue
+    const raw = typeof att.url === 'string' ? att.url.trim() : ''
+    const url = raw.startsWith('//') ? `https:${raw}` : raw
+    if (/^https?:\/\//i.test(url)) out.push(url)
+  }
+  return out
+}
+
+/** D142：从 attachments[] 里找语音——平台 ASR 文本优先，URL 走上层 STT 链兜底。
+ *  字段依据官方 v2 MessageAttachment：content_type='voice' / asr_refer_text /
+ *  voice_wav_url（平台转好的 WAV，优先）/ url（原始 SILK）。真机形状可能多形态，全兜住。 */
+function voiceFromAttachments(payload: Record<string, unknown>): { asr: string; file: string | null } {
+  const list = payload.attachments
+  if (!Array.isArray(list)) return { asr: '', file: null }
+  const asUrl = (raw: unknown): string | null => {
+    const u = typeof raw === 'string' ? raw.trim() : ''
+    if (/^https?:\/\//i.test(u)) return u
+    if (u.startsWith('//')) return `https:${u}` // 官方文档：URL 可能省略 scheme
+    return null
+  }
+  for (const item of list) {
+    if (!item || typeof item !== 'object') continue
+    const att = item as Record<string, unknown>
+    const contentType = String(att.content_type ?? '')
+    const filename = String(att.filename ?? '')
+    if (contentType !== 'voice' && !/\.(silk|wav|mp3|ogg)$/i.test(filename)) continue
+    const asr = typeof att.asr_refer_text === 'string' ? att.asr_refer_text.trim() : ''
+    // wav_url 是平台转好的直链，优先于原始 SILK（上层 STT 链不必解码）。
+    return { asr, file: asUrl(att.voice_wav_url) ?? asUrl(att.url) }
+  }
+  return { asr: '', file: null }
+}
+
 /** 剥离群消息里的 @ 段（`<@!BOTID>` 形态）并压缩空白——正文进管线。 */
 function stripAtMentions(content: string): string {
   return content.replace(/<@!?[A-Za-z0-9_-]+>/g, ' ').replace(/\s+/g, ' ').trim()
+}
+
+/** 正文是否带 @机器人 段（`<@!BOTID>` / `@昵称` 兜底）——全量消息的事件附注用。 */
+function hasAtMention(content: string): boolean {
+  return /<@!?[A-Za-z0-9_-]+>/.test(content)
+}
+
+/** D159：官方 mentions 数组里是否含机器人（bot=true）。官方文档：全量群消息消息中 @ 的
+ *  成员列表见 mentions 字段，条目 `GroupMentionsUser.bot` 标识是否机器人。content 里
+ *  `<@…>` 只是渲染文本，客户端版本/输入方式不同可能不带；mentions 才是权威信号。 */
+function mentionsHasBot(mentions: unknown): boolean {
+  if (!Array.isArray(mentions)) return false
+  return mentions.some((row) => {
+    if (!row || typeof row !== 'object') return false
+    const m = row as Record<string, unknown>
+    return m.bot === true || m.is_bot === true
+  })
 }
 
 export class OfficialTransport {
@@ -278,6 +376,11 @@ export class OfficialTransport {
     return this.opts.baseUrl ?? BASE_URL
   }
 
+  /** D139：全量群消息事件名（空串 = 关闭解析）。 */
+  private groupMessageEvent(): string {
+    return this.opts.groupMessageEvent === undefined ? QQ_GROUP_MESSAGE_EVENT : this.opts.groupMessageEvent
+  }
+
   private async gatewayUrl(token: string): Promise<string> {
     try {
       const res = await this.fetchImpl()(`${this.baseUrl()}/gateway/bot`, {
@@ -339,7 +442,14 @@ export class OfficialTransport {
       this.startHeartbeat()
       return
     }
-    const message = parseOfficialDispatch(t, frame.d)
+    // D142：真机对齐用——带附件的事件打一行原始形状（截断），字段与文档不符时据此修正。
+    if (frame.d && typeof frame.d === 'object') {
+      const attachments = (frame.d as Record<string, unknown>).attachments
+      if (Array.isArray(attachments) && attachments.length > 0) {
+        this.opts.log?.(`[pet-suite:qq] official 附件事件 t=${t} attachments=${JSON.stringify(attachments).slice(0, 600)}`)
+      }
+    }
+    const message = parseOfficialDispatch(t, frame.d, this.groupMessageEvent())
     if (message) this.opts.onEvent(message)
   }
 
@@ -430,6 +540,61 @@ export class OfficialTransport {
     await this.sendOpenApi(`/v2/groups/${encodeURIComponent(String(target))}/messages`, text, opts.msgId)
   }
 
+  /** D139：主动消息（不带 msg_id；平台独立配额，需在开放平台开通「允许主动发消息」）。
+   *  仅暴露接口，触发场景由上层决定；频控/配额不足时 body code≠0 → postJson 显式报错（红线 7）。
+   *  与被动回复共用 per-msgId seq 机制：无 msgId 时用固定 key 递增，防连续主动消息被去重。 */
+  async sendProactivePrivateText(target: number | string, text: string): Promise<void> {
+    await this.sendOpenApi(`/v2/users/${encodeURIComponent(String(target))}/messages`, text)
+  }
+
+  async sendProactiveGroupText(target: number | string, text: string): Promise<void> {
+    await this.sendOpenApi(`/v2/groups/${encodeURIComponent(String(target))}/messages`, text)
+  }
+
+  /** D142：语音发送（上层 TTS 出的 silk，file = `base64://<silk base64>`）。
+   *  平台 v2 流程：二进制直传 `/v2/users|groups/{openid}/files`（file_type=3，≤5MB）
+   *  → file_info → `msg_type=7` + `media.file_info` 发消息；被动回复带 msg_id。 */
+  async sendPrivateRecord(target: number | string, file: string, opts: { msgId?: string } = {}): Promise<void> {
+    await this.sendRecord(`/v2/users/${encodeURIComponent(String(target))}`, file, opts.msgId)
+  }
+
+  async sendGroupRecord(target: number | string, file: string, opts: { msgId?: string } = {}): Promise<void> {
+    await this.sendRecord(`/v2/groups/${encodeURIComponent(String(target))}`, file, opts.msgId)
+  }
+
+  private async sendRecord(prefix: string, file: string, msgId?: string): Promise<void> {
+    if (!file.startsWith('base64://')) throw new Error('官方语音发送只接受 base64:// silk 数据')
+    const bytes = Buffer.from(file.slice('base64://'.length), 'base64')
+    if (bytes.byteLength === 0) throw new Error('语音数据为空')
+    if (bytes.byteLength > 5_000_000) throw new Error(`语音超过二进制直传上限 5MB（实际 ${(bytes.byteLength / 1_000_000).toFixed(2)}MB）`)
+    const uploadBody: Record<string, unknown> = {
+      file_type: 3, // 语音（silk）
+      file_name: 'voice.silk',
+      file_data: bytes.toString('base64'),
+      srv_send_msg: false,
+    }
+    // 上传与发送都可能 401（token 失效）——各强刷一次重试（红线 7：显式报错不静默）。
+    const post = async (path: string, body: Record<string, unknown>): Promise<Record<string, unknown>> => {
+      try {
+        return await this.postJson(path, body)
+      } catch (error) {
+        if (!(error instanceof Error) || !/HTTP 401|token/i.test(error.message)) throw error
+        this.opts.log?.(`[pet-suite:qq] official 语音发送失败（${error.message}）——强刷 token 重试一次`)
+        return await this.postJson(path, body, await this.accessToken(true))
+      }
+    }
+    const uploaded = await post(`${prefix}/files`, uploadBody)
+    const fileInfo = typeof uploaded.file_info === 'string' ? uploaded.file_info : ''
+    if (!fileInfo) throw new Error('语音上传成功但响应缺 file_info（平台字段变更，请查日志）')
+    const body: Record<string, unknown> = {
+      msg_type: 7,
+      media: { file_info: fileInfo },
+      msg_seq: this.nextSeq(msgId ?? PROACTIVE_SEQ_KEY),
+      ...(msgId ? { msg_id: msgId } : {}),
+    }
+    await post(`${prefix}/messages`, body)
+  }
+
   /** seq 管理器：per msg_id 递增（首回 1；去重 40054005 = 平台强制每次递增）。 */
   nextSeq(msgId: string): number {
     const next = (this.seqMap.get(msgId) ?? 0) + 1
@@ -446,10 +611,12 @@ export class OfficialTransport {
   }
 
   private async sendOpenApi(path: string, text: string, msgId?: string): Promise<void> {
+    // 被动回复按 msg_id 递增；主动消息（无 msg_id）走固定 key 递增，避免连续主动发被去重。
+    const seqOf = (): number => this.nextSeq(msgId ?? PROACTIVE_SEQ_KEY)
     const body: Record<string, unknown> = {
       msg_type: 0,
       content: text,
-      msg_seq: msgId ? this.nextSeq(msgId) : 1,
+      msg_seq: seqOf(),
       ...(msgId ? { msg_id: msgId } : {}),
     }
     try {
@@ -460,12 +627,12 @@ export class OfficialTransport {
       if (!(error instanceof Error) || !/HTTP 401|token/i.test(error.message)) throw error
       this.opts.log?.(`[pet-suite:qq] official 发送失败（${error.message}）——强刷 token 重试一次`)
       const fresh = await this.accessToken(true)
-      const retryBody = { ...body, msg_seq: msgId ? this.nextSeq(msgId) : 1 }
+      const retryBody = { ...body, msg_seq: seqOf() }
       await this.postJson(path, retryBody, fresh)
     }
   }
 
-  private async postJson(path: string, body: Record<string, unknown>, forceToken?: string): Promise<void> {
+  private async postJson(path: string, body: Record<string, unknown>, forceToken?: string): Promise<Record<string, unknown>> {
     const token = forceToken ?? (await this.accessToken())
     const res = await this.fetchImpl()(`${this.baseUrl()}${path}`, {
       method: 'POST',
@@ -484,5 +651,6 @@ export class OfficialTransport {
     if (code !== undefined && code !== 0) {
       throw new Error(`QQ 官方发送失败：code=${code} ${String(payload?.message ?? '')}`)
     }
+    return payload ?? {}
   }
 }

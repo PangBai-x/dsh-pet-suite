@@ -11,7 +11,7 @@
  *   注入时分组另计。模型没给 owner 时按保守口径：当天有别人的行 = 这批都当他人相关。
  * - 日窗语义：自动触发只处理**今天之前**的日（L2「次日凌晨」口径；今天未完的日留到
  *   明天整日蒸馏，游标只随处理过的日推进）；手动 /pet 记忆 提炼 显式包含今天。
- * - 生成通道 = 隐藏蒸馏会话（sessionController.create + rename「鲸鱼娘｜<档>｜记忆蒸馏」，
+ * - 生成通道 = 隐藏蒸馏会话（sessionController.create + rename「记忆蒸馏」（D136 去掉品牌前缀），
  *   模型绑 chatChain 链首），ChatHub + TurnCollector 收集（M1.5 起从 qq.ts 迁到 chat.ts）。
  * - 触发 = 每日 dailyAt + 攒够 everyMessages + 手动 /pet 记忆 提炼；distill.enabled
  *   出厂 false（自动触发烧模型额度，用户裁定），只门控自动触发。
@@ -467,10 +467,23 @@ export class DistillService {
   }
 
   /** 常驻隐藏蒸馏会话：惰性建（丢失/被删自动重建）；D109 起落在档自己的文件夹，
-   *  标题简化为「鲸鱼娘｜记忆蒸馏」（档由目录区分）。 */
+   *  D136 起标题只有「记忆蒸馏」（档由目录区分，品牌前缀也去掉）。 */
   private async ensureSession(slotId: string, slotName: string, state: DistillState): Promise<string> {
     const existing = state.distillSessionId
-    if (existing && (await this.sessionAlive(existing))) return existing
+    if (existing && (await this.sessionAlive(existing))) {
+      // D136：存量蒸馏会话标题去掉品牌前缀；只打一次 rename，失败下次再试。
+      if (!state.titleMigrated) {
+        try {
+          await this.deps.sessionController.rename({ sessionId: existing, title: '记忆蒸馏' })
+          this.deps.store.mutate((d) => {
+            if (d.distill[slotId]) d.distill[slotId]!.titleMigrated = true
+          })
+        } catch {
+          /* 标题失败不影响蒸馏（红线 7：下次再试） */
+        }
+      }
+      return existing
+    }
     if (existing) this.deps.log('warn', `[pet-suite][distill] 蒸馏会话 ${existing} 已不可读，重建`)
 
     const cwd = (this.deps.workspacePathForSlot?.(slotId) ?? this.deps.workspacePath()).trim()
@@ -484,13 +497,14 @@ export class DistillService {
     const created = await this.deps.sessionController.create(preset ? { ...request, agentPreset: preset } : request)
     const sessionId = created.sessionId
     try {
-      await this.deps.sessionController.rename({ sessionId, title: '鲸鱼娘｜记忆蒸馏' })
+      await this.deps.sessionController.rename({ sessionId, title: '记忆蒸馏' })
     } catch {
       /* 标题失败不影响功能（调用方日志可见创建成功） */
     }
     this.deps.store.mutate((draft) => {
       const st = draft.distill[slotId] ?? { cursors: {} }
       st.distillSessionId = sessionId
+      st.titleMigrated = true
       draft.distill[slotId] = st
     })
     this.deps.log('info', `[pet-suite][distill] 已创建蒸馏会话（slot=${slotId} session=${sessionId}）`)

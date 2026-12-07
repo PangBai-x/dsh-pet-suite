@@ -2,15 +2,15 @@
 
 鲸鱼娘 × DSH 多通道组合包。本包 M1 交付 **core row**（根行）：会话映射、人格档（D22）、
 档级模型绑定（D20）、记忆分区、管理员命令、`/pet/v1` API。**TTS 服务随 core 常驻
-（M4 / D53，D74 归并）**：`openai-speech` + `edge-tts`（D84，免费兜底）两种协议、
+（M4 / D53，D74 归并）**：`openai-speech` / `breeze-tts`（D152）/ `mimo-chat`（D145）/ `edge-tts`（D84，免费兜底）四种协议、
 `ttsChain` 有序主备、`POST /pet/v1/tts` + `GET /pet/v1/tts/{key}.mp3` 内容哈希缓存、
 档级 D22 闸门。视觉模型（D83）在 设置 → 鲸鱼娘 → 聊天配置 · 聊天模型 单独配置，
-`pet-shot` / `pet-screen` 两个识图入口优先使用。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（D79 起六个页签：
-必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·档与入口〕/ 聊天软件·QQ / 直播·BiliBili /
-可选组件 / 桌宠连接；**D130 起导航已重排、「可选组件」已删，现行结构见下段**）——插件页的行**不再有「配置」入口**，`plugins.row.config`
+`pet-shot` / `pet-screen` 两个识图入口优先使用。**D77 起全部配置面收敛到 设置 → 鲸鱼娘**（现行五域，D130 重排：
+必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·卡库·档与入口〕/ 聊天软件 / 直播 / 桌宠连接；
+D79 的六页签与「可选组件」看板已随 D130 退役）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
-**D130/D131/D132 补充**：顶栏按「必备配置 / 聊天配置 / 聊天软件 / 直播 / 桌宠连接」分域——聊天软件下的 QQ 再分通用配置 / OneBot / 官方 Bot 三页，直播下为 BiliBili；「可选组件」看板已删（组件启停仍在 Plugins 页）。聊天配置里「卡库」独立成页签，不再和档挤在一起。四条链的供应商都能起名；档卡模型/TTS 绑定只选供应商（模型 id / 音色 / 语速 / 音调都从对应链带出或走环默认），不再重复配置。TTS 音色走下拉（Edge 实时目录 / OpenAI 内置名单），音调 0 = 默认（仅 Edge 生效）；直播三窗显示名为 b站-礼物 / b站-主人 / b站-弹幕；QQ 私聊入口改叫「QQ 主人」，多个管理员 QQ 号 / 多个主人 openid 都算同一个主人、私聊共用同一入口。
-**§9.4 通道旋钮已接线（D62，D129 归位）**：channelDefaults（search/reasoning 按通道）经 agentbind
+**D130/D131/D132 补充**：顶栏按「必备配置 / 聊天配置 / 聊天软件 / 直播 / 桌宠连接」分域——聊天软件下的 QQ 再分通用配置 / OneBot / 官方 Bot 三页，直播下为 BiliBili；「可选组件」看板已删（组件启停仍在 Plugins 页）。聊天配置里「卡库」独立成页签，不再和档挤在一起。四条链的供应商都能起名；档卡模型/TTS 绑定只选供应商（模型 id / 音色 / 语速 / 音调都从对应链带出或走环默认），不再重复配置。TTS 音色走下拉（内置名单 / 远端目录：Edge 实时、Breeze `GET /voices`、OpenAI 兼容环探测；D149 起可隐藏、可添加、可重置），音调 0 = 默认（仅 Edge 生效）；直播三窗显示名为 b站-礼物 / b站-主人 / b站-弹幕；QQ 私聊入口改叫「QQ 主人」，多个管理员 QQ 号 / 多个主人 openid 都算同一个主人、私聊共用同一入口。
+**D138 补充**：必备配置新增「主人称呼」（默认「主人」，最多 32 字，留空回退）——只进 persona 的【称呼】段作为口吻偏好，不改 D116 身份/信任/记忆归属。桌宠 / QQ 主人 / 直播主人窗与 QQ 群会话注入；`dm:*`（别人的私聊）、直播礼物窗与观众弹幕窗不注入，避免把别人叫成主人。\n**§9.4 通道旋钮已接线（D62，D129 归位）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区
 每轮注入先搜后答指令；reasoning = 通道默认 > 出厂矩阵（D132 起档卡不再有推理等级；存量档里旧的档级值在重新保存前仍优先，重存即清）（走
 `agent.model.select`）；scope 覆盖（粘性）= `/pet 搜索`、`/pet 推理`（平台拒中文
@@ -29,20 +29,21 @@ ffmpeg 管道（`ffmpegPath` 显式→PATH，零系统安装可用 .venv 内嵌 
 防成本攻击面）→「【语音转写】」进会话；语音输出 = 回复 → TTS（slotId 档映射）→ mp3 →
 ffmpeg → silk → record 段（text+voice 先文后语 / voice 纯语音），**任何语音失败显式
 降级补发文本**（红线 7）。官方 Bot 传输 / 命令解析留 M5 后续刀。
-**收尾刀（M5 / D70）：官方 Bot 传输（v1 文本闭环，与 OneBot 可并存）**——开放平台 v2
+**收尾刀（M5 / D70；语音收发 D142 补齐）：官方 Bot 传输（与 OneBot 可并存）**——开放平台 v2
 ws 事件 + REST 发送（token 自动刷新 / op 状态机 / 事件归一 / per-msgId msg_seq 递增
 防去重）；主人识别 = `official.ownerOpenids`（openid 从状态卡「最近 openid」复制），
 主人私聊与 OneBot 共用 `qq-private` 同一份记忆，群入口 `qq-official-group:<openid>`
-独立绑定；群机器人只收 @ 消息（平台特性，D23 atRequired 天然满足）；**v1 只做文本**，
-语音模式对官方传输自动降级补发文本（显式留痕）；凭据到位前的全链路可用
+独立绑定；群机器人只收 @ 消息（平台特性，D23 atRequired 天然满足）；**D142 语音收发**：
+收用附件 `asr_refer_text`（平台 ASR）/ `voice_wav_url`（STT 兜底），发用咱们 TTS → silk →
+`msg_type=7` 富媒体；凭据到位前的全链路可用
 `test/fixtures/qq-official-mock.mjs` 预演（握手/命令/生成/未绑档/幂等五段已验）；
 真机联调注意点见 DEVELOPMENT §9 #37（intents 开通 / 沙箱 / 30qpm / 被动窗口径）。
 **M1.5 第一刀（D63）：记忆蒸馏全链**——`src/distill.ts`（L2 日摘要 / L3 事实抽取写回
 MemoryStore）：喂料只认 owner 入口（pet-*/qq-private；群/dm/live 永不进——红线 3
 保守化）；自动触发 = `distill.enabled`（出厂 false）×（每日 04:00 / 攒够 40 条），
-手动 `/pet 记忆 提炼` 不受门控；每档常驻**隐藏蒸馏会话**（「鲸鱼娘｜<档>｜记忆蒸馏」，
+手动 `/pet 记忆 提炼` 不受门控；每档常驻**隐藏蒸馏会话**（「记忆蒸馏」，
 绑 chatChain 链首）；**注入面** = persona 区尾部【记忆】段（昨日+今日摘要 + 近 5 条
-事实，空零噪音）；设置页「记忆蒸馏」页签（六页签）。平台事实：slash 命令不经 prompt
+事实，空零噪音）；设置页「记忆蒸馏」页签（聊天配置下的子页签）。平台事实：slash 命令不经 prompt
 通道（#60）、`ctx.interval` 需 inject 'timer'（#61）。
 live row 已落地（D66 插件半 + D67/D69 桌宠半表达侧与呈现面收尾，见上方「已知限制」B 站 -352 条目）。
 
@@ -71,7 +72,8 @@ profile patch 的 user 段，经 `loader/volatile-update` 热更新（不重挂 
 `/pet/v1/health.revision` 可观察 +1。
 
 **STT 配置（2026-11-25，D43；D77 起唯一入口 = 设置 → 鲸鱼娘 → 聊天配置 → 语音识别（D79 页签改名））**：每个环 =
-**API 地址输入框 + 协议下拉** + 模型 id + 凭据名（或明文 Key），链可增删/上下移。协议：
+**API 地址 → 协议下拉 → 明文 Key → 模型 id**（D147 顺序；D146 起不再提供凭据名输入框，`apiKeyEnv` 仅作兼容字段），链可增删/上下移。协议：
+`funasr-local`（D46，进程内 sherpa-onnx 跑 FunASR SenseVoiceSmall；无地址/Key/模型，只有识别语言）、
 `openai-chat`（OpenAI 兼容 `/chat/completions`；Qwen 兼容面也用这一项 + compatible-mode 地址）、
 `dashscope-multimodal`（DashScope `/services/aigc/multimodal-generation/generation`，
 Qwen-Audio-3.0/3.1 同协议）、`whisper-transcriptions`（`/audio/transcriptions` multipart，
@@ -133,10 +135,11 @@ SSE 事件：`token` `{text}` / `tool` `{phase:call|result, name?, callId, argum
 
 - ~~L2/L3 记忆只读~~（**D63 已接蒸馏**：自动触发出厂关、手动 `/pet 记忆 提炼` 常开；
   真蒸馏落盘待账户额度恢复）；设置页 UI 已齐（2026-11-29：蒸馏页签 D63 + 档/卡编辑器 D64）
-- TTS：合成链路与缓存已落地（D53）；档级 ttsBinding 编辑 + 执行面已接（D64：绑定环提首 +
-  voiceIds[0] 音色，环缺失回退链首；真机出声验收待账户额度 + ttsChain 配置，§17-35 同口径）
+- TTS：合成链路与缓存已落地（D53）；档级 ttsBinding 编辑 + 执行面已接（D64/D131：绑定环提首，
+  音色/语速/音调从该环带出——D149 起音色是 `ring.voice` 下拉，`voiceIds[0]` 仅作存量兼容；
+  环缺失回退链首；真机出声验收待账户额度 + ttsChain 配置，§17-35 同口径）
 - live 组件（D66 插件半 + D67 桌宠半表达侧 + D69 呈现面收尾）：三窗管线/节流/在线门/配置页全落地
-  （插件单测 315 全绿；桌宠侧 `pet/live_relay.py` 轮询 + 仲裁 + 气泡分源 + 朗读
+  （插件单测 568/568（D169）；桌宠侧 `pet/live_relay.py` 轮询 + 仲裁 + 气泡分源 + 朗读
   优先级，vendor test_live_relay 33 条；**轮询即在线心跳**已在活宿主双向实测）；
   D69：弹幕气泡合并（p2 合并窗，配置 `bubbleMerge`/`bubbleMergeWindowMs`）与
   分源配色（`bubbleAccents` 三色）经 `LiveStatus.presentation` 下发——配置归插件、

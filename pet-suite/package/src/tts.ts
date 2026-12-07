@@ -5,11 +5,18 @@
  * Web 都只调 `/pet/v1/tts`，不再各自维护引擎与凭据；桌宠侧保留本地 TTS 仅作
  * **DSH 不可用时的兜底**（D53）。
  *
- * 协议（D12 / D84）：
+ * 协议（D12 / D84 / D145 / D152）：
  * - `openai-speech` —— OpenAI `/audio/speech` 兼容端点
  *   （`POST {baseUrl}/audio/speech` JSON `{model,input,voice,speed,response_format}` →
- *   音频字节）。MiMo / DashScope 兼容面 / 聚合站 / 本地起服务都吃这一种形状；
- *   逐家自研适配不做。
+ *   音频字节）。OpenAI / Azure / Groq / 聚合站 / 本地起服务仍广泛在用，保留为通用兜底。
+ * - `breeze-tts` —— BreezeBlue（ElevenLabs 风格）原生协议（D152）：
+ *   `POST {baseUrl}/text-to-speech/{voice_id}`、头 `xi-api-key`、
+ *   body `{text,model_id}` → 二进制音频；音色目录 `GET {baseUrl}/voices`。
+ * - `mimo-chat` —— 小米 MiMo TTS 原生协议（D145）。官方 TTS 只支持
+ *   `POST {baseUrl}/chat/completions`，不是 `/audio/speech`：文本放在
+ *   `messages[role=assistant].content`，音色放 `audio.voice`，音频在
+ *   `choices[0].message.audio.data`（base64）。已存环若 baseUrl/model 指向 MiMo，
+ *   即使协议 id 还是 openai-speech 也自动改走这条链（旧配置免手改）。
  * - `edge-tts` —— 微软 Edge 在线朗读（免费兜底，零配置）：只用 `voice` + `speed`，
  *   地址/凭据/模型忽略。WebSocket 协议与 Sec-MS-GEC 交给 MIT 库 `msedge-tts`
  *   维护，不自研（微软侧指纹/版本频繁变动）。
@@ -32,13 +39,28 @@ import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
 import { ringApiKey } from './stt.js'
 
-export const TTS_PROTOCOLS = ['openai-speech', 'edge-tts'] as const
+export const TTS_PROTOCOLS = ['openai-speech', 'breeze-tts', 'mimo-chat', 'edge-tts'] as const
 export type TtsProtocol = (typeof TTS_PROTOCOLS)[number]
 export const TTS_FORM_HINT = TTS_PROTOCOLS.join(' / ')
+/** D152：BreezeBlue 官方 Base URL（音色 ID 形如 voc_xxx，从 /v1/voices 拉）。 */
+export const BREEZE_TTS_BASE = 'https://api.breeze.blue/v1'
 /** D84：edge-tts 缺省音色（环 voice 空或残留 openai 默认音色时用）。 */
 export const DEFAULT_EDGE_VOICE = 'zh-CN-XiaoxiaoNeural'
-/** D130：OpenAI 兼容 /audio/speech 的标准音色（该协议无列目录端点，用官方内置名单）。 */
+/** D130：OpenAI 兼容 /audio/speech 的标准音色（官方协议无列目录端点，用内置名单兜底）。 */
 export const OPENAI_SPEECH_VOICES = ['alloy', 'echo', 'fable', 'onyx', 'nova', 'shimmer'] as const
+/** D144/D145：小米 MiMo TTS 预置音色（官方接口文档；克隆音色无列目录 API，
+ *  调用 voiceclone 时 audio.voice 必须传音频样本 base64，不是音色 ID）。 */
+export const MIMO_TTS_VOICES = [
+  { id: 'mimo_default', name: 'MiMo 默认' },
+  { id: '冰糖', name: '冰糖' },
+  { id: '茉莉', name: '茉莉' },
+  { id: '苏打', name: '苏打' },
+  { id: '白桦', name: '白桦' },
+  { id: 'Mia', name: 'Mia' },
+  { id: 'Chloe', name: 'Chloe' },
+  { id: 'Milo', name: 'Milo' },
+  { id: 'Dean', name: 'Dean' },
+] as const
 
 /** 单次合成的文本上限（字符）：再长由调用方切段。 */
 export const MAX_TTS_CHARS = 600
@@ -46,6 +68,20 @@ export const MAX_TTS_CHARS = 600
 export const TTS_TIMEOUT_MS = 30_000
 /** 缓存文件数上限：超出按 mtime 从旧到新删。 */
 export const TTS_CACHE_MAX_FILES = 400
+/** D157：试听「无声」的常见根因是 200 空响应/JSON 错误体被当成音频返回。 */
+const MIN_AUDIO_BYTES = 256
+
+/** D157：音频字节准入——太短或不是 MP3/WAV 就显式报错，不让静默无声混过红线 7。 */
+function ensurePlayableAudio(bytes: Uint8Array, label: string): Uint8Array {
+  const size = bytes?.byteLength || 0
+  if (!bytes || size < MIN_AUDIO_BYTES) throw new Error(`${label} 返回的音频过短（${size} 字节），可能没有声音`)
+  const head = Buffer.from(bytes.subarray(0, 12))
+  const isMp3 = (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) // ID3
+    || (head[0] === 0xff && ((head[1] ?? 0) & 0xe0) === 0xe0) // MPEG 帧同步
+  const isWav = size >= 12 && head.toString('ascii', 0, 4) === 'RIFF' && head.toString('ascii', 8, 12) === 'WAVE'
+  if (!isMp3 && !isWav) throw new Error(`${label} 返回的不是可播放音频（前 ${Math.min(size, 12)} 字节：${head.toString('hex')}）`)
+  return bytes
+}
 
 export interface TtsRingConfig {
   /** 协议 id：见 TTS_PROTOCOLS。 */
@@ -126,14 +162,134 @@ export interface TtsVoiceEntry {
   locale?: string
 }
 
-/** D130：音色目录。edge 环实时拉微软目录；openai 环用官方内置名单（该 API 无列目录端点）。
- *  拉取失败不静默：回退到当前音色并在结果里带 error，界面显式提示。 */
+/** D144：试听请求的环归一化（设置页草稿 → 可直接合成的环；不读 store 配置、
+ *  不计档闸门、不写缓存）。非对象 / 缺 ring 显式返回 null 让 API 层报 400。 */
+export function normalizeTtsPreviewRing(body: unknown): TtsRingConfig | null {
+  if (!body || typeof body !== 'object') return null
+  const payload = body as Record<string, unknown>
+  const source = payload.ring
+  if (!source || typeof source !== 'object') return null
+  const ring = source as Record<string, unknown>
+  return {
+    id: String(ring.id ?? 'openai-speech').trim() || 'openai-speech',
+    channelId: String(ring.channelId ?? '').trim(),
+    baseUrl: String(ring.baseUrl ?? '').trim(),
+    apiKey: String(ring.apiKey ?? '').trim(),
+    apiKeyEnv: String(ring.apiKeyEnv ?? '').trim(),
+    model: String(ring.model ?? '').trim(),
+    voice: String(payload.voice ?? ring.voice ?? '').trim(),
+    speed: Number(ring.speed) || 1,
+    pitch: Number(ring.pitch) || 0,
+  }
+}
+
+/** D144：探测 OpenAI 兼容供应商自己的音色目录（兼容站常带克隆音色库）。
+ *  形状宽容：数组 / `{data:[...]}` / `{voices:[...]}`，字段 id / voice / voice_id /
+ *  voiceId / localName / name / displayName 全兜住。探测是可选增强——没有端点就
+ *  返回 null 走静态名单，不把「没实现列目录」当错误（红线 7 只报主流程失败）。 */
+async function fetchRemoteTtsVoices(
+  baseUrl: string,
+  key: string,
+  fetchImpl: TtsFetchLike,
+): Promise<TtsVoiceEntry[] | null> {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  if (!base) return null
+  for (const suffix of ['/audio/voices', '/voices']) {
+    try {
+      const res = await fetchImpl(`${base}${suffix}`, {
+        method: 'GET',
+        headers: { authorization: `Bearer ${key}` },
+        signal: AbortSignal.timeout(3000),
+      })
+      if (!res.ok) continue
+      const payload = JSON.parse(await res.text()) as unknown
+      const list = Array.isArray(payload) ? payload
+        : payload && typeof payload === 'object'
+          ? ((payload as Record<string, unknown>).data ?? (payload as Record<string, unknown>).voices)
+          : null
+      if (!Array.isArray(list)) continue
+      const voices = list.map((raw) => {
+        const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+        const id = String(v.id ?? v.voice ?? v.voice_id ?? v.voiceId ?? v.localName ?? v.name ?? '').trim()
+        const name = String(v.name ?? v.displayName ?? v.display_name ?? v.localName ?? id).trim()
+        return id ? { id, name } : null
+      }).filter((v): v is TtsVoiceEntry => v !== null)
+      if (voices.length) return voices
+    } catch {
+      /* 探测失败：换下一个路径，最终回退静态名单 */
+    }
+  }
+  return null
+}
+
+/** D152/D156：BreezeBlue 音色目录（`GET {base}/voices`，头 xi-api-key）。
+ *  官方响应 `{voices:[{voice_id,name,language_code,...}],has_more,...}`；
+ *  只取第一页 100 条（够 UI 下拉），分页/失败不阻塞主流程（红线 7）。
+ *  D156：真机偶发目录拉取失败——官方接口偶有慢响应/瞬时 5xx，3s 超时太紧。
+ *  放宽到 8s，并对超时/网络错/5xx 重试一次；4xx（鉴权/路径错）不重试。 */
+async function fetchBreezeVoices(
+  baseUrl: string,
+  key: string,
+  fetchImpl: TtsFetchLike,
+): Promise<TtsVoiceEntry[] | null> {
+  const base = baseUrl.trim().replace(/\/+$/, '')
+  if (!base) return null
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetchImpl(`${base}/voices?page_size=100`, {
+        method: 'GET',
+        headers: { 'xi-api-key': key },
+        signal: AbortSignal.timeout(8_000),
+      })
+      if (!res.ok) {
+        // 4xx 是配置/鉴权问题，重试也不会变好，直接降级。
+        if (res.status >= 400 && res.status < 500) return null
+        throw new Error(`HTTP ${res.status}`)
+      }
+      const payload = JSON.parse(await res.text()) as unknown
+      const list = payload && typeof payload === 'object'
+        ? (payload as Record<string, unknown>).voices
+        : null
+      if (!Array.isArray(list)) return null
+      const voices = list.map((raw) => {
+        const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+        const id = String(v.voice_id ?? v.id ?? '').trim()
+        const name = String(v.name ?? id).trim()
+        return id ? { id, name } : null
+      }).filter((v): v is TtsVoiceEntry => v !== null)
+      return voices.length ? voices : null
+    } catch {
+      // 超时 / 网络抖动 / 5xx：再试一次；两次都失败交给上层降级。
+    }
+  }
+  return null
+}
+
+/** 音色去重合并（远程在前，静态兜底在后）。 */
+function mergeTtsVoices(...groups: Array<readonly TtsVoiceEntry[]>): TtsVoiceEntry[] {
+  const out: TtsVoiceEntry[] = []
+  const seen = new Set<string>()
+  for (const group of groups) {
+    for (const voice of group) {
+      if (!voice.id || seen.has(voice.id)) continue
+      seen.add(voice.id)
+      out.push(voice)
+    }
+  }
+  return out
+}
+
+/** D130/D144/D145/D152：音色目录。edge 环实时拉微软目录；BreezeBlue 拉账号音色库
+ *  （/v1/voices + xi-api-key）；OpenAI 兼容环先探测供应商目录；MiMo 直接给官方 9 个
+ *  预置音色——官方文档确认没有列目录端点，克隆音色走样本 base64，不再打无效探测请求。
+ *  失败回退当前配置/内置名单，不阻塞主流程（红线 7）。 */
 export async function ttsVoicesForRing(
   ring: TtsRingConfig,
   deps: {
     edgeVoices?: () => Promise<Array<Record<string, unknown>>>
+    fetchVoices?: TtsFetchLike
   } = {},
-): Promise<{ voices: TtsVoiceEntry[]; source: 'edge' | 'openai-static' | 'fallback'; error?: string }> {
+): Promise<{ voices: TtsVoiceEntry[]; source: 'edge' | 'breeze' | 'openai-static' | 'mimo-static' | 'remote' | 'fallback'; error?: string }> {
   if (ring.id === 'edge-tts') {
     try {
       const raw = await (deps.edgeVoices ?? (async () => {
@@ -160,10 +316,28 @@ export async function ttsVoicesForRing(
       }
     }
   }
-  return {
-    voices: OPENAI_SPEECH_VOICES.map((id) => ({ id, name: id })),
-    source: 'openai-static',
+  const base = String(ring.baseUrl || '').trim()
+  // D152：BreezeBlue 有官方音色目录，且音色 ID（voc_xxx）不在 OpenAI 内置名单里。
+  if (String(ring.id || '').trim() === 'breeze-tts') {
+    // D156：不再伪造「当前音色 = {id,name:id}」的目录项——那会让已被 × 移除的自定义
+    // voice_id 在目录失败时冒充正常音色（且只显示 ID）。当前选中值由客户端单独兜底展示。
+    const key = ringApiKey(ring as never)
+    if (!key) {
+      return { voices: [], source: 'fallback', error: 'BreezeBlue 音色目录需要 API Key：填好明文 Key 后会自动拉取账号音色库（含克隆音色）' }
+    }
+    const remote = await fetchBreezeVoices(base, key, deps.fetchVoices ?? (globalThis.fetch as unknown as TtsFetchLike))
+    if (remote?.length) return { voices: remote, source: 'breeze' }
+    return { voices: [], source: 'fallback', error: 'BreezeBlue 音色目录读取失败（GET /v1/voices），可在音色下拉底部「＋ 添加音色」手填 voice_id' }
   }
+  if (isMimoRing(ring)) {
+    return { voices: [...MIMO_TTS_VOICES], source: 'mimo-static' }
+  }
+  const key = ringApiKey(ring as never)
+  const remote = key ? await fetchRemoteTtsVoices(base, key, deps.fetchVoices ?? (globalThis.fetch as unknown as TtsFetchLike)) : null
+  if (remote?.length) {
+    return { voices: mergeTtsVoices(remote, OPENAI_SPEECH_VOICES.map((id) => ({ id, name: id }))), source: 'remote' }
+  }
+  return { voices: OPENAI_SPEECH_VOICES.map((id) => ({ id, name: id })), source: 'openai-static' }
 }
 
 /** 缓存键：只放影响音频内容的东西（地址进键：换服务器后不该命中旧音频）。 */
@@ -297,14 +471,149 @@ export async function synthesizeEdgeRing(
   const speed = cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))
   const pitch = ttsPitchSsml(req.pitch ?? ring.pitch ?? 0)
   const bytes = await synth(voice, text, speed, pitch)
-  if (!bytes || bytes.byteLength === 0) throw new Error('Edge TTS 未返回音频（空文件）')
-  return bytes
+  return ensurePlayableAudio(bytes, 'Edge TTS')
 }
 
 /** 单环执行依赖（测试注入；生产全走默认实现）。 */
 export interface RingDeps {
   fetch?: TtsFetchLike
   edge?: EdgeSynthLike
+}
+
+/** D145：是否 MiMo TTS 环。显式协议优先；存量环按地址/模型识别自动改道。 */
+export function isMimoRing(ring: Pick<TtsRingConfig, 'id' | 'baseUrl' | 'model'>): boolean {
+  if (String(ring.id || '').trim() === 'mimo-chat') return true
+  return /xiaomimimo\.com/i.test(String(ring.baseUrl || '')) || /mimo/i.test(String(ring.model || ''))
+}
+
+/**
+ * MiMo voiceclone 的 audio.voice 必须是 **data URL**（官方无云端音色 ID）。
+ * 2026-12-06 真机实证：传裸 base64 会被 400 `audio.voice must be a data URL for voice clone model`
+ * 拒绝（文档只写「base64 编码」，没写必须带 data URL 前缀）。
+ * 存量配置里可能是裸 base64 → 按文件头嗅探 mp3/wav 并补前缀，避免老配置失效。
+ */
+function mimoSampleDataUrl(value: string): string {
+  const text = value.trim()
+  const withPrefix = /^data:audio\/([a-z0-9.+-]+);base64,(.+)$/is.exec(text)
+  const raw = withPrefix ? withPrefix[2]! : text
+  if (!raw || raw.length < 128 || !/^[A-Za-z0-9+/]+={0,2}$/.test(raw)) return ''
+  let mime = withPrefix ? `audio/${withPrefix[1]!.toLowerCase()}` : ''
+  if (!withPrefix) {
+    const bytes = Buffer.from(raw, 'base64')
+    const isWav = bytes.length >= 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WAVE'
+    mime = isWav ? 'audio/wav' : 'audio/mpeg'
+  } else if (mime === 'audio/x-wav' || mime === 'audio/wave') {
+    mime = 'audio/wav'
+  } else if (mime !== 'audio/wav' && mime !== 'audio/mpeg' && mime !== 'audio/mp3') {
+    mime = 'audio/mpeg'
+  }
+  if (mime === 'audio/mp3') mime = 'audio/mpeg'
+  return `data:${mime};base64,${raw}`
+}
+
+/** D153：MiMo 官方没有数字 speed 参数，语速只能走「自然语言控制」（user 消息）
+ *  或音频标签。这里按官方示例的措辞做近似映射；1.0 附近不加指令，避免干扰默认表现。 */
+function mimoSpeedInstruction(speed: number): string {
+  if (speed >= 0.95 && speed <= 1.05) return ''
+  if (speed <= 0.7) return '请用很慢的语速朗读，节奏明显放慢。'
+  if (speed < 0.9) return '请用偏慢的语速朗读，节奏舒缓。'
+  if (speed < 1.3) return '请用稍快的语速朗读，节奏轻快。'
+  return '请用很快的语速朗读，节奏明显加快。'
+}
+
+/** D145：MiMo 原生 TTS（/chat/completions + choices[].message.audio.data）。 */
+async function synthesizeMiMoRing(
+  ring: TtsRingConfig,
+  req: TtsRequest,
+  key: string,
+  fetchImpl: TtsFetchLike,
+): Promise<Uint8Array> {
+  const base = String(ring.baseUrl || '').trim().replace(/\/+$/, '')
+  const model = String(ring.model || '').trim() || 'mimo-v2.5-tts'
+  const voice = String(req.voice || ring.voice || '').trim()
+  const speed = cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))
+  const messages: Array<{ role: string; content: string }> = [{ role: 'assistant', content: cleanTtsText(req.text) }]
+  const audio: Record<string, unknown> = { format: 'mp3' }
+  if (/voicedesign/i.test(model)) {
+    // voicedesign：user 消息描述音色（audio.voice 不支持该模型）；用配置里的音色栏当描述。
+    messages.unshift({ role: 'user', content: voice || '温柔亲切的年轻女性声音，语速适中，清晰自然。' })
+  } else if (/voiceclone/i.test(model)) {
+    const sample = mimoSampleDataUrl(voice)
+    if (!sample) throw new Error('MiMo 音色克隆（mimo-v2.5-tts-voiceclone）要求 audio.voice 传 mp3/wav 样本的 data URL（data:audio/mp3;base64,…）——请用配置页「导入样本」，不是音色 ID')
+    audio.voice = sample
+  } else {
+    audio.voice = voice || 'mimo_default'
+  }
+  // D153：语速走官方自然语言控制——有音色描述就并进去，否则补一条 user 指令。
+  // assistant 消息始终是合成文本，绝不把指令混进去（官方明确目标文本只能放 assistant）。
+  const speedInstruction = mimoSpeedInstruction(speed)
+  if (speedInstruction) {
+    const design = messages.find((m) => m.role === 'user')
+    if (design) design.content = `${design.content} ${speedInstruction}`.trim()
+    else messages.unshift({ role: 'user', content: speedInstruction })
+  }
+  const body = { model, messages, audio }
+  const res = await fetchImpl(`${base}/chat/completions`, {
+    method: 'POST',
+    // 官方文档两种鉴权都支持；两个头都带，兼容只认其中一种的网关。
+    headers: { 'api-key': key, authorization: `Bearer ${key}`, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`MiMo HTTP ${res.status}${detail ? `：${detail.slice(0, 300)}` : ''}`)
+  }
+  const raw = await res.text().catch(() => '')
+  let payload: Record<string, unknown> = {}
+  try { payload = JSON.parse(raw) as Record<string, unknown> } catch { /* 下方统一显式报错 */ }
+  const choices = Array.isArray(payload?.choices) ? payload.choices as Array<Record<string, unknown>> : []
+  const message = (choices[0]?.message ?? {}) as Record<string, unknown>
+  const data = (message.audio ?? {}) as Record<string, unknown>
+  if (typeof data.data !== 'string' || !data.data.trim()) {
+    const reason = choices[0] && typeof choices[0].finish_reason === 'string' ? `；finish_reason=${choices[0].finish_reason}` : ''
+    throw new Error(`MiMo 未返回音频（choices[0].message.audio.data 为空${reason}）`)
+  }
+  // D157：少数网关会把 audio.data 包成 data:audio/mp3;base64,…，先剥前缀再解码。
+  const rawAudio = data.data.trim()
+  const base64 = rawAudio.startsWith('data:') ? rawAudio.slice(rawAudio.indexOf(',') + 1) : rawAudio
+  if (!base64) throw new Error('MiMo 返回音频解码后为空（base64 无效）')
+  const bytes = Buffer.from(base64, 'base64')
+  if (bytes.byteLength === 0) throw new Error('MiMo 返回音频解码后为空（base64 无效）')
+  return ensurePlayableAudio(new Uint8Array(bytes), 'MiMo')
+}
+
+/** D152：BreezeBlue 原生 TTS（ElevenLabs 风格：/text-to-speech/{voice_id}）。 */
+async function synthesizeBreezeRing(
+  ring: TtsRingConfig,
+  req: TtsRequest,
+  key: string,
+  fetchImpl: TtsFetchLike,
+): Promise<Uint8Array> {
+  const base = String(ring.baseUrl || '').trim().replace(/\/+$/, '')
+  const voice = String(req.voice || ring.voice || '').trim()
+  if (!voice) throw new Error('BreezeBlue 需要音色 ID（voice_id，形如 voc_xxx）——从音色目录选，或在音色下拉底部手填')
+  // 官方默认 output_format=mp3 / delivery=sync；缓存统一按 mp3 落盘，这里显式固定。
+  const url = `${base}/text-to-speech/${encodeURIComponent(voice)}?output_format=mp3&delivery=sync`
+  const body: Record<string, unknown> = { text: cleanTtsText(req.text) }
+  const model = String(ring.model || '').trim()
+  if (model) body.model_id = model
+  // D153：官方 voice_settings.speed 是 HTTP-only、范围 0.5–2.0，正好等于插件语速口径。
+  // 1.0 是官方默认，省略不传，减少无意义字段。
+  const speed = cleanTtsSpeed(req.speed, cleanTtsSpeed(ring.speed, 1))
+  if (speed !== 1) body.voice_settings = { speed }
+  const res = await fetchImpl(url, {
+    method: 'POST',
+    headers: { 'xi-api-key': key, 'content-type': 'application/json' },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(TTS_TIMEOUT_MS),
+  })
+  if (!res.ok) {
+    const detail = await res.text().catch(() => '')
+    throw new Error(`BreezeBlue HTTP ${res.status}${detail ? `：${detail.slice(0, 300)}` : ''}`)
+  }
+  const bytes = new Uint8Array(await res.arrayBuffer())
+  return ensurePlayableAudio(bytes, 'BreezeBlue')
 }
 
 /** 一个环：发请求 → 音频字节。失败抛错（调用方按链降级）。 */
@@ -323,6 +632,11 @@ export async function synthesizeRing(
   if (!base) throw new Error('未配置 API 地址')
   const key = ringApiKey(ring as never)
   if (!key) throw new Error(`缺少凭据（${ring.apiKeyEnv || 'apiKey'}）`)
+  // D152：显式协议优先——BreezeBlue 是 /text-to-speech/{voice_id}，不能被下面的
+  // 模型名嗅探误改道（例如模型名里带 mimo 字样）。
+  if (String(ring.id || '').trim() === 'breeze-tts') return synthesizeBreezeRing(ring, req, key, fetchImpl)
+  // D145：MiMo 原生协议只吃 /chat/completions；旧配置（id=openai-speech 但地址/模型是 MiMo）也改道。
+  if (isMimoRing(ring)) return synthesizeMiMoRing(ring, req, key, fetchImpl)
   const body = {
     model: String(ring.model || '').trim(),
     input: text,
@@ -341,8 +655,7 @@ export async function synthesizeRing(
     throw new Error(`HTTP ${res.status}${detail ? `：${detail.slice(0, 300)}` : ''}`)
   }
   const bytes = new Uint8Array(await res.arrayBuffer())
-  if (bytes.byteLength === 0) throw new Error('服务端未返回音频（空文件）')
-  return bytes
+  return ensurePlayableAudio(bytes, 'TTS 服务')
 }
 
 /** 供应商链：链首失败顺延下一环；全链失败给出逐环原因（红线 7）。 */
@@ -487,8 +800,8 @@ export const Config = z.object({
         name: z.string().default('').description('供应商名字（界面下拉显示；空 = 用协议/序号）'),
         channelId: z.string().default('').description('渠道 id（档级 TTS 绑定引用；多环时建议显式命名，如 mimo-main）'),
         baseUrl: z.string().default('').description('API 地址（Base URL，不含 /audio/speech）'),
-        apiKey: z.string().default('').description('凭据（明文存插件配置；也可改用凭据名）'),
-        apiKeyEnv: z.string().default('').description('凭据名（DSH 凭据文件 / 环境变量）'),
+        apiKey: z.string().default('').description('API Key（明文存插件配置；Edge 环不需要）'),
+        apiKeyEnv: z.string().default('').description('凭据名（兼容字段，界面已不提供；明文 Key 为空时兜底读环境变量 / .credentials.yaml）'),
         model: z.string().default('tts-1').description('模型 id'),
         voice: z.string().default('alloy').description('默认音色 id（档级绑定可覆盖）'),
         speed: z.number().default(1).description('语速倍率（0.5–2.0）'),

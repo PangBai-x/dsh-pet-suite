@@ -14,7 +14,7 @@ import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
 import { seededStore } from './fixtures.mjs'
 import { SessionMap } from '../package/dist/sessionmap.js'
-import { sessionMapKey } from '../package/dist/model.js'
+import { sessionMapKey, modelForPrompt } from '../package/dist/model.js'
 
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 const CHAIN = { provider: 'milionseek', model: 'deepseek-v4.1-flash-free' }
@@ -182,6 +182,36 @@ test('普通聊天入口不受视觉模型影响（仍走档绑定）', async (t
   assert.deepEqual(controller.selects.at(-1), {
     sessionId: 'session-new-1', provider: 'chat-provider', model: 'chat-1',
   })
+})
+
+test('D151：pet-files 纳入视觉入口，首轮也落视觉模型', async (t) => {
+  const { store, controller, map, cleanup } = setup({ visionModel: VISION })
+  t.after(cleanup)
+  store.mutate((d) => {
+    d.slots.default = { ...d.slots.default, chatModel: { provider: 'chat-provider', model: 'chat-1' } }
+  })
+  await map.resolve('pet-files')
+  assert.deepEqual(controller.selects.at(-1), { sessionId: 'session-new-1', ...VISION })
+})
+
+/* ---------------------------------------------------------------- D151 mix 入口按图切模型 */
+
+test('D151：混合入口带图 → 视觉模型，纯文本 → 档绑定/链首，视觉入口不逐条切', () => {
+  const chat = { provider: 'chat-provider', model: 'chat-1' }
+  const base = { visionModel: VISION, slotChatModel: chat, chainDefault: CHAIN }
+  // QQ / pet-ai 这类混合入口：带图走视觉，纯文本走档绑定。
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'pet-ai', hasImages: true }), VISION)
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'qq-private', hasImages: true }), VISION)
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'qq-group:42', hasImages: true }), VISION)
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'pet-ai', hasImages: false }), chat)
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'qq-private', hasImages: false }), chat)
+  // 档没绑模型 → 链首兜底。
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'pet-ai', hasImages: false, slotChatModel: undefined }), CHAIN)
+  // 视觉入口由 SessionMap/agentbind 固化，返回 undefined = 不逐条切。
+  assert.equal(modelForPrompt({ ...base, entry: 'pet-shot', hasImages: true }), undefined)
+  assert.equal(modelForPrompt({ ...base, entry: 'pet-files', hasImages: true }), undefined)
+  // 没配视觉模型时带图也回退聊天模型（红线 7：显式降级，不报错）。
+  assert.deepEqual(modelForPrompt({ ...base, entry: 'qq-private', hasImages: true, visionModel: undefined }), chat)
 })
 test('D120：映射落盘后立即通知绑定（onMapped）——新建 (id, true)、已存在 (id, false)；通知时映射已可查', async (t) => {
   const calls = []

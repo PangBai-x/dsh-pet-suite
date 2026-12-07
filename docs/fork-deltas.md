@@ -2464,3 +2464,321 @@ provider（`openai-main` → `https://api.deepseek.com`），而 whale.8/D45 已
 - **注释口径（36 处 / 16 文件，零行为变化）**：D52 灵动岛全删、D51 余额删除、D27 音乐摘除后，仍把三者当现状的注释 / docstring 逐处改写——`frameseq_clip`（QPixmap 消费者只余托盘 / legacy 窗口）、`library`（非绑定调用消费者）、`overlay_shell`（裁剪语义、点击分支去掉余额、显隐对称去掉音乐轮询）、`platform_win`（无焦点窗口改举桌宠浮层 / 气泡）、`quick_chat`（title_label 现无调用方）、`settings_standalone` / `__main__` / `screen_capture.host`（不载 / 不藏名单去岛）、`screen_capture.actions` + `result_panel`（落点改「短→气泡、长→选区下方面板」，岛 / 气泡两跳的说法全部退役）、`screen_capture.overlay` 64px（值不变，理由改「原岛留白，D52 后保留避免 chip 贴顶边」，配套测试注释同步）、`settings_search`（示例行改现存行）、`settings_slot_config`（键清单去岛）、`weather/settings`（去「点击显示余额」类比）、`modern_settings_dialog`（默认页签「显示与音乐」→「显示」）。剩余全仓 16 处「灵动岛」均为显式退役注记（D52 / 已删 / 不再有），非现状描述。
 - **卫生**：系统 `%LOCALAPPDATA%\Temp\pytest-of-<用户名>` 堆积 1.06GB / 219,866 文件 / 106,146 目录联接，先证明 0 个联接指向根目录之外，再用 lstat 走链（只 unlink 联接、不下钻）删除，零失败；工作区 `.tmp-full-30627` / `.tmp-d83` 与 vendor 临时日志一并清掉。
 - **验证**：`ruff check .` 干净；相关模块定向 pytest **229 passed**（识屏 overlay / result_panel / actions / host + 帧路径 + frameseq + overlay_window）；插件 `tsc --noEmit` / `node --check client/voice.mjs` 净、`node --test` **506/506**；vendor 全量 **7047 passed, 15 skipped, 20 warnings in 782.54s (0:13:02)**（收集 7062，未加环境变量前缀）。无决策面变化，设计稿不新增行；SETTINGS-CHANGE-GATES 不需条目。
+
+---
+
+**D136（2026-12-06，插件侧）：会话标题去掉「鲸鱼娘｜」前缀**。用户口径：「对话名称不要前面的鲸鱼娘｜」。
+
+- **生成**：`sessionmap.ts` 的 `sessionTitleFor()` 直接返回 `entryLabel(entry)`——新会话在 DSH 里的标题从「鲸鱼娘｜桌宠·对话」变成「桌宠·对话」，QQ / 直播同理；`titleSession()` 走同一函数。
+- **蒸馏**：`distill.ts` 隐藏会话新建标题改「记忆蒸馏」；存量会话在 `ensureSession()` 命中存活时按新增的 `DistillState.titleMigrated` 标记补一次 rename（失败不阻塞、下次再试），不重复打宿主调用。
+- **兼容迁移**：`resolve()` 的旧标题集合扩到三代——`鲸鱼娘｜档名｜功能名`、`鲸鱼娘｜档id｜功能名`、`鲸鱼娘｜功能名`；只迁移这些自家规范标题，用户手改的名字原样保留（红线 7）。空标题仍回退规范名。
+- **验证**：`tsc --noEmit` 净、`node --check` 通过、插件全量 **508/508**（`session-title.test.mjs` 改规范名并新增前缀迁移/手改保留用例，`distill.test.mjs` 新增存量标题迁移与「只 rename 一次」断言）。设置面无新增持久键，SETTINGS-CHANGE-GATES 不需条目。未重启 DSH Web。
+- **存量生效方式**：普通会话在对应入口下次 resolve 时自动改名；蒸馏会话在下一次蒸馏运行时改名。未使用的会话不会主动扫描重写，避免动到用户自定义标题。
+
+---
+
+**D137（2026-12-06，插件侧）：新建档后各功能区的档候选即时同步**。用户口径：「新建档后在其他地方绑定档时找不到该档，必须关闭设置窗口重新打开才有」。
+
+- **根因**：页面里有两份 `/pet/v1/admin/overview` 快照。「档与入口」的 `SlotsEditor`、卡库 `CardsEditor` 各自用 `reloadTick` 拉取并在保存后刷新；顶层 `PetSuiteSettings` 的 `overview` 只在挂载与配置 `revision` 变化时重拉。桌宠连接 / QQ / 直播的 `EntryBindingSection` 读的是顶层那份，建档不触发它刷新，只有重开设置窗口重新挂载才拿到新档。
+- **修复**：`SlotsEditor({ configSnapshot, reloadOverview })`、`CardsEditor({ reloadOverview })` 显式接收顶层刷新回调，两处 `reload()` 在自增 `reloadTick` 的同时调用 `reloadOverview?.()`；顶层调用处传入。建档、改档、删档、建卡、改卡的保存/确认路径都走同一 `reload()`，因此三个功能区的档下拉即时同步，绑定变更路径原本就会刷新顶层总览，无需改动。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 通过、插件全量 **509/509**（`client-ui.test.mjs` 新增 D137 广播链路断言，并更新两处旧调用断言）。设置面无新增持久键，SETTINGS-CHANGE-GATES 不需条目。改了 `voice.mjs`，需重启 DSH Web。
+
+
+---
+
+**D138（2026-12-06，插件侧）：必备配置新增「主人称呼」**。用户口径：「加一个主人称呼，放在必备配置中」。
+
+- **配置**：`config.ts` 新增 volatile 键 `ownerTitle`（`z.string().default('主人')`），`normalizeConfig` 对空白/非字符串回退「主人」、超长截到 32 字，防一段话灌进 prompt；`CoreFieldsInner` 草稿默认读配置，保存走 `set ['ownerTitle']`，热更新下一轮生效。
+- **注入**：`agentbind.ts` 在 persona 的【当前人格】段之后加【称呼】段——「称呼用户为「X」。群聊/直播里带 [ID] 标签的是别人，不要这样称呼他们」。text() 每轮现读 `deps.ownerTitle()`（core 装配为 `cfgRef().ownerTitle`），改配置无需重建会话。
+- **边界**：只在主人入口（桌宠 `pet-*` / `qq-private` / `live:*:p1`）和 QQ 群会话注入；`dm:*`（别人的私聊）、`live:*:p0`（礼物事件）、`live:*:p2`（观众弹幕）不注入，避免把别人叫成主人。称呼只影响口吻，D116 的 `speakerRoleOf` / `classifyTrust` / 记忆归属规则一律不动。
+- **验证**：TDD 先红后绿（3 条 focused test 先失败）；`tsc --noEmit` 净、`node --check client/voice.mjs` 通过、插件全量 **512/512**（`config.test.mjs` 默认值/清洗/截断；`agentbind.test.mjs` 现读热更新、老调用回退、dm 与观众窗不注入、群会话注入；`client-ui.test.mjs` 输入框与保存路径）。新增的是 DSH 插件 core config 键，不属于桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。改了插件 dist/voice.mjs，需重启 DSH Web。
+
+---
+
+**D139（2026-12-06，插件侧）：官方 Bot 接全量群消息（只记不回）+ 主动发消息接口**。用户口径「官方bot机器人里可以设置允许主动发消息，可以获取群内全部消息」→ 澄清后裁定「全量群消息只记不回、主动消息先加接口」。
+
+- **平台事实核实**：官方文档 `event-emit.html`（2026-09 版）的 `GROUP_AND_C2C_EVENT (1<<25)` 事件清单**没有**全量群消息事件（只有 `GROUP_AT_MESSAGE_CREATE`），但用户后台有该开关——判为平台新能力、文档未同步。按社区通用名 `GROUP_MESSAGE_CREATE` 做默认，**事件名可配**（`official.groupEventName`，真机抓到不同 t 字段改配置即可，无需改代码重编译）；与 @ 消息同走 `1<<25` 连接，intents 不变。主动消息 = 不带 msg_id（v2 文档确认有独立配额），2025-04 腾讯曾公告收敛主动推送、2026 年部分场景恢复，故只暴露接口不绑触发。
+- **传输层（`qq-official.ts`）**：`parseOfficialDispatch` 加第三参 `groupMessageEvent`（默认 `GROUP_MESSAGE_CREATE`、空串 = 关闭），全量事件归一为 `ParsedQqMessage.observeOnly=true`（`qq-gate.ts` 加该可选字段）；`atMe` 按正文是否真含 `<@…>` 判定（仅供日志参考），`text` 剥 @ 段。新增 `sendProactivePrivateText`/`sendProactiveGroupText`——不带 msg_id，seq 走固定 key `proactive` 递增（防连续主动发被 40054005 去重）；401 强刷重试沿用被动路径。额度/业务错误由 `postJson` 按 body code 显式抛（红线 7）。
+- **只记不回（`qq.ts`）**：`handleMessage` 在 trust/entry 算出后、命令解析前分流 `observeOnly` → `recordObserved()`：写档内日志 `role:'event'`（`speakerLabel` 即 `昵称[openid:…]` 在 `<untrusted>` 包裹外，与 D116 群消息口径一致），合成 sessionId `qq-observe:<entry>:<runId>` + 进程内递增 seq（与 live.ts 直播事件 sink 同口径，重启换新 runId 避免撞车）；不进 LLM、不占 D23 闸门/幂等、不回复、不触发命令。未绑档不写（D22）；`core.conversations` 缺失或写失败显式留痕不阻塞（红线 7）。
+- **配置与 UI**：`Config.official` 加 `groupMessages`（默认 false）/ `groupEventName`（空 = 默认名），两者并入 `officialKey` —— 开关变更即重建官方传输（事件名是构造注入）；`voice.mjs` 官方 Bot 页加勾选框（仅在开启时显事件名输入）、保存写回两个字段、描述改为「默认只收 @，可开通全量只记日志」。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **517/517**（`qq-official.test.mjs` +3：全量事件归一/atMe 判定/事件名可配、主动发送无 msg_id + seq 递增、额度错误显式报；`qq.test.mjs` +2：全量消息只记日志 event 行 + 不进 LLM 不回复、seq 去重 + 未绑档不写 + 关开关不解析）。测试 harness 注入 `conversations` mock 与群入口绑定，零真网。新增字段属 QQ row 配置（非桌宠设置注册表），SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验证项：后台开关的实际事件名 / 权限开通后的首条全量消息落盘 / 主动消息配额数值。
+
+---
+
+**D140（2026-12-06，插件侧）：全量群消息开关提升到通用配置（OneBot 与官方 Bot 共用）**。用户口径「获取全部消息不应该放到通用配置里吗，开的话官方bot和onebot都开启获取全部消息，如是关闭的，就只获取@他的」。
+
+- **配置归属**：`qq.ts` 顶层 `Config` 新增 `groupMessages`（默认 false，D139 的 `official.groupMessages` 停用——schema/接口保留声明只为存量 patch 通过校验）。`normalizeQqConfig` 顶层显式值优先（显式 false 能关掉旧 true），只有顶层完全没写才回退旧 `official.groupMessages`，保证存量配置升级不丢行为。`officialKey`/`syncOfficial` 改读顶层开关，开关变化仍重建官方传输。
+- **OneBot 半边**：`handleFrame` 解析出 OneBot 消息后，若顶层开关开启且是非 @ 群消息（`!msg.atMe`），直接标 `observeOnly=true`，与官方 `GROUP_MESSAGE_CREATE` 走同一条 `recordObserved` 通道——写档内日志 `role:'event'`、身份标签在 `<untrusted>` 外、不进 LLM/闸门/幂等/回复。关闭时不做标记，由 `gate.requireAt` 丢弃非 @。`gate.requireAt=false` 是显式「无需 @ 也回」，观察窗让位给正常管线（官方侧同理）。
+- **UI**：`voice.mjs`「QQ · 通用配置」页加勾选框 + 口径说明（开 = 两边全量只记日志；关 = 只处理 @；官方需后台开通权限）；官方 Bot 页移除独立开关，事件名输入框改由通用开关控制显示并注明「仅官方传输」；normalize/保存 ops 顶层写 `groupMessages`，同时把旧 `official.groupMessages` 写回 false 完成迁移。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **522/522**（`qq.test.mjs` +5：归一化回退/显式优先、OneBot 只记不回与 @ 正常管线、关闭不记、requireAt=false 让位；`client-ui.test.mjs` +1：通用页开关/保存 ops/官方页不再有独立开关；另修一处旧文案断言）。新增字段属 QQ row 配置（非桌宠设置注册表），SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。
+
+---
+
+**D141（2026-12-06，插件侧）：称呼留空 = 交给角色卡；人设卡风格/字数与档设定的冲突裁定**。用户口径「1、主人称呼可以为空，只由人设卡来判断；2、如果人设卡设定了说话风格和字数，与档里设定的会不会有冲突」。
+
+- **称呼空语义**：`config.ts` 的 `ownerTitle` 默认由「主人」改空串，normalize 空白/非字符串不再回退；`voice.mjs` 必备配置草稿 `value.ownerTitle || ''`、保存 ops 去掉 `|| '主人'`、label/placeholder 写明「留空 = 不注入，由角色卡判断」；`agentbind.personaTextFor` 改为 `titleEntry && configuredTitle` 才生成【称呼】段，老调用缺回调（无 `ownerTitle()`）也走空语义而非默认称呼。
+- **冲突裁定**：① 称呼是可选覆盖——非空时【称呼】段内明说「优先于角色卡里关于称呼的泛化写法」，留空时整段不注入，称呼完全由角色卡的 `personaPrompt` / `style` 判断，两处不会并存打架；② 档字数（`slot.replyCharLimit`）是本档所有入口的唯一硬上限，system 段规则写明「高于角色卡里写的字数或风格偏好」，QQ 发送侧还有截断兜底（`resolveReplyLimit` 同源），人设卡里的字数只是 persona 软措辞压不过它；档未设字数时才由角色卡决定长短。档卡字数 UI 说明同步。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **522/522**（`config.test.mjs` 改默认空/空白空、`agentbind.test.mjs` 优先级文案与空值不注入、`client-ui.test.mjs` 称呼保存与档字数文案）。属 DSH 插件 core config + persona 提示词，非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。
+
+---
+
+**D142（2026-12-06，插件侧）：官方 Bot 接语音收发——耳朵用平台 ASR，嘴巴用咱们 TTS**。用户实测「QQ 发语音消息没反应，他的回复也不是语音」，澄清后裁定「听懂走官方语音识别、说出用咱们 TTS」。
+
+- **平台事实核实（翻 D70 旧裁定）**：官方 v2 文档 `C2C_MESSAGE_CREATE` 事件体现已列 `attachments[]`，`MessageAttachment` 含 `content_type='voice'` / `asr_refer_text`（平台 ASR 参考结果）/ `voice_wav_url`（平台转好 WAV）/ `url`（原始附件）；发送侧 `msg_type=7` 富媒体 = `media.file_info`，先上传 `/v2/users|groups/{openid}/files`（`file_type=3` 语音 silk，二进制直传 ≤5MB 拿 `file_info`，有 ttl）。腾讯 2026-03 官方指南确认语音收发已开放（OpenClaw QQBot 插件实装，1.5.6 用平台 ASR 兜底）。D70 的「v1 文本闭环 / 官方拿不到语音」是过期事实。
+- **接收（`qq-official.ts`）**：`parseOfficialDispatch` 抽出 `voiceFromAttachments`——`asr_refer_text` 优先填 `text`（正文非空 → 上层 `isVoice=false` 直接进生成，不调 STT），`voice_wav_url` 优先于 `url` 填 `voice`（供上层 `transcribeVoice` 的 `http(s)://` 兜底）；`//` 开头的 URL 自动补 `https:`；群 @ / 全量群 / C2C 三事件同口径。dispatch 处对带附件的事件打原始 `attachments` 形状日志（截断 600 字），真机字段不符时据此修正。
+- **发送（`qq-official.ts` + `qq.ts`）**：`OfficialTransport` 新增 `sendPrivateRecord`/`sendGroupRecord`——silk `base64://` 解码 → `/files` 二进制直传 → `file_info` → `/messages` `msg_type=7` + `media.file_info` + 被动 `msg_id` + 递增 `msg_seq`；上传/发送各自 401 强刷 token 重试一次；`postJson` 改返回 payload 供取 `file_info`。`qq.ts` 的 `sendVoiceReply` 按 `msg.source` 分流（官方/OneBot 都用咱们 TTS → mp3 → silk），官方分支不再抛错降级。客户端官方 Bot 卡/页签文案与 README、设计稿 §12.1、表情包任务书同步清掉「不支持语音」旧口径。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **525/525**（`qq-official.test.mjs` +1 附件归一纯函数、`qq.test.mjs` +3 ASR 进 prompt / TTS→files→`msg_type=7` 真 ffmpeg 端到端 / 失败降级补文本；`client-ui.test.mjs` 文案断言同步）。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：附件字段实际形状（日志已打原始值）/ 富媒体权限是否开通 / `file_info` 有效期 / 语音时长与被动回复次数。
+
+**D143（2026-12-06，插件侧）：主人称呼移到档级——每个档可设不同称呼**。用户口径「把主人称呼的设置移到每个档里，各档可以设置不同的主人称呼」。
+
+- **数据层**：`model.ts` 新增 `Slot.ownerTitle?` 与 `normalizeOwnerTitle`（trim + 32 字截断，空 = 未设；写面 / 读面 / 总览共用）；`slots.ts` 的 `SlotInitial` 与 `createSlot` 建档即可设，`setOwnerTitle` 空值删字段 + 审计 `slot.owner-title`；`admin.ts` 新增 `set-owner-title` op（非字符串 400，超长截断）；`api.ts` overview 下发 `ownerTitle`（D115 教训：漏下发则 UI 永远读不到）。
+- **注入层**：`agentbind.personaTextFor` 改从 `resolved.slot.ownerTitle` 每轮现读（切档 / 改档下一轮生效）；删除 `AgentBindDeps.ownerTitle` 与 core 的全局注入；D141 的门控（只给主人面 / 群会话）、留空不注入、优先于角色卡的声明全部保留。`config.ownerTitle` 标 deprecated 仅兼容存量配置读取，不再参与 persona。
+- **UI**：必备配置移除称呼输入框 / 草稿 / 保存 ops；档卡新增「主人称呼（本档专用；空 = 由角色卡决定）」输入框，含 `useEffect` 同步、脏状态、统一保存 `set-owner-title`、新建档一次落盘、折叠摘要显示称呼；说明写明各档独立、只改口吻不改身份。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **528/528**（`agentbind.test.mjs` +2：档级现读 / 各档独立；`slots.test.mjs` +1：落盘 / 清除 / 截断 / 建档即设；`admin-api.test.mjs` +1：op 校验与落盘；`client-ui.test.mjs` 断言迁移）。新增字段属 DSH 插件 core config + 档模型，非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。
+
+**D144（2026-12-06，插件侧）：TTS 音色试听 + 音色目录补齐MiMo/克隆音色**。用户口径「TTS 这些供应商可以试听当前选择音色」「我配置了 mimo 的模型，列表里为什么没有音色库里我自己克隆的音色」。
+
+- **平台事实**：官方 `/audio/speech` 无列目录端点；小米 MiMo TTS 官方走 `chat.completions` + `audio`（预置 9 音色），克隆音色在 API 层传样本 base64、无列目录 API——用户手里的克隆音色来自小米平台音色库、以 ID 标识。项目只吃 OpenAI 兼容协议（D12「逐家自研适配不做」），所以走「探测 + 手填」而不是新增协议。
+- **试听（`api.ts` + `tts.ts` + `voice.mjs`）**：新增 `POST /pet/v1/admin/tts/preview`，`normalizeTtsPreviewRing` 把设置页草稿环（含未保存的密钥/地址/音色）归一后直接 `synthesizeRing`，音频字节回浏览器 `Audio` 播放；不写缓存、不计档闸门；请求体 64KB 上限、文本 200 字上限、缺 ring 400 / 合成失败 502 显式报错（红线 7），凭据不写日志。
+- **音色目录（`tts.ts`）**：`ttsVoicesForRing` 对非 edge 环先探测 `{base}/audio/voices`、`{base}/voices`（3s 超时，形状 `[]`/`{data}`/`{voices}`，字段 `id/voice/voice_id/voiceId/localName/name/displayName` 全兜住）；命中即列出含克隆音色的目录（`source:'remote'`），失败静默回退 OpenAI 内置 6 音色。MiMo 地址或模型名命中 → `MIMO_TTS_VOICES` 9 个预置（`source:'mimo-static'`），前端提示「克隆音色 ID 从平台拿到后填输入框」；下拉与手输框写同一个 `ring.voice`，无新配置字段。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **530/530**（`tts.test.mjs` +1：MiMo 预置 / 远程合并 / 回退 / 试听环归一化；`client-ui.test.mjs` +1：试听按钮 / 手输框 / 播放接线；另修一处旧测试的外网探测）。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：你那家兼容站是否真有 `/audio/voices` 或 `/voices`（有就能自动列出克隆音色；没有就手填 ID）、MiMo 克隆音色 ID 在 `/audio/speech` 兼容面是否被接受。
+
+**D145（2026-12-06，插件侧）：MiMo TTS 改走官方原生协议，试听全失败翻案**。用户口径「mimo 的所有音色试听全都失败，官方文档写的请求协议是 /chat/completions，和咱的不一样啊」并给出官方文档链接。
+
+- **平台事实（D144 假设被推翻）**：小米 MiMo TTS 官方 TTS 只接受 `POST https://api.xiaomimimo.com/v1/chat/completions`（`api-key` 或 Bearer）；文本放 `messages[role=assistant].content`，音色放 `audio.voice`，音频在 `choices[0].message.audio.data`（base64）。预置 9 音色；`mimo-v2.5-tts-voiceclone` 的 `audio.voice` **必须是 mp3/wav 样本 base64，不是音色 ID**；`mimo-v2.5-tts-voicedesign` 不支持 `audio.voice`、用 user 消息放音色描述。没有列目录接口。
+- **协议（`tts.ts`）**：`TTS_PROTOCOLS` 增 `mimo-chat`；`synthesizeRing` 显式协议或 `isMimoRing()`（baseUrl 含 xiaomimimo.com / model 含 mimo → 存量环自动改道）打 `/chat/completions`，解析 base64；非 200 带原文、空 data 带 finish_reason 显式报错（红线 7）。MiMo 音色目录不再打无效探测请求。
+- **界面（`voice.mjs` + `api.ts`）**：协议下拉加 MiMo；克隆音色改「导入样本」（mp3/wav ≤1MB → base64 写 `ring.voice`，voiceclone 模式下输入框只读防误改），清掉「手填克隆音色 ID」误导文案；试听请求体 64KB → 8MB 以容纳样本。试听仍用草稿配置、不落缓存不计闸门。用户后续口径「协议那里不要写小米官方，也写成 OpenAI 兼容，看后面的协议后缀」→ 该环标签改为 `OpenAI 兼容（/chat/completions）`，不出现厂商名。另核实「凭据名」（`apiKeyEnv`）并非空壳：`ringApiKey()` 明文 Key 为空时依次读进程环境变量与 `~/.dsh/.credentials.yaml`（`KEY: value`，DSH_HOME 可覆盖），STT/TTS/QQ token+secret 共用，有测试覆盖——故**不删**，只在 STT/TTS 配置页补一行用法说明（明文 Key 留空才生效、密钥不写进插件配置）。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **533/533**（`tts.test.mjs` +3：请求/响应形状与自动改道、voiceclone 样本校验与 voicedesign user 消息、非 200/空音频报错；`client-ui.test.mjs` 断言换为 MiMo 协议与样本导入）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：官方鉴权头与音频字段形状、样本实际大小与配置保存是否会被宿主拒绝（已限 1MB）。
+
+---
+
+**D146（2026-12-06，插件侧）：配置页移除「凭据名」输入框，统一只填明文 API Key**。用户口径「那我以后只填 apikey 就好了呀，那凭据名不还是没用吗，删了就行啊」——推翻 D145 的「不删、只补说明」裁定。
+
+- **界面**：`client/voice.mjs` 删除 STT 卡、TTS 卡、OneBot token、官方 Bot AppSecret 四处凭据名输入框与说明文案；明文 Key 标签分别改为「API Key（明文；云端供应商必填，本地环不需要）」「API Key（明文；Edge TTS 不需要）」「token（明文）」「AppSecret（明文）」。
+- **兼容边界**：底层 `apiKeyEnv` / `tokenEnv` / `secretEnv` 字段、`ringApiKey()` 解析链（明文 → 环境变量 → `.credentials.yaml`）与保存时的字段透传**全部保留**——存量 patch 里已经填过凭据名的配置继续生效，不因升级丢行为；只是界面不再暴露、新配置不再引导填写。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **533/533**（`client-ui.test.mjs` 四处断言改为「已移除」+ 全局不再出现「凭据名」字样）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。
+
+---
+
+**D147（2026-12-06，插件侧）：STT / TTS 供应商卡字段顺序统一为「API 地址 → 协议 → Key → 模型」**。用户口径「排版也有问题，应该是 api 地址、协议选择、key、模型 id。检查下其他地方是不是也是这样一并改了」。排查结论：本页带这四件套的只有 STT 供应商卡与 TTS 供应商卡；聊天模型的地址 / 协议 / 密钥在 DSH 原生设置页（voice.mjs 只有引导文案），不在本页，无需改。
+
+- **STT 卡**：供应商名后按 地址 → 协议 → Key → 模型 排列；本地 FunASR 环没有地址 / Key / 模型，仍只显示协议 + 识别语言。
+- **TTS 卡**：供应商名后按 地址 → 协议 → Key → 模型 → 音色/语速/音调 排列；Edge 环无地址 / Key / 模型，仍只有协议 + 音色/语速/音调（提示语挪到协议之后）。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **534/534**（`client-ui.test.mjs` +1：按片段索引断言两张卡的字段先后顺序）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。
+
+---
+
+**D148（2026-12-06，插件侧）：MiMo 克隆音色样本上限放宽到官方 10MB 口径**。用户要「放宽到官方的 10MB」。核实官方文档（`tts-post` / `speech-synthesis-v2.5`，2026-07 版）：限制的是 **base64 字符串 ≤10MB**（原始 mp3/wav 约 ≤7.5MB），且 voiceclone 模型 `audio.voice` 只吃音频样本 base64，**没有"按音色 ID 引用已克隆音色"的通道，也没有列账号音色库的接口**——平台音色库是账号侧数据，API 侧不互通。
+
+- **前端（`voice.mjs`）**：新增 `MIMO_SAMPLE_MAX_B64 = 10 * 1024 * 1024`；导入时先按原始文件 `≤ floor(10MB*3/4)`（≈7.5MB）预检、btoa 后再按 base64 长度精校，旧的 1MB 限制删除。
+- **后端（`api.ts`）**：`/pet/v1/admin/tts/preview` 请求体上限 8MB → 11MB（10MB base64 + JSON 包裹余量）。
+- **验证**：`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **535/535**（`client-ui.test.mjs` +1：常量、两道校验、试听请求体）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：① 样本写进 ttsChain 配置后 DSH 宿主的 configForms 是否接受该体积（宿主实现不在本仓库，代码层无法证明）；② 10MB 样本元信息被插件日志/outputs 截断前的可见性。
+
+---
+
+**D149（2026-12-06，插件侧）：TTS 音色改为可管理下拉，删掉手动输入框**。用户口径「完全没必要搞一个手动输入的音色框，直接下拉框最下面加一个添加音色，并且每个音色右面有个 x 号可以删除，不让这个音色显示在列表里，试听旁边再加个重置按钮，可以恢复被删除的音色（除手动添加的）」。
+
+- **界面（`voice.mjs`）**：音色区删除手动 text input；改成自定义下拉（`data-voice-picker` + 绝对定位弹层，主题用 `Canvas`/`CanvasText`，点外部自动收起）。每项右侧 `×` 移除（拦截冒泡防误选），末尾 `＋ 添加音色` 打开内联表单（显示名 + 音色 ID／描述；MiMo 环可导入 mp3/wav，读入后模型自动切 `mimo-v2.5-tts-voiceclone`）。「试听」旁新增「重置」，只清隐藏名单。
+- **偏好边界**：隐藏名单与手动音色存浏览器 `localStorage`（`whale.tts.voicePrefs.v1`，按 `channelId` 或 `协议#序号` 分环），**不写插件配置**——样本 base64 本已随 `ring.voice` 落盘，不重复复制。被 `×` 掉的手动音色直接从 custom 数组真删，重置不会恢复；服务端目录里的预置音色只进隐藏名单，重置即恢复。写入 localStorage 超限（大样本可能触发配额）时状态行显式提示，本次会话仍有效。
+- **验证**：`node --check client/voice.mjs` 净、`tsc --noEmit` 净、插件全量 **536/536**（`client-ui.test.mjs` +1：无手填框、下拉/×/添加/重置存在、隐藏与手动音色删除语义、点外部收起）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。真机待验：大样本 base64 在 localStorage 配额与宿主 configForms 保存下的实际表现。
+
+---
+
+**D150（2026-12-06，插件侧）：MiMo voiceclone 样本必须是 data URL，裸 base64 真机 400**。用户导入样本后试听报错，原文：`MiMo HTTP 400：{"error":{"code":"400","message":"Param Incorrect","param":"audio.voice must be a data URL for voice clone model"}}`。**推翻 D145/D148 从文档字面「base64 编码」得出的结论**——裸 base64 不行，要带 `data:audio/<mp3|wav>;base64,` 前缀（官方文档未写明）。
+
+- **前端（`voice.mjs`）**：导入样本时按扩展名/MIME 生成 `data:${mime};base64,${b64}` 再写入新音色；`isSampleBase64` 改 `isSampleVoice`，同时认 data URL 与存量裸 base64；自动切 `mimo-v2.5-tts-voiceclone` 的判断沿用新函数。
+- **后端（`tts.ts`）**：`mimoSampleBase64`（剥前缀）改为 `mimoSampleDataUrl`：data URL 原样透传（MIME 归一到 `audio/mpeg` / `audio/wav`）；**存量裸 base64 按文件头嗅探自动补前缀**（RIFF/WAVE → wav，否则 mp3），旧配置不失效；缺样本报错文案同步改为 data URL。
+- **验证**：`npx tsc` 重编 dist、`tsc --noEmit` 与 `node --check` 净、插件全量 **538/538**（`tts.test.mjs` D145 断言翻案 + D150 新增裸 base64 嗅探用例；`client-ui.test.mjs` +1 锁住前端 data URL 生成）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：data URL 样本的实际克隆效果与大样本配额。
+
+---
+
+**D151（2026-12-06，插件侧）：图片理解统一走视觉模型（文件识别 / QQ 收图 / 桌宠 AI 对话带图），删 8 张警示**。用户四条口径：「①文件识别也走识图模型；②桌宠 AI 对话中图片+文本会不会走视觉模型；③QQ 收图我也希望走视觉模型；④上限 8 张是因为之前用了聊天模型，现在已配专门处理图片的视觉模型，警示以后不用提，从文档删掉」。
+
+- **视觉入口扩容**：`model.ts` 的 `isVisionEntry` 纳入 `pet-files`（原只 `pet-shot` / `pet-screen`），`SessionMap.ensureModel` 与 `agentbind.applyModelAndTools` 自动跟随——文件识别首轮与每步都落独立视觉模型。
+- **按图切模型（关键）**：新增纯函数 `modelForPrompt`（`model.ts`）——视觉入口返回 `undefined`（已固化不逐条切）；混合入口（QQ 各入口 / `pet-ai`）带图 → 视觉模型、纯文本 → 档绑定 > 链首。`api.ts` 的 `/messages`（桌宠 AI 对话贴图）与 `/voice`（截图并发送）、`qq.ts` 的 prompt 前都 `selectModel` 逐条落，避免视觉模型残留到下一轮纯文本。切换失败显式 warn、沿用当前模型，不阻塞。
+- **QQ 收图全链**：`qq-gate.ts` 的 `ParsedQqMessage` 加 `images: string[]`，OneBot image 段（CQ 码 / segment 数组，file 优先 url 兜底）与 `qq-official.ts` 的 `attachments[]`（`content_type=image` / `image/*` / png-jpg-gif-webp 扩展名，`//` 补 https）都归一进去；`qq.ts` 新增 `loadImageRefs`——三形态取字节（base64:// / http(s) / file:///）→ `sniffImageMediaType` 魔数校验（不信客户端自报）→ ≤`MAX_ATTACHMENT_BYTES`(10MB) → `ctx.attachments.saveImage` → image 块进 prompt。闸门把「纯图片无文字」当有效内容（`empty-text` 不再误丢），纯图片补一句「请看看这张图片」。红线 3：图片说明进 `<untrusted>` 包裹、身份标签（`昵称[QQ:号码]` / `[openid:…]`）留包裹外、不写成主人属性；下载/坏图/缺附件服务全部显式记日志并跳过该张，不阻塞文字与其余图片。
+- **文档**：删设计稿 §8 的 `too_many_images / MAX_IMAGES=8` 供应商上限警示（用户裁定已给视觉单独配模型，不再作为产品警示）；§8 执行面与视觉模型卡标题更新为新覆盖范围；设计稿决策表加 D151 行。
+- **验证**：`npx tsc` 重编 dist、`tsc --noEmit` 与 `node --check voice.mjs` 净、插件全量 **546/546**（`session-model.test.mjs` +2：pet-files 视觉入口 + `modelForPrompt` 混合入口按图切；`qq-gate.test.mjs` +2：图片解析 + 纯图不误丢；`qq-official.test.mjs` +1：图片附件归一 + 旧整体断言补 `images:[]`；`qq.test.mjs` +3：主人私聊带图全链 + 群他人纯图红线 3 + 纯文本不残留/坏图降级；`client-ui.test.mjs` 标题断言更新）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：QQ 图片 URL 实际字段形状（官方已有 attachments 原始打点可校）、官方图片下载是否需鉴权、宿主 `ctx.attachments.saveImage` 对 QQ 来源图片的准入、视觉模型对 image 块的实际识别效果。
+
+---
+
+**D152（2026-12-06，插件侧）：新增 BreezeBlue TTS 协议；`/audio/speech` 核实后保留**。用户口径：「https://docs.breezeblue.ai/api-reference/text-to-speech/convert-text-to-speech 再加一个 breezeblue 的供应商协议，这个协议咱们好像现在没有。/audio/speech 这个协议是不是已经老久了，好像用不到啊，不如删了吧，现在哪一家的 tts 会用到这个协议」。
+
+- **BreezeBlue 协议（`breeze-tts`）**：按官方文档实现 ElevenLabs 风格路径式 TTS——`POST {base}/text-to-speech/{voice_id}`（voice_id 从 `req.voice || ring.voice` 取、`encodeURIComponent` 后放 URL 路径；缺省显式报错，不发请求）；鉴权头 `xi-api-key`（不混 OpenAI Bearer）；body `{text, model_id}`（未填模型则省略，服务端自选）；query 固定 `output_format=mp3&delivery=sync`；响应二进制音频，空文件/非 2xx 显式报错。默认 Base `https://api.breeze.blue/v1`、模型 `breeze-tts-2`。`synthesizeRing` 里显式协议判断放在 `isMimoRing` 嗅探之前，避免模型名带 mimo 字样时误改道。
+- **音色目录**：`ttsVoicesForRing` 增 `breeze` 分支——`GET {base}/voices?page_size=100` + `xi-api-key`，把 `voice_id` 映射成 id、`name` 作显示名（账号克隆音色一并返回）；无 Key 时不发请求，显式提示「需要 API Key」并保留当前音色；读取失败回退当前音色并给出错误文字。source 联合类型增 `'breeze'`。
+- **前端（`client/voice.mjs`）**：协议下拉加 BreezeBlue；API 地址标签显示「不含 /text-to-speech/{voice_id}」；从其他协议切进来时把 OpenAI 地址/模型替换为 BreezeBlue 默认值；切离 MiMo 时清掉样本 data URL（避免 10MB base64 塞进 voice_id 路径），切到 MiMo 时保留样本；音色区加「BreezeBlue 音色来自账号音色库（含克隆音色）」提示；供应商链说明同步。
+- **`/audio/speech` 不删**：核实当前仍在用的有 OpenAI 官方 TTS（tts-1 / tts-1-hd / gpt-4o-mini-tts）、Azure OpenAI、Groq Orpheus、LLM Gateway、各类聚合站与本地 TTS 服务（mlx-audio / vLLM-Omni 等）。用户当前 `cordis.patch.yml` 的 ttsChain 只有 `edge-tts` + `mimo-chat`，没用这条是配置选择，不是协议过时。删掉会让上述供应商完全不可配，收益仅是少一个下拉项，故保留为通用兜底；若用户仍不想看到，可另做界面折叠，不动底层。
+- **验证**：`npx tsc` 重编 dist、`tsc --noEmit` 与 `node --check voice.mjs` 净、插件全量 **549/549**（`tts.test.mjs` +3：Breeze 请求形状/缺 voice_id 报错、`/v1/voices` 目录映射与无 Key 降级；`client-ui.test.mjs` +1：协议选项/地址标签/默认替换/提示；协议清单断言更新）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：BreezeBlue 官方鉴权头与音频字节形状、`/v1/voices` 对账号克隆音色的实际返回、9 个官方路径拼法与自定义 Base（若走自建网关）的兼容性。
+
+---
+
+**D153（2026-12-06，插件侧）：音调字段只在 Edge 环显示；BreezeBlue 语速补齐、MiMo 语速走官方提示词**。用户口径：「1、音调如果只对 tts 生效，那在其他的供应商配置中就不要出现了；2、语速好像在 mimo 和 bree 供应商并未生效」。
+
+- **音调字段收口**：`client/voice.mjs` 的 TTS 供应商卡把「音调（Hz，0 = 默认）」连同输入框整体包进 `protocol.id === 'edge-tts'` 条件——非 Edge 环不再渲染无效控件；删掉旧的「音调目前只对 Edge TTS 生效…」提示（字段都不在了，提示无意义）；档卡提示改「音调（音调仅 Edge TTS）」。配置 schema 的 `pitch` 字段保留（Edge 环还要用，旧配置不失效）。
+- **BreezeBlue 语速（真漏传）**：官方 `voice_settings.speed` 是 HTTP-only、范围 0.5–2.0、默认 1.0，正好等于插件语速口径。`synthesizeBreezeRing` 原来只发 `{text,model_id}`——现在按 `req.speed` 优先、环 `speed` 兜底，非 1.0 时写 `voice_settings: { speed }`；1.0 省略，减少无意义字段。
+- **MiMo 语速（协议无数字参数）**：官方 `/chat/completions` 的 `audio` 对象只有 `format` / `optimize_text_preview` / `voice`，**没有 speed/pitch**；语速只支持 `role:user` 自然语言指令或 assistant 文本内的音频标签。按官方示例措辞做近似映射：≤0.7 很慢 / <0.9 偏慢 / 0.95–1.05 不加指令 / <1.3 稍快 / 否则很快；voicedesign 把指令并入已有 user 音色描述，其他模型补一条 user 指令；assistant 消息始终只放合成文本（官方明确目标文本不能放 user）。UI 在该环语速框下标注「MiMo 无数字语速参数，按官方提示词近似控制」。
+- **验证**：`npx tsc` 重编 dist、`tsc --noEmit` 与 `node --check voice.mjs` 净、插件全量 **552/552**（`tts.test.mjs` +2：Breeze 请求级/环默认语速与 1.0 省略、MiMo 指令入 user 且 assistant 不被污染；`client-ui.test.mjs` +1：音调字段仅 edge 渲染、旧提示删除、MiMo 近似说明与档卡提示）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：BreezeBlue 对 `voice_settings.speed` 的实际响应速度、MiMo 对自然语言语速指令的实际效果（官方无精确倍率保证）。
+
+---
+
+**D154（2026-12-06，插件侧）：音色下拉去掉「协议默认音色」项与红色报错，只显示音色名称不露 id**。用户口径：「1、音色选择里不要协议默认音色这个选项了。如果获取目录失败，也不要红色报错了。2、添加的音色应当显示为音色的名称，不是 id」。
+
+- **去选项**：`availableVoices` 移除 `{ value: '', label: '（用协议默认音色）' }`；按钮空态文案改为「（未选音色）」（voice 真为空时由合成链协议默认值兜底，不再在 UI 里假装有个选项）。
+- **去红色报错**：删掉 `voiceEntry.error` 的红色 span——目录拉取失败（Edge/Breeze 降级、无 Key）不再在音色区报红；音色列表照常降级为当前音色/静态名单，试听/合成失败仍按红线 7 在状态行显式报错，不影响排障。
+- **只显示名称**：服务端目录项 label 由 `${name}（${id}）` 改为仅 `name`（空则回退 id）；手动添加项用用户填的显示名 `v.label`（空则回退 `shortVoice(id)`）。id 仍作为 `value` 存配置与请求，只是不再进 UI。
+- **验证**：`node --check voice.mjs` 净、插件全量 **553/553**（`client-ui.test.mjs` +1：无协议默认项/空态文案/只显示 name/无红色报错）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。
+
+---
+
+**D155（2026-12-06，插件侧）：音色下拉第一行加搜索框**。用户口径「音色列表下拉后第一行加搜索功能」。
+
+- **界面（`client/voice.mjs`）**：自定义音色下拉弹层第一行新增 `搜索音色（名称 / ID）` 输入框（`type=search`、`autoFocus`）；该行 `position:sticky` 吸顶，音色多、弹层滚动时搜索框始终可见。输入即时过滤下面的音色列表，按 `label`（显示名）与 `value`（ID）双字段、忽略大小写匹配；无结果显示「没有匹配的音色」，底部「＋ 添加音色」保留。
+- **状态边界**：搜索词是组件本地 `voiceQuery`，不写插件配置、不进 `localStorage` 的 `voicePrefs`；重开下拉、选中音色、隐藏音色、重置、添加音色后清空，避免下次打开还残留关键词。过滤只影响展示，不改当前选中值，也不影响隐藏/手动音色偏好。
+- **验证**：`node --check voice.mjs` 净、插件全量 **554/554**（`client-ui.test.mjs` +1：搜索框/吸顶/双字段过滤/空态/渲染过滤列表/清空时机）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。
+
+---
+
+**D156（2026-12-06，插件侧）：修 Breeze 音色目录偶发拉取失败与失败时冒出自定义音色 ID**。用户口径「Breeze 的音色列表有时候能获取到，有时候获取不到。我已经把自定义添加的音色给删除了，获取列表失败的时候里面还显示着自定义那条音色，而且还不是音色名，而是音色 id」。
+
+- **根因**：① `fetchBreezeVoices` 只有 3s 超时且无重试，官方偶发慢响应/瞬时 5xx 就整次降级；② Breeze 分支失败/无 Key 时伪造 `own = [{ id: ring.voice, name: ring.voice }]`，把当前 voice_id 冒充成正常目录项；③ 客户端 `availableVoices` 无条件把「当前配置」重新塞回列表，`hideVoice` 又用异步旧 `voicePrefs` 选下一个音色——刚 × 掉的当前音色会再次排到第一位，删不掉。
+- **服务端（`tts.ts`）**：目录超时 3s → 8s，对超时/网络错/5xx 重试一次，4xx（鉴权/路径错）不重试；Breeze 分支不再伪造当前音色项，失败/无 Key 返回 `voices: []` + 明确 error，当前选中值交给客户端单独兜底。
+- **客户端（`voice.mjs`）**：`availableVoices` 仅在 `ring.voice` 未被 × 隐藏时才补「当前配置」候选；`hideVoice` 用本次构造的 `hidden`/`custom` 选下一个未隐藏音色（不再读异步旧 state）；按钮对已移除音色显示「（音色已从列表移除）」而非裸 ID；目录拉取 effect 依赖加 `snapshot?.revision`，保存配置后自动重拉，不必退出设置页。
+- **验证**：重编 dist，`node --check` 净、插件全量 **556/556**（`tts.test.mjs` +1：抖动重试成功、4xx 不重试、失败不再输出伪造项；`client-ui.test.mjs` +1：隐藏项不回流、× 后选下一个、失败按钮文案、保存后重拉）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：BreezeBlue 慢响应实际分布；目录接口读的是**已保存**配置，未保存的草稿 Key 不会用于拉目录（保存后现在会自动重拉）。
+
+---
+
+**D157（2026-12-06，插件侧）：试听偶发无声——音频字节准入 + 留住 Audio 引用**。用户口径「试听有时候无声音」。
+
+- **根因**：① 供应商偶发返回 200 但字节是空体/JSON 错误体/极短静音，旧代码只查 `byteLength === 0`，其余一律交给浏览器，表现为「按钮转完但没声音、也不报错」；② 前端 `new Audio(objectUrl)` 是局部变量，`await play()` resolve 后无强引用，播放中可能被 GC 掉；③ 连点两次试听时旧请求的 `onended/onerror` 会改新状态；④ MiMo 少数网关把 `audio.data` 包成 `data:audio/mpeg;base64,…`，旧代码没剥前缀。
+- **服务端（`tts.ts`）**：新增 `ensurePlayableAudio(bytes,label)`——≥256 字节且文件头为 MP3（`ID3` 或 MPEG 帧同步）或 WAV（`RIFF....WAVE`），否则显式报错（含前 12 字节 hex），Edge / OpenAI 兼容 / BreezeBlue / MiMo 四路返回前统一过闸；MiMo data URL 音频先剥前缀再 base64 解码。失败按红线 7 显式报错，不再静默。
+- **客户端（`voice.mjs`）**：`previewRef` 留住 `Audio`/objectUrl/序号，卸载或重开试听时 pause + 撤销 URL，旧回调按序号作废；blob <256 字节直接报「试听音频为空或过短」；播放失败文案改「试听播放失败（音频格式不支持或文件损坏）」。
+- **验证**：重编 dist，`node --check` 净、插件全量 **558/558**（`tts.test.mjs` +1：短音频/200 JSON 体显式报错、MiMo data URL 解码；测试夹具统一换成合法的假 MP3；`client-ui.test.mjs` +1：ref/序号/空音频拦截/失败文案）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：哪家供应商在什么条件下返回静音/非音频体——现在会直接显示原因，若仍复现请带状态行文字回来。
+
+---
+
+**D158（2026-12-06，插件侧）：官方 Bot 群聊 @ 了不回复——全量群消息里带 @ 也走回复并去重**。用户口径「群聊不会回复」；澄清：官方 Bot、发的是 @+文字、普通消息没试、DSH 对话没有增加。
+
+- **根因**：D139/D140 把所有 `GROUP_MESSAGE_CREATE`（全量群消息）都标成 `observeOnly`，指望平台对 @ 消息一定另推 `GROUP_AT_MESSAGE_CREATE`；真机上部分配置/版本只把 @ 消息放进全量事件，于是 @ 消息被当成“只记不回”的观察行，既不进模型也不建可见会话。
+- **解析（`qq-official.ts`）**：`GROUP_MESSAGE_CREATE` 现在按正文是否含 `<@!botid>` 判断——带 @ → `atMe=true` 且不再标 `observeOnly`，走正常回复；没 @ 仍是只记不回。`GROUP_AT_MESSAGE_CREATE` 恒按 @ 事件处理。
+- **去重（`qq.ts`）**：官方群 @ 可能被平台推两次（AT 事件 + 全量事件），两个事件 id 不同、`hub.hasSeen` 拦不住；新增 `officialAtSeen` 按「群 + sender + 剥 @ 后正文」5 秒窗口去重（>200 条按时间清理），重复事件显式记日志。观察窗丢弃也补一条日志，说明「没 @ 不会回复 / 想全回就关 requireAt」。
+- **验证**：重编 dist，插件全量 **559/559**（`qq-official.test.mjs` D139 用例改为「带 @ 可回复、没 @ 仍观察」；`qq.test.mjs` +1：全量事件的 @ 真机路径生成+发送、与 AT 事件双发去重）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist）。真机待验：官方平台对同一条 @ 是否真的双推；若状态卡 `received` 完全不动，则是事件没到/事件名或平台权限问题，需看日志里的 dispatch 打点。
+
+---
+
+**D159（2026-12-06，插件侧）：官方群 @ 仍不回——用官方 `mentions` 补强 @ 判定 + 状态卡直显最近消息轨迹**。用户重启后复测：官方 Bot、@机器人+文字、状态卡「收 1」其他计数全 0（回/丢/未绑档/失败/命令都是 0）。
+
+- **根因**：D158 只按正文 `<@…>` 文本判 @；官方文档（GROUP_MESSAGE_CREATE）明确「被 @ 的成员列表见 mentions 字段」，部分客户端/输入方式把 @ 从 content 剥成纯文本，正则匹配不到 → 消息仍被判 `observeOnly` 只记档不回（计数正好只有 received 涨）。
+- **解析（`qq-official.ts`）**：新增 `mentionsHasBot(mentions)`（`bot===true || is_bot===true`），`atMe = isAtEvent || hasAtMention(content) || mentionsHasBot(mentions)`；`ParsedQqMessage` 增 `rawContent`（原文，仅诊断不进提示词）。
+- **诊断（`qq.ts` + `voice.mjs`）**：`QqStatus.official.lastGroupDiag` 记录最近一条官方群消息的 `text/atMe/observeOnly/action`（收到→去重/只记档/闸门丢弃/未绑档/幂等跳过/已入队生成/生成失败），状态卡「官方 Bot 传输」下直接显示「最近群消息：… · @识别 是/否 · …」。收了不回时一眼看出卡在哪，不用翻日志。
+- **验证**：重编 dist，`node --check` 净、插件全量 **559/559**（`qq-official.test.mjs` +1：正文无 `<@…>` 但 `mentions.bot=true` → atMe=true；`client-ui.test.mjs` +1：状态卡诊断行）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。真机待验：重启后再 @ 一次，看状态卡「最近群消息」那行——若显示「已入队生成」但没回，是 DSH 回合侧没产出（等 180s 看门狗或看日志）；若仍「@识别 否」，把那行的原文带回来即可定形。
+
+---
+
+**D160（2026-12-06，插件侧）：官方群不回的真正根因是入口未绑档——数字群号与官方群 openid 是两把钥匙**。用户纠正「状态卡显示未绑档 1，入口绑定里已经把群 123456789 绑成了群聊 c」。
+
+- **根因**：`entryOf` 对 OneBot 群返回 `qq-group:<数字群号>`，对官方群返回 `qq-official-group:<群openid>`——两套完全不同的 ID。用户绑的 `qq-group:123456789` 只服务 OneBot 传输；官方 Bot 事件走 `qq-official-group:<openid>`，没绑档 → D22 静默丢，未绑档计数 +1。更麻烦的是官方群 openid 此前没有任何界面露出，用户想绑也拿不到钥匙。
+- **改动（`qq.ts` + `voice.mjs`）**：D159 的 `lastGroupDiag` 新增 `entry` 字段 = 该消息的入口钥匙（`qq-official-group:<openid>`）；状态卡「最近群消息」行直显「入口 …」；QQ 通用配置「入口绑定（QQ 主人/群聊）」把状态卡最近官方群入口并进绑定下拉——收到过一条官方群消息后，列表里就会出现对应的「QQ 群 …（官方）」，直接选档即可绑定，不必手抄 openid。
+- **验证**：重编 dist，`node --check` 净、插件全量 **559/559**（`qq.test.mjs` 未绑档用例断言轨迹 entry=`qq-official-group:g1`；`client-ui.test.mjs` +2：状态卡显示入口、并入绑定列表）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。**用户侧操作**：重启后进 QQ 通用配置，先让官方 Bot 在群里收到一条 @ 消息，状态卡出现「最近群消息 … 入口 qq-official-group:…」，再到下方入口绑定把这条「QQ 群 …（官方）」选到「群聊 c」即可；原来绑的 123456789 那是 OneBot 的，官方 Bot 用不上。
+
+---
+
+**D163（2026-12-06，插件侧）：入口绑定按用户裁定重做——不自动建入口，群号 + 官方群 openid 下拉双通道，删「所属档」并修对齐**。用户口径「不要自动新建入口；添加群入口多一个下拉选择框：填群号下拉为空走 OneBot，群号空下拉选 openid 绑官方 Bot，两个都填都绑；删除『所属档』三个字，前面的文字和后面档选择框还是没有对齐」。
+
+- **撤销 D160**：QQ 通用配置入口绑定不再把 `lastGroupDiag.entry` 自动并进列表——不再自动新建入口。
+- **状态面（`qq.ts`）**：新增 `QqStatus.official.recentGroups`（最近见过的官方群 openid，新→旧、去重、≤10，与 `lastOpenids` 同口径），收到官方群消息时记录（`recordOfficialGroup`），私聊不进。客户端把它作为 openid 下拉数据源传入绑定区。
+- **客户端（`voice.mjs`）**：`EntryBindingSection` 加 `officialGroups` prop + `customOfficial` 选值；「添加群入口」区改成「新群号（OneBot）输入框 + 官方群 openid 下拉」——只填群号 → `qq-group:<id>`，只选 openid → `qq-official-group:<openid>`，两者都填 → 两个都加（已存在跳过），都不填不建。入口行删掉 `field('所属档', …)`，文字与下拉同一行垂直居中对齐（不再 field 上下两行）。
+- **验证**：重编 dist，`node --check` 净、插件全量 **561/561**（`client-ui.test.mjs` +2：双通道/删标签/对齐/不自动建；`qq.test.mjs` +2：recentGroups 形状 + 新者在前/去重/≤10）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。**用户侧操作**：重启后让官方 Bot 群里收到一条 @ 消息 → 状态卡出现入口钥匙 + openid 进入下拉 → QQ 通用配置入口绑定「官方群 openid」下拉选该群 → 添加 → 在上方选档绑定；数字群号照旧绑 OneBot。
+
+---
+
+**D164（2026-12-06，插件侧）：双填群号 + openid 后，官方入口应显示 QQ 群号而非 openid**。用户口径「qq群和openid都填了，应当展示qq群号」。
+
+- **现象**：D163 的双通道建入口按预期工作，但官方那条按服务端 `entryLabel` 显示 `QQ 群 <openid>（官方）`——一长串 openid，用户在同一群双填后认不出是哪条。
+- **改动（纯客户端 `voice.mjs`）**：新增 `whale.qq.officialGroupLabels.v1`（localStorage，仅浏览器本地，不写插件配置），双填时记下 `openid → 数字群号`；`labelOf` 对 `qq-official-group:*` 优先用映射群号（保留「（官方）」后缀区分通道），`labels[entry]` 服务端文案降级到其后；openid 下拉选项与添加成功提示同样用群号；只填 openid（无映射）仍显示 openid。顺带修掉 `fresh.map(labelOf)` 把数组下标误当第二参数的问题。
+- **验证**：`node --check` 净、插件全量 **562/562**（`client-ui.test.mjs` +1，另放宽 D113 对 `labelOf` 签名的绑定断言）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 voice.mjs）。边界：映射只在本浏览器有效，换设备/清缓存后退回 openid；状态卡「最近群消息」的技术入口钥匙保持 openid 原文（诊断用，不能替换）。
+
+---
+
+**D165（2026-12-07，插件侧）：双填群号 + openid 不再建两条入口——对应关系存进 QQ 配置，运行时归一为一条**。用户口径「为什么群号、openid 都填了，保存后是两条，共用一条不行吗」。
+
+- **根因**：`entryOf` 对 OneBot 群返回 `qq-group:<数字群号>`，对官方群返回 `qq-official-group:<openid>`，绑定表按钥匙查档——D163 只能建两条入口让各自命中。用户双填其实是在声明这两把钥匙属于同一个群，应当记下对应关系而不是复制入口。
+- **服务端（`qq.ts`，已重编 dist）**：QQ 配置新增 `groupLinks: [{openid, groupId}]`（zod + normalize，一个 openid 只链一个群号，脏数据丢）；`entryOf` 对已登记的官方群直接返回 `qq-group:<群号>`，未登记仍走官方入口；`lastGroupDiag.entry` 改取 `entryOf` 结果，状态卡与运行时一致；两通道消息进同一入口/同一会话，发送端点仍按 openid 走官方 REST。
+- **客户端（`voice.mjs`）**：QQ 草稿/保存 ops 带上 `groupLinks`；「添加群入口」双填时只建一条 `qq-group:<群号>`，并把对应写进草稿（提示需点「保存」）；已归一的官方入口从列表与 openid 下拉里过滤（不留孤儿入口）；单选仍按原逻辑建对应入口。D164 的 localStorage 展示映射被本方案取代并移除——归一后入口本身就用群号命名，不再需要展示别名。
+- **验证**：重编 dist，`node --check` 净、插件全量 **563/563**（`qq.test.mjs` +1：已登记 openid 归一 / 未登记仍走官方；`client-ui.test.mjs` +1：只建一条 + 草稿/保存 + 过滤孤儿入口；同步更新 D163/D72-D73 中绑死旧实现的断言）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。
+- **存量处理**：此前已按 D163 建好的两条入口不会自动合并——在入口绑定区重新双填一次群号 + openid 并点「保存」即可；旧官方入口会自动从列表消失，其遗留绑定保留但不参与运行，可忽略。
+
+---
+
+**D166（2026-12-07，插件侧）：手动添加的群入口无法保存、重开就消失——入口清单持久化 + 入口区就地「保存入口」键**。用户口径「为什么添加群入口后无法保存，关闭后再打开就消失了」「之前每个入口绑定后面都有个保存键，现在没有了，改回去就行」。
+
+- **根因**：`addGroup` 只把入口塞进组件本地 `extra` state，没有任何落盘路径。顶部那个「保存」按钮在 QQ 配置页最底部、管的是整页传输配置，不写入口清单；服务端 `knownEntries` 又只从「已绑档/有会话」生成，所以没绑档的新入口重开必丢——用户滚不到底部那个保存键，自然觉得「无法保存」。
+- **服务端（`qq.ts`，已重编 dist）**：QQ 配置新增 `customEntries: string[]`（zod + normalize，只收 `qq-group:*` / `qq-official-group:*` / `dm:*`，去重、≤200，脏数据丢）。
+- **客户端（`voice.mjs`）**：`normalizeQqDraft` 解析 `customEntries`，顶部保存 ops 带上它兜底；入口列表 `extra` 从已保存配置初始化并在 snapshot 更新时同步（重开恢复的根基）；入口绑定区添加一行就地「保存入口」按钮，点击把当前清单写进配置（`form.mutate` 单字段 `customEntries`，成功后同步草稿，避免随后点顶部保存回滚）。添加/删除入口仍是本地操作 + 提示点「保存入口」。
+- **验证**：重编 dist，`node --check` 净、插件全量 **565/565**（`qq.test.mjs` +1：customEntries 归一化；`client-ui.test.mjs` +1：保存入口键/恢复/草稿同步；同步放宽 D163/D165 中绑死 `const entry` 签名的旧断言）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。
+- **边界**：「保存入口」只持久化入口清单，选档绑定仍走各行下拉即时 rebind（落 bindings）；换设备/清缓存不影响（保存在插件配置，不在 localStorage）。
+
+---
+
+**D167（2026-12-07，插件侧）：状态卡「最近 openid」进了添加群入口的下拉——之前状态卡有、下拉框却没有**。用户口径「群里发消息，bot 传输状态里已有最近 openid 了，下拉选择框还没有，而且下拉后应当多一个添加 openid 供手动输入」。
+
+- **根因**：官方 Bot 状态卡「最近 openid」读 `official.lastOpenids`（`recentOpenids`，发送者 openid），而「添加群入口」的官方群 openid 下拉只喂 `officialGroups`（`recentGroups`，群 openid）——两个不同字段，状态卡里看到的 openid 在下拉里选不到。
+- **改动（纯客户端 `voice.mjs`）**：`EntryBindingSection` 加 `recentOpenids` prop；openid 下拉选项 = 最近官方群 + 状态卡最近 openid（按 openid 去重）+ 末尾「＋ 手动输入 openid」；选中手动输入后出现文本框（`manualOfficial`），`addGroup` 用它当 official 值（仍支持群号/openid 双填归一）；QQ 配置调用点把 `qqStatusData.official.lastOpenids`（过滤已归一 groupLinks）喂进 `recentOpenids`。都不自动建入口、不写配置。
+- **验证**：`node --check` 净、插件全量 **566/566**（`client-ui.test.mjs` +1：D167 数据源/合并/手动输入项；放宽 D163 绑死参数顺序的旧断言）。只改客户端（直读 `client/voice.mjs`，不进 dist），无需重编。**需重启 DSH Web 生效**。未提交 git。
+- **用户侧**：重启后群里发一条消息 → 状态卡出现最近 openid → QQ 通用配置「添加群入口」的 openid 下拉即可选到，或选「＋ 手动输入 openid」自己粘 → 点「＋ 添加群入口」→ 选档绑定 → 点「保存入口」持久化。
+
+---
+
+**D168（2026-12-07，插件侧）：OneBot / 官方 Bot 两个传输块各显示「已绑档入口数」**。用户口径「把 onebot、官方 bot 传输里再加一个已绑档个数」。
+
+- **根因/诉求**：状态卡原本只显示运行时计数（收/回/丢/未绑档/失败/命令），看不到「这条传输现在到底有几个入口绑了档」——绑完想确认得滚到入口绑定区数。绑定数据在 `overview.bindings`（`{entry:{slotId,cardId}}`），不在 qq status 里。
+- **改动（纯客户端 `voice.mjs`）**：新增 `qqBoundCounts(bindings, groupLinks)`——只数有 `slotId` 的 entry；OneBot 数=`qq-private` + `dm:*` + `qq-group:*`，官方数=`qq-private` + `qq-official-group:*` + D165 归一到数字群的群（`groupLinks` → `qq-group:<群号>`）。归一群与私聊两条传输都能命中，故各计 1（口径写进页面提示）。`QqStatusCard` 接 `bindings`/`groupLinks`，QQ 配置页调用点传 `overview.bindings` + 草稿 `groupLinks`；OneBot 块与 `officialCard` 各加一行「已绑档入口：N 个」。
+- **验证**：`node --check` 净、插件全量 **567/567**（`client-ui.test.mjs` +1：D168 分账口径/两块显示；同步更新 D72/D73 绑死状态卡签名的两条旧断言）。只改客户端（直读 `client/voice.mjs`，不进 dist），无需重编。**需重启 DSH Web 生效**。未提交 git。
+- **口径边界**：这是「入口绑定数」不是消息计数；未绑的入口不计，改绑/解绑后入口绑定区 reload 会刷新 overview，数字随之下一次渲染更新（状态卡轮询 10s 只刷 qq status，绑定数走 overview props）。
+
+---
+
+**D169（2026-12-07，插件侧）：卡库字段保存过、再打开却是空的——overview 只下发字数不下发内容**。用户口径「卡库里的这些字段内容我都添加过，为什么再打开里面是空的」。
+
+- **根因**：`buildOverview`（api.ts）的 `cards` 只返回 `personaPromptChars` / `styleChars` / `taboosChars` / `examplesChars` 四段**字数**，不返回内容本身；卡库编辑页 `CardRow` 的 draft 从 `card.personaPrompt` 等字段读，永远是 `undefined` → 保存进 config 了，但每次打开编辑框都是空的。字数只是给列表展示用的，被误当成了完整的下发面。
+- **改动**：`api.ts` 的 overview cards 补下发 `personaPrompt` / `style` / `taboos` / `examples` 原文（字数保留供列表/诊断）。已重编 dist。
+- **验证**：tsc 净、`node --test test/*.test.mjs` 全量 **568/568**（新增 `test/overview.test.mjs`：构造带全字段的卡，验证 buildOverview 原文可读 + 字数仍在）。非桌宠设置注册表，SETTINGS-CHANGE-GATES 不适用。**需重启 DSH Web 生效**（改了 dist）。未提交 git。
+- **边界**：`CardRow` 的 draft 在组件挂载时读一次 card；保存后 reload() 刷新的是同一实例，draft 保持刚存的内容（正确）。重新打开设置窗口/切换页签会重新挂载，此时读到的是本次修复后的内容。
+
+---
+
+**D170（2026-12-07，文档侧）：部署教程按平台拆两份 + 补 NAT/HTTPS 场景**。用户口径「服务器部署 linux 和 windows 是不是写一个文件里了，分开写，写一份 linux 部署一份 winserver 部署，linux 写 ubuntu、debian 最低版本，winserver 最低版本」。
+
+- **改动**：`docs/服务器部署教程.md`（原 v0.4 合写版）降级为**索引页 v0.5**（保留 4 处既有引用：DEVELOPMENT §2、fork-deltas、pet-probe README、start-whale.cmd）；新建 `docs/Linux部署教程.md` 与 `docs/WindowsServer部署教程.md`，各自自包含运行时基线/硬件/网络/目录/HTTPS/安装步骤/已知坑。DEVELOPMENT §2 文档地图同步登记三行。
+- **最低版本口径**（原样搬运 §1.2，未臆造）：Linux = Ubuntu 20.04 LTS / Debian 10（glibc ≥ 2.28 硬下限）；WinServer = Server 2016（Node 24 基线）。推荐 Ubuntu 22.04/24.04、Debian 12、Server 2019/2022。
+- **新增（本轮讨论结论，标「方案设计、待实机验证」）**：NAT 共享 IP 入站 80/443 被禁对本项目零影响（全云 API 出站 + 组网入站）；HTTPS 走 Tailscale + Nginx 反代（`tailscale cert` 合法证书 + cron/任务计划续期 + `proxy_buffering off`）；缓存/费用不受 HTTPS 改造影响（TTS 键 `tts.ts:344` 不含 base_url，会话键 `model.ts:229` 与网络无关，迁移整拷 DSH_HOME 且勿改 TTS baseUrl）。
+- **验证**：文档类改动无 pytest；全仓 grep 确认旧链接 4 处指向索引页仍有效。未提交 git。
+
+---
+
+**D171（2026-12-07，文档/部署资产侧）：HTTPS 从「方案设计」落地为可拷贝配置资产**。用户口径「实现 https 吧，并写进部署文档」。
+
+- **改动**：新建 `scripts/https/` 四件模板 + README：`nginx-whale.conf`（反代，三占位符 `__TAILSCALE_IP__`/`__TS_DOMAIN__`/`__CERT_DIR__`，内置 `proxy_buffering off` + Upgrade 头 + 只绑 100.x:443）、`renew-cert.sh`（Linux 续期，含 tailscale/目录检查 + `nginx -t` 前置校验 + reload）、`renew-cert.cmd`（Windows 任务计划续期）、`whale-dsh.service`（systemd unit，`Restart=always` + 显式 `DSH_HOME` + ExecStart 指向 start-whale.sh）。两份平台文档 §3 全部重写为「引用资产 + 占位符替换表 + 执行步骤」，删除「方案设计/待实机验证后勾选」字样。
+- **验证**：`bash -n` 通过（renew-cert.sh + start-whale.sh）；占位符计数一致（模板 3 类、文档替换表对齐）；5 个资产链接目标全存在；renew-cert.sh 可执行位已设。本机无 nginx/shellcheck，Nginx 配置语法与目标机实机命令**待部署期验证**。
+- **边界**：只动 `scripts/https/` 新文件 + 两份平台文档 §3，不动 vendor 源码、不动 start-whale.sh/.cmd（已内置 127.0.0.1）。未提交 git。
+
+---
+
+**D172（2026-12-07，文档侧）：全项目三次排查——快照基线滞后 + 设计稿正文旧标题残留**。用户第三次要求「整体检查项目，看有没有不对照和残留」。本轮项目已从 D138 推进到 D171（插件 568/568），故重点查新增 delta 与旧快照的落差。
+
+- **🟡 快照基线滞后（已修）**：AGENTS / DEVELOPMENT §0 快照停在「插件 512/512（D138）」，而台账最新实测为 **568/568**（D169，D170/D171 为文档侧无测试变化）。两处同步为 568/568（D169）；AGENTS 的「D125–D138 ...」delta 枚举改为「D125 起多轮收口（逐笔见台账）」——按快照化纪律不再枚举具体终点，避免再次滞后。版本号 whale.47 与全量 7047/15 仍有效（D136–D171 全是插件/文档侧，未动 vendor）。
+- **🟡 设计稿正文旧标题（已修）**：设计稿 §10.1「生成通道」（line 542）仍写「蒸馏会话 rename『鲸鱼娘｜<档>｜记忆蒸馏』」，与同稿 D136 决策行（新标题「记忆蒸馏」）自相矛盾。正文改为「记忆蒸馏」并注明 D136 去前缀 + 存量 titleMigrated 只 rename 一次。
+- **排除的假阳性**：设计稿 D80/D109 与源码 `sessionmap.ts` 旧标题集合、`session-title.test.mjs` 的 `LEGACY`/`PREFIXED` 都是 D136 兼容迁移必须保留的旧规范；`voice.mjs` 的 7.5MB（原始）与 10MB（base64 后）是同一上限的双重校验、文案与判断匹配；D170/D171 新增的 8 个部署资产/文档链接全有效、HTTPS 三占位符一致；全项目无真 TODO/FIXME、无断链。
+- **验证**：文档改动无 pytest；全仓 grep 复查无残留、链接全通。未提交 git。
+
+---
+
+**D173（2026-12-07，文档 / 注释 / schema 描述侧）：全项目第四次排查——决策表补 9 行 + 旧口径收口（无决策面新增）**。用户第四次要求「整体检查项目，看有没有不对照和残留」。本轮起点是 D172 之后、另一会话写完 D136–D172 的状态；先实测确认代码面健康（插件 568/568、`tsc --noEmit` 净、`node --check client/voice.mjs` 净、dist 与 src 36/36 同步、vendor 工作树干净、24 条文档链接全通、角色卡 JSON 可解析），故全部问题落在「说法」层。
+
+- **设计稿决策表补 9 行（唯一实质缺口）**：D146（删凭据名 UI）/ D147（供应商卡字段顺序）/ D148（MiMo 样本 10MB）/ D149（音色改可管理下拉）/ D150（样本必须 data URL）/ D154（去「协议默认音色」项与红色报错）/ D167（状态卡 openid 进绑定下拉）/ D168（两块各显示已绑档入口数）/ D169（overview 补下发卡库原文）—— 台账均有完整条目，决策表此前无行，相邻的 D144/D145/D151–D153 都有。补后决策表 139 行、编号无重复。**注**：D1–D169 区间另有 28–43 / 68 / 71–75 / 98–99 / 117 / 123 / 125–126 / 128 / 135 共 30 个编号始终无决策行（git HEAD 即有，非本轮引入）——那批是中段细化 delta，按「决策面变化才加行」纪律本就不该逐条占表，维持原状不做补写。
+- **设计稿正文旧口径（7 处）**：D14 行与 §17-19 的「服务器部署教程 v0.4 §0/§4」改为指向 v0.5 索引页 + Linux / WindowsServer 两份；§9.2 两处「六段 / 六个页签」改为 D130 后的五域（并补「可选组件」已删）；§11.1「每渠道设一个默认音色 + 密钥进 Host 凭据、页面只显示掩码」改为 D149 的 `ring.voice` 单值 + localStorage 隐藏/手动名单 + D146 的明文 Key；§11.1「档级绑定选音色 id」改为 D20/D131 的「只选供应商」；§11.3 STT「凭据名（或明文 Key）…协议下拉三选一」改为 D147 字段顺序 + 四协议（补 `funasr-local`）。决策表末尾多余的重复 `---` 删掉。
+- **插件 README（6 处）**：TTS「两种协议」→ 四种（breeze-tts / mimo-chat / edge-tts / openai-speech）；首段「D79 起六个页签」→ 现行五域（六页签降为历史注记）；「TTS 音色走下拉（Edge 实时目录 / OpenAI 内置名单）」→ 内置名单 + 远端目录 + D149 可隐藏/添加/重置；记忆蒸馏「（六页签）」→「聊天配置下的子页签」；STT 段「模型 id + 凭据名（或明文 Key）…协议」→ D147 顺序 + `funasr-local` 首项；「voiceIds[0] 音色」→ D149 的 `ring.voice`（`voiceIds[0]` 仅存量兼容）；「插件单测 315 全绿」→ 568/568（D169）。
+- **DEVELOPMENT（2 处）**：§9 表 #17 / #44 的「服务器部署教程 v0.4」改为 v0.5 索引页 + 两份平台文档链接。
+- **清单排序（2 张表）**：DEVELOPMENT §9（71 行）与设计稿 §17（37 行）编号本身完整唯一，但历史追加时插错位置出现乱序（如 §9 出现 45→48→49→53→50→51→52→54，末尾 65→47→68→46→66→67→69）。按编号原地重排行顺序，**编号一个不改**（AGENTS.md 与多处文档按「§9 #48/#53/#56/#69」「§17-36」交叉引用，改号会全线断链）。
+- **schema 描述（10 行，用户不可见）**：`config.ts` STT/TTS × `apiKey`/`apiKeyEnv`、`tts.ts` × 2、`qq.ts` × `token`/`tokenEnv`/`appSecret`/`secretEnv`——描述里仍写「留空则读下面的凭据名」「也可改用凭据名」，而 D146 已删该输入框。字段与 `ringApiKey()` 解析链按 D146 裁定**全部保留**，只把描述改为「兼容字段，界面已不提供；明文 Key 为空时兜底读环境变量 / `.credentials.yaml`」，让 configForms 的字段说明不再指向不存在的控件。
+- **客户端注释与文案（2 处）**：`voice.mjs` 的「四段：必备配置 / 档与入口（只读）/ 可选组件 / 桌宠连接」→ D130 五域；STT 页签 `desc`「API 地址 + 协议 + 模型 + 凭据」→「API 地址 → 协议 → Key → 模型」（用户可见，原来提到已删的凭据）。
+- **验证**：`npx tsc -p .` 重编 dist（10 处描述已进 dist）、`tsc --noEmit` 净、`node --check client/voice.mjs` 净、插件全量 **568/568**（2217.76ms）。文档改动不涉 pytest（D173 全在插件 / 文档侧，未动 vendor）。设计稿无新增决策行（本轮是补历史行 + 口径对齐，不是新决策）。**需重启 DSH Web 生效**（改了 dist + voice.mjs）。未提交 git。

@@ -26,3 +26,10 @@ test('D130：老配置没有 name = 空串，不丢原值也不造默认值', ()
   assert.equal(cfg.chatChain[0].name, undefined)
   assert.equal(cfg.sttChain[0].name, '')
 })
+
+test('D141：ownerTitle 默认空（不注入称呼段，由角色卡判断），显式值清洗、超长截断', () => {
+  assert.equal(normalizeConfig({}).ownerTitle, '')
+  assert.equal(normalizeConfig({ ownerTitle: '  小主人  ' }).ownerTitle, '小主人')
+  assert.equal(normalizeConfig({ ownerTitle: '   ' }).ownerTitle, '')
+  assert.equal(normalizeConfig({ ownerTitle: 'x'.repeat(100) }).ownerTitle.length, 32)
+})

@@ -36,6 +36,15 @@ export interface ParsedQqMessage {
   atMe: boolean
   /** 语音消息（D61）：首个 record 段的 data.file（base64:// / file:/// / http(s)）。 */
   voice: string | null
+  /** D151：随消息收到的图片引用（image 段的 file/url；官方 Bot = attachments 图片 URL）。
+   *  仅取引用字符串，真正的下载/魔数校验在 qq.ts 侧做；群里他人图片同样带身份标签。 */
+  images: string[]
+  /** D139：全量群消息（后台开通「获取群内全部消息」后的观察窗）——只记档日志供复盘，
+   *  不进 LLM、不占闸门/幂等、不回复。与 atMe 无关：即便正文里 @ 了机器人也只记不回
+   *  （真正要回的 @ 消息由 GROUP_AT_MESSAGE_CREATE 单独推一次，避免双发）。 */
+  observeOnly?: boolean
+  /** D159：官方群消息原文（剥 @ 之前）——仅用于状态卡诊断「@ 没识别到」，不进提示词。 */
+  rawContent?: string
 }
 
 export interface ParsedQqMeta {
@@ -101,6 +110,19 @@ function firstRecordFile(segments: readonly CqSegment[]): string | null {
   return typeof file === 'string' && file ? file : null
 }
 
+/** D151：image 段的 file（base64:// / file:/// / http(s)）优先，url 兜底。 */
+function imageFiles(segments: readonly CqSegment[]): string[] {
+  return segments
+    .filter((s) => s.type === 'image')
+    .map((s) => {
+      const file = typeof s.data.file === 'string' ? s.data.file.trim() : ''
+      if (file) return file
+      const url = typeof s.data.url === 'string' ? s.data.url.trim() : ''
+      return url
+    })
+    .filter(Boolean)
+}
+
 /** 解析一条 OneBot 11 ws 帧；非消息/心跳帧归 `other`。 */
 export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
   if (!frame || typeof frame !== 'object') return { kind: 'other' }
@@ -142,6 +164,7 @@ export function parseOnebotFrame(frame: unknown): ParsedQqFrame {
     text,
     atMe,
     voice: firstRecordFile(segments),
+    images: imageFiles(segments),
   }
 }
 
@@ -208,7 +231,8 @@ export class QqGate {
 
   /** 判定该消息是否接话。唯一副作用：忙线窗口内主人的待办登记（depth-1）。 */
   decide(msg: ParsedQqMessage, trust: MessageTrust, entryKey: string, opts: { isVoice?: boolean } = {}): GateDecision {
-    if (!msg.text && !msg.voice) return { reply: false, reason: 'empty-text', pending: false }
+    // D151：图片也算有效内容（纯图片消息 text 为空但要走视觉模型，不能当空消息丢）。
+    if (!msg.text && !msg.voice && !(msg.images && msg.images.length > 0)) return { reply: false, reason: 'empty-text', pending: false }
     if (msg.isGroup && this.params.requireAt && !msg.atMe) {
       return { reply: false, reason: 'at-required', pending: false }
     }

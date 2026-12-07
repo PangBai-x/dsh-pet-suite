@@ -17,7 +17,7 @@ import type {
   Slot,
   TtsBinding,
 } from './model.js'
-import { CAPABILITIES, isValidEntryId, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, sessionMapKey } from './model.js'
+import { CAPABILITIES, isValidEntryId, normalizeOwnerTitle, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, sessionMapKey } from './model.js'
 import type { PetStore } from './store.js'
 
 /** D129：新建档时随 create 一次落盘的可选配置（设置页「配完点保存即建档」）。 */
@@ -28,6 +28,8 @@ export interface SlotInitial {
   ttsBinding?: TtsBinding | null
   capabilities?: Partial<Record<Capability, CapabilityPolicy>>
   replyCharLimit?: number | null
+  /** D143：档级主人称呼（空 = 不注入，由角色卡决定）。 */
+  ownerTitle?: string
   distillEnabled?: boolean
 }
 
@@ -229,6 +231,7 @@ export class SlotManager {
     // D112：新建档时可指定会话目录（单级相对名；清洗规则与 set-workspace-folder 一致，
     // 真正的路径穿越防护在 sessionmap.sanitizeWorkspaceFolder）。空 = 用档名。
     const folder = String(workspaceFolder ?? '').trim()
+    const ownerTitle = normalizeOwnerTitle(initial.ownerTitle)
     const now = this.deps.now()
     // D129：能力未给的项沿用出厂值（全不限），其余配置由 admin 层校验后一次落盘。
     const capabilities = this.factoryCapabilities()
@@ -246,6 +249,7 @@ export class SlotManager {
       ...(initial.chatModel ? { chatModel: { ...initial.chatModel } } : {}),
       ...(initial.ttsBinding ? { ttsBinding: { ...initial.ttsBinding, voiceIds: [...initial.ttsBinding.voiceIds] } } : {}),
       ...(initial.replyCharLimit != null ? { replyCharLimit: initial.replyCharLimit } : {}),
+      ...(ownerTitle ? { ownerTitle } : {}),
       ...(initial.distillEnabled === true ? { distillEnabled: true } : {}),
     }
     this.store.mutate((d) => {
@@ -257,6 +261,7 @@ export class SlotManager {
     this.deps.audit(actor, 'global', 'slot.create', 'ok', `${slot.id}${folder ? ` · 目录 ${folder}` : ''}${boundEntries.length ? ` · 入口 ${boundEntries.join(',')}` : ''}`)
     const configured = Object.keys(initial).filter((key) => {
       if (key === 'replyCharLimit' || key === 'chatModel' || key === 'ttsBinding') return initial[key as keyof SlotInitial] != null
+      if (key === 'ownerTitle') return Boolean(normalizeOwnerTitle(initial.ownerTitle))
       if (key === 'capabilities') return Object.keys(initial.capabilities || {}).length > 0
       if (key === 'distillEnabled') return initial.distillEnabled === true
       return true
@@ -379,7 +384,7 @@ export class SlotManager {
       .filter(([, b]) => b.slotId === slotId)
       .map(([entry]) => entry)
     // D113：蒸馏游标/运行留痕与它那条例外会话都按档存，删档必须一并清；
-    // 否则重建同名档会继承旧游标，DSH 侧还会留一个「鲸鱼娘｜记忆蒸馏」。
+    // 否则重建同名档会继承旧游标，DSH 侧还会留一个「记忆蒸馏」。
     const distillSessionId = this.store.get().distill[slotId]?.distillSessionId
     const removedSessions: string[] = []
     this.store.mutate((d: PetData) => {
@@ -600,6 +605,26 @@ export class SlotManager {
       note: limit === undefined
         ? `档「${slot.name}」回复字数上限已清除：本档所有入口（桌宠 / QQ / 直播 / Web）不限制`
         : `档「${slot.name}」回复字数上限：${limit} 字（本档所有入口——桌宠 / QQ / 直播——的提示词同步，QQ 发送侧按它截断）`,
+    }
+  }
+
+  /** D143：档级主人称呼（≤32 字；空 = 清除 = 不注入，由角色卡决定）。
+   *  只影响本档入口的 persona，不改身份判定。persona 每轮现读，保存后下一轮生效。 */
+  setOwnerTitle(slotId: string, title: string, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const clean = normalizeOwnerTitle(title)
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (clean) target.ownerTitle = clean
+      else delete target.ownerTitle
+    })
+    this.deps.audit(actor, 'global', 'slot.owner-title', 'ok', clean ?? '(交给角色卡)')
+    return {
+      ok: true,
+      note: clean
+        ? `档「${slot.name}」主人称呼：${clean}（本档所有入口生效；只改口吻，不改身份判定）`
+        : `档「${slot.name}」主人称呼已清除：本档不注入称呼规则，由角色卡决定`,
     }
   }
 

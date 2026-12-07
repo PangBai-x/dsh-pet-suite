@@ -32,10 +32,11 @@ export type EntryId =
   | `live:${string}:p1`
   | `live:${string}:p2`
 
-/** D83：视觉入口（截图提问 / 看看屏幕）——会话模型优先落 core config 的
- *  visionModel；主动识屏复用 pet-screen 会话，同样走这一条。 */
+/** D83/D151：视觉入口（文件识别 / 截图提问 / 看看屏幕）——会话模型优先落 core
+ *  config 的 visionModel；主动识屏复用 pet-screen 会话，同样走这一条。
+ *  D151：文件识别纳入——拖进来的图片要靠视觉模型读，文本附件也不因换模型受损。 */
 export function isVisionEntry(entry: EntryId | undefined): boolean {
-  return entry === 'pet-shot' || entry === 'pet-screen'
+  return entry === 'pet-files' || entry === 'pet-shot' || entry === 'pet-screen'
 }
 
 // ── 能力开关与频次（D22） ──────────────────────────────────────────────────
@@ -131,6 +132,17 @@ export interface Slot {
    *  （提示词与截断必须是同一个数）；未设 = 不限制——QQ / 直播行原先的 `maxReplyChars`
    *  通道默认已停用（那是 D23 自定的出厂值，不是平台约束，用户裁定不再兜底）。 */
   replyCharLimit?: number
+  /** D143：档级主人称呼（≤32 字；本档所有入口——桌宠 / QQ / 直播 / Web 共用）。
+   *  只改口吻，不改身份/信任/记忆归属（D116）。空 / 未设 = 不注入【称呼】段，
+   *  怎么称呼完全由角色卡的 personaPrompt / style 决定（D141 口径）。 */
+  ownerTitle?: string
+}
+
+/** D143：档级称呼清洗——trim + 32 字截断，空 = 未设。
+ *  写面（建档 / set-owner-title）与读面（persona 注入）共用，避免脏数据进 prompt。 */
+export function normalizeOwnerTitle(raw: unknown): string | undefined {
+  const title = typeof raw === 'string' ? raw.trim().slice(0, 32) : ''
+  return title || undefined
 }
 
 // ── 入口绑定 ──────────────────────────────────────────────────────────────
@@ -152,7 +164,7 @@ export interface SessionMapRecord {
   /** 该入口在该档下最后一次用的卡（存档语义：切回恢复此卡）。 */
   cardId: string
   /** DSH 会话标题（D80）：创建时写入的规范标题或最近一次读到的实时投影；
-   *  旧记录缺省时 API 按 `鲸鱼娘｜<档名>｜<入口名>` 现算。 */
+   *  旧记录缺省时 API 按 `<入口名>` 现算（D136 去掉品牌前缀）。 */
   title?: string
   /** D81：会话级模型是否已落（create 后一次性 selectModel）。缺省 = 尚未落——
    *  老会话首次解析时补一次，否则第一轮会撞宿主默认路由（无密钥即 MISSING_CREDENTIAL）。 */
@@ -200,8 +212,10 @@ export interface PetData {
 export interface DistillState {
   /** 每会话喂料游标：已蒸馏到的最大事件 seq（档可挂多个 owner 会话）。 */
   cursors: Record<string, number>
-  /** 常驻隐藏蒸馏会话（§10.1：鲸鱼娘｜<档>｜记忆蒸馏）。 */
+  /** 常驻隐藏蒸馏会话（§10.1：D136 起标题「记忆蒸馏」，档由目录区分）。 */
   distillSessionId?: string
+  /** D136：旧标题（鲸鱼娘｜记忆蒸馏）已迁移过，避免每次蒸馏都白打一次 rename。 */
+  titleMigrated?: boolean
   lastRunAt?: number
   lastStatus?: 'ok' | 'error' | 'empty'
   lastError?: string
@@ -541,4 +555,26 @@ export function buildPromptContent(
   refs: AttachmentRefBlock[],
 ): Array<{ type: string; text?: string; attachment?: unknown }> {
   return [{ type: 'text', text }, ...refs.map((ref) => ({ type: ref.type, attachment: ref.attachment }))]
+}
+
+/**
+ * D151：按「本条消息是否带图」挑会话模型——让图片走视觉模型，但纯文本对话仍用聊天模型。
+ *
+ * 视觉入口（pet-files / pet-shot / pet-screen）由 SessionMap/agentbind 固化成视觉模型，
+ * 这里返回 undefined 表示「不要按消息再切」；QQ / pet-ai 这类混合入口才需要逐条切。
+ * 优先级：带图且有视觉模型 > 档绑定 > 链首；调用方在 prompt 前 selectModel（不落 store，
+ * 仅影响当前会话），所以下一条纯文本会自然切回聊天模型。
+ */
+export function modelForPrompt(params: {
+  entry: EntryId | undefined
+  hasImages: boolean
+  visionModel?: ModelBinding
+  slotChatModel?: ModelBinding
+  chainDefault?: ModelBinding
+}): ModelBinding | undefined {
+  if (!params.entry || isVisionEntry(params.entry)) return undefined
+  const vision = params.hasImages ? params.visionModel : undefined
+  if (vision && vision.provider && vision.model) return vision
+  if (params.slotChatModel && params.slotChatModel.provider && params.slotChatModel.model) return params.slotChatModel
+  return params.chainDefault && params.chainDefault.provider && params.chainDefault.model ? params.chainDefault : undefined
 }

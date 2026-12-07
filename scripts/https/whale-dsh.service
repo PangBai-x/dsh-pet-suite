@@ -1,0 +1,26 @@
+# 鲸鱼娘 DSH web host — systemd unit 模板（Linux）
+# 安装：放到 /etc/systemd/system/whale-dsh.service，改 User/Environment/WorkingDirectory 后
+#   systemctl daemon-reload && systemctl enable --now whale-dsh
+# 要点：
+#   - DSH_HOME 必须显式指定（服务账号可能没有 HOME，否则回退路径可能落在 / 下无权限）
+#   - Restart=always 保证崩溃自启（红线 7：掉线自动重连、不静默）
+#   - 只绑 127.0.0.1:3001，HTTPS 由同机 Nginx 反代（见 nginx-whale.conf）
+[Unit]
+Description=Whale DSH web host (whale profile, port 3001)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=whale
+Group=whale
+Environment=DSH_HOME=/opt/whale/.dsh-whale
+WorkingDirectory=/opt/whale
+ExecStart=/opt/whale/scripts/start-whale.sh
+Restart=always
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

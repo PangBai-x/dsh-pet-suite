@@ -260,7 +260,7 @@ test('runSlot：假生成器产物落盘（真 MemoryStore）+ 游标推进 + �
     assert.match(stats.latestSummary ?? '', /假摘要/)
     // 隐藏蒸馏会话：建 + 打标题 + 状态留痕
     assert.equal(created.length, 1)
-    assert.equal(created[0].title, '鲸鱼娘｜记忆蒸馏')
+    assert.equal(created[0].title, '记忆蒸馏')
     assert.equal(created[0].request.agentPreset, 'pet-chat')
     const st = store.distillState('default')
     assert.equal(st.distillSessionId, created[0].sessionId)
@@ -389,6 +389,34 @@ test('D101 蒸馏模型解析：专用模型优先；provider/model 任一空 �
   assert.deepEqual(resolveDistillModel({ provider: 'cheap', model: '' }, chain), chain, 'model 空 → 回退链首')
   assert.deepEqual(resolveDistillModel({ provider: '', model: 'flash' }, chain), chain, 'provider 空 → 回退链首')
   assert.equal(resolveDistillModel(undefined, undefined), undefined, '两者都没有 → undefined（用宿主默认）')
+})
+
+test('D136：存量蒸馏会话去掉品牌前缀，且只 rename 一次', async () => {
+  const dir = tmpDir('pet-distill-title-')
+  try {
+    const store = makeStore(dir)
+    const memory = new MemoryStore(dir)
+    const now = new Date('2026-11-29T04:10:00').getTime()
+    const yesterday = new Date('2026-11-28T10:00:00').getTime()
+    const sessions = { 'sess-existing': [], 'sess-pet': [userEvent(1, yesterday, '一句话')] }
+    const { deps, created } = makeDeps(store, memory, sessions, { clock: () => now })
+    created.push({ sessionId: 'sess-existing', request: {}, title: '鲸鱼娘｜记忆蒸馏' })
+    let renames = 0
+    const originalRename = deps.sessionController.rename
+    deps.sessionController.rename = async (req) => { renames += 1; return originalRename(req) }
+    store.mutate((d) => { d.distill.default = { cursors: {}, distillSessionId: 'sess-existing' } })
+    const service = new DistillService(deps)
+    const first = await service.runSlot('default')
+    assert.equal(first.ok, true)
+    assert.equal(created.find((c) => c.sessionId === 'sess-existing').title, '记忆蒸馏', '标题去掉前缀')
+    assert.equal(store.distillState('default').titleMigrated, true, '迁移留痕')
+    assert.equal(created.length, 1, '存活会话不重建')
+    assert.equal(renames, 1)
+    await service.runSlot('default')
+    assert.equal(renames, 1, '第二次运行不重复 rename')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
 })
 
 test('runSlot：蒸馏会话被删（readSurface 404）→ 重建；workspacePath 为空显式报错', async () => {

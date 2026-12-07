@@ -1,7 +1,7 @@
 /**
  * 会话标题单测（D80）：桌宠 AI 对话的会话名与 DSH 一致。
  *
- * - resolve 新建 → 规范标题 `鲸鱼娘｜<档名>｜<入口名>` 写进映射记录，DSH rename 收到同一串；
+ * - resolve 新建 → 规范标题 `<入口名>`（D136 起无品牌前缀）写进映射记录，DSH rename 收到同一串；
  * - 旧记录（D80 前，无 title）→ 回退规范标题并持久化；
  * - liveTitle 读 DSH 摘要投影（用户在 DSH 改名后桌宠同步）；缺投影 / 读失败 /
  *   宿主无 list → undefined（调用方回退规范标题，非致命）。
@@ -20,8 +20,9 @@ import {
 import { sessionMapKey } from '../package/dist/model.js'
 
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
-const CANONICAL = '鲸鱼娘｜桌宠·对话'
+const CANONICAL = '桌宠·对话'
 const LEGACY = '鲸鱼娘｜default｜桌宠·对话'
+const PREFIXED = '鲸鱼娘｜桌宠·对话'
 
 function setup() {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-title-'))
@@ -169,7 +170,7 @@ test('D109：新建会话落在档文件夹，标题只写功能名', async (t) 
   const originalCreate = controller.create.bind(controller)
   controller.create = (req) => { created.push(req); return originalCreate(req) }
   const r = await map.resolve('pet-screen')
-  assert.equal(r.title, '鲸鱼娘｜桌宠·看看屏幕', '标题不带档名')
+  assert.equal(r.title, '桌宠·看看屏幕', '标题只有功能名（档与品牌前缀都不带）')
   assert.equal(created.length, 1)
   assert.deepEqual(created[0], { cwd: '/tmp/whale-workspace/default-room' })
 })
@@ -284,6 +285,23 @@ test('D108：SessionMap 选模型走最小上下文门槛（档绑定不足 → 
   })
   await map.resolve('pet-ai')
   assert.deepEqual(selected, [{ sessionId: 'sess-policy', provider: 'supplier2', model: 'big' }])
+})
+
+test('D136：上一版「鲸鱼娘｜功能名」标题自动去掉前缀；用户手改名保留', async (t) => {
+  const { store, controller, map, cleanup } = setup()
+  t.after(cleanup)
+  store.mutate((d) => {
+    d.sessionMap[sessionMapKey('pet-ai', 'default')] = {
+      sessionId: 'prefixed-1', createdAt: T0, cardId: 'card-mingyue', title: PREFIXED,
+    }
+    d.sessionMap[sessionMapKey('pet-files', 'default')] = {
+      sessionId: 'custom-1', createdAt: T0, cardId: 'card-mingyue', title: '我的文件解读',
+    }
+  })
+  assert.equal((await map.resolve('pet-ai')).title, CANONICAL)
+  assert.ok(controller.renames.some((r) => r.sessionId === 'prefixed-1' && r.title === CANONICAL), 'DSH 同步去掉前缀')
+  assert.equal((await map.resolve('pet-files')).title, '我的文件解读', '手改标题不动')
+  assert.ok(!controller.renames.some((r) => r.sessionId === 'custom-1'), '手改标题不触发 rename')
 })
 
 test('D111：旧标题中段是档 id（档名≠档 id）也能迁移成短标题', async (t) => {

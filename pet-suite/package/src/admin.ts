@@ -9,7 +9,7 @@
  *   校验类 400 / 业务冲突 409（重名、restoredFrom 拒绝、usedBy 拒绝等）。
  */
 
-import { CAPABILITIES, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
+import { CAPABILITIES, normalizeOwnerTitle, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
 import type { SlotManager } from './slots.js'
 import type { issueConfirmCode, takeConfirmCode } from './confirm.js'
 
@@ -113,7 +113,7 @@ function confirmGuard(
 
 // ── /pet/v1/admin/slots ────────────────────────────────────────────────────
 
-const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-reply-char-limit', 'set-capability', 'set-entries', 'delete'] as const
+const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-reply-char-limit', 'set-owner-title', 'set-capability', 'set-entries', 'delete'] as const
 
 export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -133,6 +133,11 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const mainCardId = str(body.mainCardId).trim()
       const limit = parseReplyLimit(body.replyCharLimit)
       if (!limit.ok) return { ok: false, error: `replyCharLimit 需要是 ${REPLY_CHAR_LIMIT_MIN}–${REPLY_CHAR_LIMIT_MAX} 的整数（或 null 清除）`, status: 400 }
+      // D143：档级称呼——非字符串显式拒绝（空 / 空白 = 不注入），超长由 normalizeOwnerTitle 截断。
+      if (body.ownerTitle !== undefined && body.ownerTitle !== null && typeof body.ownerTitle !== 'string') {
+        return { ok: false, error: 'ownerTitle 需要是字符串（或留空 = 由角色卡决定）', status: 400 }
+      }
+      const ownerTitle = normalizeOwnerTitle(body.ownerTitle)
       const chatModel = validateChatModel(body.chatModel)
       if (chatModel === 'invalid') return { ok: false, error: 'chatModel 需要 {provider, model}（或 null 清除）', status: 400 }
       const ttsBinding = validateTtsBinding(body.ttsBinding)
@@ -160,6 +165,7 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
           ...(body.chatModel !== undefined && body.chatModel !== null && body.chatModel !== '' ? { chatModel } : {}),
           ...(body.ttsBinding !== undefined && body.ttsBinding !== null && body.ttsBinding !== '' ? { ttsBinding } : {}),
           replyCharLimit: limit.value,
+          ...(ownerTitle ? { ownerTitle } : {}),
           capabilities,
           distillEnabled: body.distillEnabled === true,
         },
@@ -218,6 +224,16 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
         return { ok: false, error: `limit 需要是 ${REPLY_CHAR_LIMIT_MIN}–${REPLY_CHAR_LIMIT_MAX} 的整数（或 null 清除）`, status: 400 }
       }
       const outcome = deps.slots.setReplyCharLimit(str(body.slotId).trim(), limit.value)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-owner-title': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      // D143：title 空 / 空白 = 清除（不注入，由角色卡决定）；非字符串显式拒绝。
+      if (body.title !== undefined && body.title !== null && typeof body.title !== 'string') {
+        return { ok: false, error: 'title 需要是字符串（或留空 = 由角色卡决定）', status: 400 }
+      }
+      const outcome = deps.slots.setOwnerTitle(str(body.slotId).trim(), str(body.title).trim())
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
     case 'set-capability': {

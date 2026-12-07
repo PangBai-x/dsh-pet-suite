@@ -408,6 +408,30 @@ test('D119 setReplyCharLimit：落盘 / 清除 / 审计 + 非法值拒绝且不�
   assert.equal(mgr.setReplyCharLimit('nope', 50).ok, false)
 })
 
+// ── D143：档级主人称呼 ─────────────────────────────────────────────────────
+test('D143 setOwnerTitle：落盘 / 清除 / 32 字截断 / 审计 + 建档即设', (t) => {
+  const { mgr, store, audits, cleanup } = setup()
+  t.after(cleanup)
+  assert.equal(store.slot('default')?.ownerTitle, undefined, '默认未设（交给角色卡）')
+  const set = mgr.setOwnerTitle('default', '  小主人  ', 'tester')
+  assert.equal(set.ok, true)
+  assert.equal(store.slot('default').ownerTitle, '小主人')
+  assert.match(set.note, /只改口吻/)
+  assert.equal(audits.at(-1).action, 'slot.owner-title')
+  assert.equal(audits.at(-1).detail, '小主人')
+  const long = mgr.setOwnerTitle('default', 'x'.repeat(100))
+  assert.equal(long.ok, true)
+  assert.equal(store.slot('default').ownerTitle.length, 32, '超长截断 32 字')
+  const clear = mgr.setOwnerTitle('default', '   ')
+  assert.equal(clear.ok, true)
+  assert.equal(store.slot('default').ownerTitle, undefined, '清除 = 删字段（不是空串）')
+  assert.equal(audits.at(-1).detail, '(交给角色卡)')
+  assert.equal(mgr.setOwnerTitle('nope', '主人').ok, false)
+  const created = mgr.createSlot('称呼档', undefined, 'admin', undefined, [], { ownerTitle: '  老婆  ' })
+  assert.equal(created.ok, true)
+  assert.equal(store.slot(created.value.id).ownerTitle, '老婆', '建档时即可设称呼')
+})
+
 test('D112 新建档即带会话目录 + 无 default 时主卡回退卡库首卡', (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'pet-suite-create-folder-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))

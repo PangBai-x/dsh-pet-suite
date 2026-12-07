@@ -22,11 +22,11 @@ export class SlotNotConfiguredError extends Error {
 
 /**
  * (入口, 档) 会话的规范标题：创建时写入 DSH 的同一串（D80）。
- * D109 起档已有独立工作区文件夹 → 标题只留功能名，不再重复档名；
+ * D136 起标题只有功能名（档已由工作区文件夹区分，品牌前缀也去掉）；
  * 旧版第二参数保留仅为兼容调用点（忽略）。
  */
 export function sessionTitleFor(entry: EntryId, _slotName?: string): string {
-  return `鲸鱼娘｜${entryLabel(entry)}`
+  return entryLabel(entry)
 }
 
 /** D109：档文件夹名 → 单级安全片段（拒绝路径分隔/盘符/控制字符）。 */
@@ -170,13 +170,18 @@ export class SessionMap {
     const currentCard = resolved.card.id
     const canonical = sessionTitleFor(entry, resolved.slot.name)
     if (existing) {
-      const oldCanonical = `鲸鱼娘｜${resolved.slot.name}｜${entryLabel(entry)}`
-      // D109/D111：只迁移「我们自己的旧规范标题」，用户手改的标题一律保留。
-      // 旧标题中段可能是档名，也可能是档 id（老版本/改名前的存量数据），两种都认。
-      const oldCanonicalById = `鲸鱼娘｜${resolved.slot.id}｜${entryLabel(entry)}`
-      const legacy = canonical !== oldCanonical
-        && (existing.title === oldCanonical || existing.title === oldCanonicalById)
-      const title = legacy ? canonical : (existing.title ?? '').trim() || canonical
+      // D109/D111/D136：只迁移「我们自己的旧规范标题」，用户手改的标题一律保留。
+      // 三代规范都认：鲸鱼娘｜档名｜功能名、鲸鱼娘｜档id｜功能名、鲸鱼娘｜功能名。
+      const oldTitles = new Set([
+        `鲸鱼娘｜${resolved.slot.name}｜${entryLabel(entry)}`,
+        `鲸鱼娘｜${resolved.slot.id}｜${entryLabel(entry)}`,
+        `鲸鱼娘｜${entryLabel(entry)}`,
+      ])
+      oldTitles.delete(canonical)
+      const legacy = oldTitles.has((existing.title ?? '').trim())
+      const title = legacy || !(existing.title ?? '').trim()
+        ? canonical
+        : (existing.title ?? '').trim()
       if (existing.cardId !== currentCard || existing.title !== title) {
         this.store.mutate((d) => {
           d.sessionMap[key] = { ...existing, cardId: currentCard, title }
@@ -329,7 +334,7 @@ export class SessionMap {
     return sessionId
   }
 
-  /** 给 (入口, 档) 会话打标题：D109 起 `鲸鱼娘｜<入口名>`（档已由文件夹区分）。 */
+  /** 给 (入口, 档) 会话打标题：D136 起只有 `<入口名>`（档由文件夹区分）。 */
   async titleSession(sessionId: string, entry: EntryId): Promise<void> {
     try {
       await this.deps.sessionController.rename({
