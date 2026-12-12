@@ -75,6 +75,18 @@ function validateTtsBinding(raw: unknown): TtsBinding | undefined | 'invalid' {
   return { channelId, voiceIds }
 }
 
+function validateTtsBindings(raw: unknown): TtsBinding[] | undefined | 'invalid' {
+  if (raw === null || raw === undefined || raw === '') return undefined
+  if (!Array.isArray(raw)) return 'invalid'
+  const out: TtsBinding[] = []
+  for (const item of raw) {
+    const one = validateTtsBinding(item)
+    if (one === 'invalid' || !one) return 'invalid'
+    out.push(one)
+  }
+  return out
+}
+
 function validateCapabilityPolicy(raw: unknown): CapabilityPolicy | 'invalid' {
   if (typeof raw !== 'object') return 'invalid'
   const obj = readBody(raw)
@@ -113,7 +125,7 @@ function confirmGuard(
 
 // ── /pet/v1/admin/slots ────────────────────────────────────────────────────
 
-const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-distill-enabled', 'set-workspace-folder', 'set-reply-char-limit', 'set-owner-title', 'set-capability', 'set-entries', 'delete'] as const
+const SLOT_OPS = ['create', 'rename', 'set-main-card', 'set-chat-model', 'set-tts-binding', 'set-tts-bindings', 'set-distill-enabled', 'set-workspace-folder', 'set-reply-char-limit', 'set-owner-title', 'set-capability', 'set-entries', 'delete'] as const
 
 export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpResult {
   const body = readBody(rawBody)
@@ -142,6 +154,8 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       if (chatModel === 'invalid') return { ok: false, error: 'chatModel 需要 {provider, model}（或 null 清除）', status: 400 }
       const ttsBinding = validateTtsBinding(body.ttsBinding)
       if (ttsBinding === 'invalid') return { ok: false, error: 'ttsBinding 需要 {channelId, voiceIds[]}（或 null 清除）', status: 400 }
+      const ttsBindings = validateTtsBindings(body.ttsBindings)
+      if (ttsBindings === 'invalid') return { ok: false, error: 'ttsBindings 需要 [{channelId, voiceIds[]}]（或 null 清除）', status: 400 }
       const capabilities: Record<string, CapabilityPolicy> = {}
       if (body.capabilities !== undefined) {
         if (typeof body.capabilities !== 'object' || body.capabilities === null) {
@@ -164,6 +178,7 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
           ...(mainCardId ? { mainCardId } : {}),
           ...(body.chatModel !== undefined && body.chatModel !== null && body.chatModel !== '' ? { chatModel } : {}),
           ...(body.ttsBinding !== undefined && body.ttsBinding !== null && body.ttsBinding !== '' ? { ttsBinding } : {}),
+          ...(ttsBindings?.length ? { ttsBindings } : {}),
           replyCharLimit: limit.value,
           ...(ownerTitle ? { ownerTitle } : {}),
           capabilities,
@@ -198,6 +213,14 @@ export function handleAdminSlots(deps: AdminOpDeps, rawBody: unknown): AdminOpRe
       const binding = validateTtsBinding(body.ttsBinding)
       if (binding === 'invalid') return { ok: false, error: 'ttsBinding 需要 {channelId, voiceIds[]}（或 null 清除）', status: 400 }
       const outcome = deps.slots.setTtsBinding(str(body.slotId).trim(), binding)
+      return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
+    }
+    case 'set-tts-bindings': {
+      const missing = need(body, 'slotId')
+      if (missing) return { ok: false, error: missing, status: 400 }
+      const bindings = validateTtsBindings(body.ttsBindings)
+      if (bindings === 'invalid') return { ok: false, error: 'ttsBindings 需要 [{channelId, voiceIds[]}]（或 null 清除）', status: 400 }
+      const outcome = deps.slots.setTtsBindings(str(body.slotId).trim(), bindings)
       return { ok: outcome.ok, error: outcome.error, note: outcome.note, status: outcome.ok ? undefined : 409 }
     }
     case 'set-distill-enabled': {

@@ -37,7 +37,7 @@ test('每个 <select> 都用 inputStyle（同一套明暗配色，不另起一�
   const tags = source.match(/h\('select',\s*\{[^}]*\}/g) ?? []
   assert.ok(tags.length >= 2, `应至少有 2 处 select，实际 ${tags.length}`)
   for (const tag of tags) {
-    assert.match(tag, /style:\s*inputStyle/, `select 未共用 inputStyle —— ${tag.replace(/\s+/g, ' ')}`)
+    assert.match(tag, /style:\s*[^}]*inputStyle/, `select 未共用 inputStyle —— ${tag.replace(/\s+/g, ' ')}`)
   }
 })
 
@@ -70,13 +70,14 @@ test('聊天模型保存：不在 DSH 目录里的供应商会被移除（目录
   assert.match(chat, /不在 DSH 目录里，保存时会被移除/, '界面必须显式列出将被移除的供应商')
 })
 
-test('D130：TTS 音色下拉 + 音调字段（0 = 默认）', () => {
+test('D130/D179：TTS 音色下拉；Edge 改为兜底开关后音调字段退役', () => {
   const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
   assert.match(tts, /fetch\('\/pet\/v1\/admin\/tts\/voices'\)/, '音色目录走管理端点')
   assert.doesNotMatch(tts, /value: ring\.voice, placeholder: protocol\.voice/, '旧的手填音色文本框已退役')
   assert.match(tts, /'data-voice-picker': ''/, '音色改为可展开的自定义下拉（× 删除需要按钮，原生 option 放不下）')
   assert.match(tts, /availableVoices\(ring, index, voiceEntry\)/, '下拉内容 = 服务端目录 + 手动音色 − 隐藏名单')
-  assert.match(tts, /'音调（Hz，0 = 默认）'/, '音调字段存在')
+  assert.doesNotMatch(tts, /'音调（Hz，0 = 默认）'/, 'Edge 不是供应商环，音调字段不再存在')
+  assert.match(tts, /启用 Edge TTS 兜底/, 'Edge 只剩兜底开关')
   assert.match(tts, /pitch: Math\.max\(-100, Math\.min\(100, Math\.round\(Number\(ring\.pitch\)/, '音调随保存落配置')
 })
 
@@ -115,15 +116,66 @@ test('D132：档卡推理等级删除（默认按模型 + 通道默认），卡�
   assert.match(qq, /tab === 'official'/, '官方 Bot 分区')
 })
 
-test('D131：档卡绑定只选供应商，模型 / 音色 / 语速 / 音调不再重复配置；Edge TTS 必须出现在下拉里', () => {
+test('D131/D179：档卡只选模型供应商；TTS 可加多个、按行序，音色目录与语音合成同源', () => {
   const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
   assert.doesNotMatch(editor, /field\('模型',/, '档卡不再让用户重选模型 id')
-  assert.doesNotMatch(editor, /field\('音色（下拉）'/, '档卡不再让用户重选音色')
   assert.doesNotMatch(editor, /field\('语速|field\('音调/, '档卡不再重复语速/音调输入框')
   assert.match(editor, /configuredChatProviders\.find\(\(o\) => o\.value === provider\)/, '模型 id 从聊天链里已配的供应商带出')
-  assert.match(editor, /voiceIds: \[\]/, 'TTS 绑定不写音色，执行时走环默认')
-  const slotEditor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function ComponentsOverview'))
-  assert.match(slotEditor, /data\.ttsChannels/, 'TTS 下拉融合总览渠道（Edge TTS 等从 patch 来的环不能漏）')
+  assert.match(editor, /field\('音色', selectInput\(String\(row\.voiceIds/, '每行可选 TTS 音色')
+  assert.match(editor, /voiceIds = String\(row\?\.voiceIds \|\| ''\)\.split\(','\)/, '音色写进档级 TTS 绑定')
+  assert.match(editor, /＋ 添加 TTS 供应商/, '可添加多个绑定')
+  assert.match(editor, /moveTts\(i, -1\)/, '绑定顺序可上移')
+  assert.match(editor, /op: 'set-tts-bindings'/, '保存写多绑定 op')
+  assert.match(editor, /voiceOptionsFor\(/, '音色下拉复用语音合成页同款目录')
+  const slotEditor = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  assert.match(slotEditor, /data\.ttsChannels/, 'TTS 下拉融合总览渠道（patch 来的环不能漏）')
+  assert.match(slotEditor, /ringKey: voiceRingKey\(ring, i\)/, '音色偏好 key 与语音合成页一致')
+})
+
+test('D183：Breeze 目录拉取失败时档卡显式提示，不把当前 voc_ 音色当全部', () => {
+  const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  assert.match(slots, /error: String\(voiceEntry\?\.error \|\| ''\)/, '目录错误随渠道带进档卡')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /ttsVoiceError/, '档卡有目录失败提示')
+  assert.match(editor, /音色目录读取失败：\$\{ttsVoiceError\}/, '提示文案带具体原因')
+})
+
+test('D182：新增档 TTS 绑定行默认选中首个供应商，音色目录立即可用', () => {
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /const defaultTtsChannelId = ttsOptions\[0\]\?\.value \|\| ''/, '默认取首个已配供应商')
+  assert.match(editor, /setTtsDrafts\(\[\.\.\.ttsDrafts, \{ channelId: defaultTtsChannelId, voiceIds: '' \}\]\)/, '新增行带供应商 id，不再空串')
+  assert.match(editor, /\{ value: '', label: '（先选供应商）' \}/, '清空选择有显式占位项')
+})
+
+test('D181：档卡 TTS 下拉不列 Edge，音色目录随配置刷新且紧凑显示', () => {
+  const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
+  assert.match(slots, /configSnapshot\?\.value\?\.ttsChain \|\| \[\]\)\.filter\(\(ring\) => String\(ring\?\.id \|\| ''\)\.trim\(\) !== 'edge-tts'\)/, '档卡渠道列表过滤掉 Edge 环')
+  assert.match(slots, /\}, \[reloadTick, configSnapshot\?\.revision\]\)/, '音色目录跟随配置 revision 重新拉取')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /slotSelectFieldStyle = \{ flex: '0 1 200px'/, '档卡 TTS 下拉固定紧凑宽度')
+  assert.match(editor, /shortVoice\(full, 22\)/, '超长音色名（样本 data URL）截断显示')
+  assert.match(editor, /title: full/, '完整名称放 title 不丢失信息')
+  assert.match(editor, /seen\.has\(o\.value\)/, '同名音色去重')
+})
+
+test('D180：换供应商/协议时音色 ID 不串用（各自重置，MiMo 样本例外）', () => {
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqStatusCard'))
+  assert.match(tts, /const nextVoice = sample && next\.id === 'mimo-chat' \? ring\.voice : \(next\.voice \|\| ''\)/, '语音合成页换协议 = 新协议默认音色')
+  assert.doesNotMatch(tts, /ring\.voice \|\| next\.voice \|\| ''/, '不再把上一家音色带到新协议')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /patchTts\(i, \{ channelId: v, voiceIds: '' \}\)/, '档卡换供应商清空已选音色')
+})
+
+test('D178：档卡音色下拉与「语音合成」页面共用同一目录口径（隐藏 / 手动添加即时同步）', () => {
+  const shared = source.slice(source.indexOf('function voiceOptionsFor'), source.indexOf('function normalizeTtsRing'))
+  assert.match(shared, /base\.filter\(\(v\) => !hidden\.includes\(v\.value\)\)/, '服务端目录去掉用户隐藏的音色')
+  assert.match(shared, /custom\.filter\(\(v\) => !hidden\.includes\(v\.id\)\)/, '手动添加的音色进下拉')
+  assert.match(shared, /ring\?\.voicePrefsKey \|\| voiceRingKey\(ring, index\)/, '档卡按供应商的偏好 key 复用同一份 localStorage')
+  const tts = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqStatusCard'))
+  assert.match(tts, /const availableVoices = \(ring, index, entry\) => voiceOptionsFor\(ring, index, entry, voicePrefs, ring\?\.voice\)/, '语音合成页也走共享函数')
+  const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
+  assert.match(editor, /loadVoicePrefs\(\)/, '档卡每次渲染读取同一份音色偏好')
+  assert.match(editor, /'（用供应商默认音色）'/, '空音色 = 走环默认')
 })
 
 test('D130：四链供应商可命名，档卡绑定下拉读已配置的名字', () => {
@@ -134,7 +186,7 @@ test('D130：四链供应商可命名，档卡绑定下拉读已配置的名字'
   const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
   assert.doesNotMatch(editor, /'＋ 绑定模型'|'＋ 绑定 TTS'/, '档卡不再有绑定按钮')
   assert.match(editor, /'（未绑定，走链首）'/, '聊天模型常驻下拉含未绑定项')
-  assert.match(editor, /'（未绑定，走链首 \+ 环默认音色）'/, 'TTS 常驻下拉含未绑定项')
+  assert.match(editor, /未绑定 = 走「语音合成」链，每家用自己的音色，失败逐个试，最后 Edge 兜底/, 'TTS 未绑定说明')
   assert.match(editor, /configuredChatProviders/, '聊天下拉来自聊天链已配置供应商')
   assert.match(editor, /configuredTtsChannels/, 'TTS 下拉来自语音合成链已配置供应商')
 })
@@ -381,7 +433,7 @@ test('D129：档卡只有一个「保存」按钮（基本信息 / 模型 / TTS 
   assert.match(editor, /const saveAll = async/, '统一保存入口必须存在')
   assert.doesNotMatch(editor, /'保存基本信息'|'保存模型绑定'|'保存 TTS 绑定'|'保存能力开关'/, '分段保存按钮全部退役')
   assert.match(editor, /onClick: saveAll,[\s\S]{0,80}justSaved \? '✓ 已保存' : \(isNew \? '保存（新建档）' : '保存'\)/, '只留一个「保存」按钮（带保存成功回显）')
-  for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-owner-title', 'set-reply-char-limit', 'set-chat-model', 'set-tts-binding', 'set-capability']) {
+  for (const op of ['rename', 'set-main-card', 'set-workspace-folder', 'set-owner-title', 'set-reply-char-limit', 'set-chat-model', 'set-tts-bindings', 'set-capability']) {
     assert.match(editor, new RegExp(`op: '${op}'`), `统一保存必须覆盖 ${op}`)
   }
   assert.match(editor, /useEffect\(\(\) => \{ setCapsDraft/, '能力草稿随服务端字段同步（避免保存后回显旧值）')
@@ -433,9 +485,10 @@ test('D114：入口绑定按通道分散到各自功能区（档与入口页不�
   assert.doesNotMatch(slotsEditor, /op: 'rebind'/, '档与入口页不得再出现换绑操作')
 })
 
-test('TtsFields 各档语音绑定行：读 channelId/voiceIds（D64 字段名修复）', () => {
-  assert.match(source, /slot\.ttsBinding\.channelId/, '绑定行必须读 channelId（旧 voiceId 恒空）')
-  assert.match(source, /slot\.ttsBinding\.voiceIds/, '音色列表必须读 voiceIds')
+test('TtsFields 各档语音绑定行：读 channelId/voiceIds，多绑定按行展示（D179）', () => {
+  assert.match(source, /const list = \(slot\.ttsBindings \|\| \[\]\)\.length \? slot\.ttsBindings : \(slot\.ttsBinding \? \[slot\.ttsBinding\] : \[\]\)/, '优先读有序多绑定，兼容存量单绑定')
+  assert.match(source, /\$\{b\.channelId\}/, '绑定行读 channelId')
+  assert.match(source, /b\.voiceIds\?\.length/, '音色列表读 voiceIds')
   assert.doesNotMatch(source, /slot\.ttsBinding\.voiceId\b/, '旧字段名 voiceId 已退役')
   assert.doesNotMatch(source, /slot\.ttsBinding\.channel\b/, '旧字段名 channel 已退役')
 })
@@ -561,9 +614,10 @@ test('视觉模型（D83）：聊天配置里可单独选 provider + model，可
   assert.match(source, /清空（跟随聊天模型）/, '清空按钮 = 跟随聊天链')
 })
 
-test('TTS edge-tts（D84/D146）：edge 环只留音色/语速，非 edge 只留明文 API Key', () => {
-  assert.match(source, /id: 'edge-tts', label: 'Edge TTS/, '协议下拉含 Edge TTS')
-  assert.match(source, /ring\.id === 'edge-tts' && ring\.voice/, 'edge 环只填音色也允许保存')
+test('TTS edge-tts（D179）：Edge 只留兜底开关，非 edge 才列协议与明文 API Key', () => {
+  assert.match(source, /const TTS_SUPPLIER_PROTOCOLS = TTS_PROTOCOLS\.filter\(\(p\) => p\.id !== 'edge-tts'\)/, 'Edge 不进供应商协议下拉')
+  assert.match(source, /path: \['edgeTtsFallback'\]/, '兜底开关随配置一起保存')
+  assert.doesNotMatch(source, /ring\.id === 'edge-tts' && ring\.voice/, '不再保存 edge 供应商环')
   assert.match(source, /protocol\.id !== 'edge-tts'[\s\S]*?'API Key（明文）'/, '非 edge 环只暴露明文 API Key')
   assert.doesNotMatch(source, /凭据名/, 'D146：整个配置页不再出现凭据名字样')
 })
@@ -664,11 +718,14 @@ test('D143：称呼已从必备配置移到档卡，各档独立设置（留空 
   const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
   assert.match(editor, /const \[titleDraft, setTitleDraft\] = useState\(slot\.ownerTitle \|\| ''\)/, '档卡草稿读档级称呼')
   assert.match(editor, /useEffect\(\(\) => \{ setTitleDraft\(slot\.ownerTitle \|\| ''\) \}, \[slot\.ownerTitle\]\)/, '称呼草稿随服务端字段同步')
-  assert.match(editor, /field\('主人称呼（本档专用；空 = 由角色卡决定）'/, '档卡有称呼输入框')
+  assert.match(editor, /field\('主人称呼（本档专用；多个用逗号分隔；空 = 由角色卡决定）'/, '档卡有称呼输入框（支持多个）')
   assert.match(editor, /op: 'set-owner-title', slotId: slot\.id, title/, '保存写档级 set-owner-title')
   assert.match(editor, /ownerTitle: title,[\s\S]{0,80}replyCharLimit: limit\.value/, '新建档一次带上称呼')
-  assert.match(editor, /slice\(0, 32\)/, '超长截断 32 字')
+  assert.match(editor, /const cleanTitle = \(value\) =>/, 'D174：前端多别名清洗')
+  assert.match(editor, /split\(\/\[,，、\]\/\)/, '逗号 / 顿号分隔')
+  assert.match(editor, /slice\(0, 32\)/, '每个称呼超长截断 32 字')
   assert.match(editor, /各档可不同/, '页面说明各档独立')
+  assert.match(editor, /多个别名（逗号 \/ 顿号分隔，最多 6 个）/, '页面说明多个别名')
   const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
   assert.match(slots, /ownerTitle: '', replyCharLimit: null/, '新建档空白模板带称呼字段')
 })
@@ -684,7 +741,7 @@ test('D144/D145/D149：音色下拉旁试听/重置按钮 + MiMo 原生协议/�
   assert.match(editor, /}, '重置'\)\)/, '试听旁有重置按钮')
   assert.match(editor, /new Audio\(url\)/, '试听直接播放音频')
   assert.match(source, /id: 'mimo-chat', label: 'OpenAI 兼容（\/chat\/completions）'/, 'MiMo 协议按后缀标注，不写厂商名')
-  assert.match(source, /MIMO_PRESET_VOICES = \['mimo_default'/, '切协议时旧克隆 ID 有预置回退')
+  assert.match(source, /nextVoice = sample && next\.id === 'mimo-chat' \? ring\.voice : \(next\.voice \|\| ''\)/, '换协议重置为该协议默认音色，样本仅在 MiMo 内保留')
   assert.match(editor, /const importSampleForAdd = async \(event\) =>/, '克隆音色样本在「添加音色」表单里读入')
   assert.match(editor, /accept: '\.mp3,\.wav,audio\/mpeg,audio\/wav'/, '仅接受 mp3/wav 样本')
   assert.match(editor, /}, '导入样本'\)/, '导入样本按钮')
@@ -725,12 +782,12 @@ test('D150：导入样本存成 data URL（官方要 data:audio/…;base64，裸
   assert.match(tts, /return `data:\$\{mime\};base64,\$\{raw\}`/, '后端把裸 base64 自动补前缀')
 })
 
-test('D153：音调输入只在 Edge 环渲染；MiMo 语速标注近似控制', () => {
+test('D153/D179：音调字段随 Edge 供应商环退役；MiMo 语速标注近似控制', () => {
   const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
-  assert.match(editor, /D153：音调只有 Edge TTS 支持[\s\S]{0,300}音调（Hz，0 = 默认）/, '音调字段包在 edge 条件里')
+  assert.doesNotMatch(editor, /音调（Hz，0 = 默认）/, 'Edge 不再是供应商环，音调输入已删')
   assert.doesNotMatch(editor, /音调目前只对 Edge TTS 生效/, '旧的无效提示文案已删')
   assert.match(editor, /MiMo 无数字语速参数，按官方提示词近似控制/, 'MiMo 语速给出近似说明')
-  assert.match(source, /音调（音调仅 Edge TTS）在「语音合成」里按供应商配置/, '档卡提示同步')
+  assert.match(source, /档内绑定失败不走全局链，直接用 Edge 兜底；Edge 未开或也失败则只输出文本/, '档卡提示同步')
 })
 
 test('D154：音色下拉无协议默认项、只显示名称不露 id、目录失败不红色报错', () => {
@@ -738,9 +795,10 @@ test('D154：音色下拉无协议默认项、只显示名称不露 id、目录�
   assert.doesNotMatch(tts, /value: '', label: '（用协议默认音色）'/, '下拉不再有协议默认音色选项')
   assert.doesNotMatch(tts, /（用协议默认音色）/, '连空态文案一并去掉')
   assert.match(tts, /'（未选音色）'/, 'voice 为空时按钮显示未选音色')
-  assert.match(tts, /label: String\(v\.name \|\| ''\)\.trim\(\) \|\| v\.id/, '服务端目录音色只显示 name')
-  assert.doesNotMatch(tts, /`\$\{v\.name\}（\$\{v\.id\}）`/, '不再显示「名称（id）」')
-  assert.match(tts, /label: String\(v\.label \|\| ''\)\.trim\(\) \|\| shortVoice\(v\.id\)/, '手动音色显示用户填的名称')
+  const shared = source.slice(source.indexOf('function voiceOptionsFor'), source.indexOf('function normalizeTtsRing'))
+  assert.match(shared, /label: String\(v\.name \|\| ''\)\.trim\(\) \|\| v\.id/, '服务端目录音色只显示 name')
+  assert.doesNotMatch(shared, /`\$\{v\.name\}（\$\{v\.id\}）`/, '不再显示「名称（id）」')
+  assert.match(shared, /label: String\(v\.label \|\| ''\)\.trim\(\) \|\| shortVoice\(v\.id\)/, '手动音色显示用户填的名称')
   assert.doesNotMatch(tts, /voiceEntry\?\.error \? h\('span', \{ style: \{ fontSize: 11\.5, color: 'var\(--destructive/, '目录拉取失败不再红色报错')
 })
 
@@ -758,14 +816,15 @@ test('D155：音色下拉第一行搜索（名称/ID 过滤、无结果提示、
 
 test('D156：已移除音色不回到下拉；目录失败不把当前 voice_id 冒充音色名', () => {
   const editor = source.slice(source.indexOf('function TtsConfigPage'), source.indexOf('function QqConfigPage'))
-  assert.match(editor, /ring\.voice && !hidden\.includes\(ring\.voice\) && !list\.some/, '隐藏的当前音色不再被「当前配置」兜底塞回列表')
+  const shared = source.slice(source.indexOf('function voiceOptionsFor'), source.indexOf('function normalizeTtsRing'))
+  assert.match(shared, /currentVoice && !hidden\.includes\(currentVoice\) && !list\.some/, '隐藏的当前音色不再被「当前配置」兜底塞回列表')
   assert.match(editor, /candidates\.find\(\(id\) => id && id !== voiceId && !hidden\.includes\(id\)\)/, '× 当前音色时按本次 hidden 选下一个，不用异步旧 state')
   assert.match(editor, /音色已从列表移除/, '按钮不再把已移除音色的 ID 冒出来')
   assert.match(editor, /\}, \[view, snapshot\?\.revision\]\)/, '保存后按 revision 重拉目录，不用退出设置页')
   const tts = readFileSync(fileURLToPath(new URL('../package/src/tts.ts', import.meta.url)), 'utf8')
   assert.doesNotMatch(tts, /const own = current \? \[\{ id: current, name: current \}\] : \[\]/, '服务端不再伪造 name=ID 的当前音色项')
   assert.match(tts, /AbortSignal\.timeout\(8_000\)/, 'Breeze 目录超时放宽到 8s')
-  assert.match(tts, /attempt < 2/, '瞬时失败重试一次')
+  assert.match(tts, /attempt < \(cacheKey\.startsWith.*\? 2 : 1\)/, '首个官方口径瞬时失败重试一次，其余候选不重复打')
 })
 
 test('D157：试听留住 Audio 引用 + 空音频拦截，避免偶发无声', () => {

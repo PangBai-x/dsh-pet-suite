@@ -69,7 +69,7 @@ M0 只读探针插件（鲸鱼娘 × DSH 多通道，见 `docs/DEVELOPMENT.md` �
 - ✅ **desktop profile 加载成功**（用户重启桌面端后）：`/pet/v1/health` 在桌面宿主端口应答 200（`sessionQuery:true`，Electron 内嵌 Node v24.21.0）；未认证 `/pet/v1/sessions` → 401，与 standalone 行为一致。注意：桌面宿主单进程（PID 7096）有**三个** webServer 监听口（62082/62084/62085），探针路由在三者上均可访问——cordis fiber 随 webServer 实例 fork，`register` 逐实例生效。
 - ✅ **浏览器验收（standalone 宿主，真实浏览器）**：`GET /?token=<启动令牌>` 登录 → 303 → cookie → `/pet/v1/sessions` 列出 8 会话（含标题「录音文件处理」）→ `/sessions/{id}/messages?limit=3` 显示真实对话 JSON（counts total:70 / user:16 / assistant:25 / tool:26）。
 - ⚠️ **桌面端形态甲无浏览器登录面**：桌面宿主 `GET /` 未认证即 401，但产品不向用户暴露带 token 的启动 URL（Electron 主进程代码无 `authenticatedUrl` 出口；launchToken 为 BrowserAuth 私有）——形态甲的浏览器口=mobile 插件（设备密钥，非 cookie），与 D14 复审「mobile UI 为甲的浏览器口」一致。跨机浏览器路径在形态乙（`dsh web`）可用；pet 客户端（M2）的远程鉴权按此裁定走组网+形态乙或 mobile 设备密钥面。
-- ✅ **跨设备验收（2026-11-22，用户实测）**：第二台设备（手机，同一家庭 LAN）打开 `http://192.168.1.141:3080/?token=…` 登录后访问 `/pet/v1/sessions`，成功返回会话 JSON。**M0 验收清单全部完成**。Tailscale 组网留部署期（§9-19）。
+- ✅ **跨设备验收（2026-11-22，用户实测）**：第二台设备（手机，同一家庭 LAN）打开 `http://192.168.1.141:3080/?token=…` 登录后访问 `/pet/v1/sessions`，成功返回会话 JSON。**M0 验收清单全部完成**。公网域名 + HTTPS 反代留部署期（§9-19 / D177）。
 
 ## 单测
 

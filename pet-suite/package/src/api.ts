@@ -108,6 +108,8 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
       mainCardId: slot.mainCardId,
       chatModel: slot.chatModel ?? null,
       ttsBinding: slot.ttsBinding ?? null,
+      /** D179：有序多绑定（执行面优先）。 */
+      ttsBindings: slot.ttsBindings ?? [],
       capabilities: slot.capabilities,
       /** D109：档会话目录（相对 workspace 根路径；空 = 用档名）。 */
       workspaceFolder: slot.workspaceFolder ?? '',
@@ -421,7 +423,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
 
     // ── D130 TTS 音色目录（音色下拉的数据源；地址/密钥不下发）──────────
     if (req.method === 'GET' && normalized === '/pet/v1/admin/tts/voices') {
-      const channels = await Promise.all(cfg.ttsChain.map(async (ring, i) => {
+      // D179：Edge 只是兜底开关，不再作为可选供应商出现在音色目录里。
+      const channels = await Promise.all(cfg.ttsChain.filter((ring) => String(ring.id || '').trim() !== 'edge-tts').map(async (ring, i) => {
         const id = String(ring.channelId ?? '').trim() || ring.id || `ring-${i + 1}`
         const result = await ttsVoicesForRing(ring)
         return {

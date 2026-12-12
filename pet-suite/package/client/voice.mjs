@@ -607,9 +607,10 @@ window.__ModuleLoader__.load({
         // D84：微软 Edge 在线朗读（免费兜底）——零配置，只需音色名
         { id: 'edge-tts', label: 'Edge TTS（微软在线朗读 · 免费）', base: '', model: '', voice: 'zh-CN-XiaoxiaoNeural' },
       ]
+      // D179：Edge 不参与供应商排序，只做最低优先级兜底开关；协议下拉不再列它。
+      const TTS_SUPPLIER_PROTOCOLS = TTS_PROTOCOLS.filter((p) => p.id !== 'edge-tts')
       const EMPTY_TTS_RING = { id: 'openai-speech', name: '', baseUrl: '', model: 'tts-1', voice: 'alloy', speed: 1, pitch: 0, apiKeyEnv: '', apiKey: '' }
       // D145：切到 MiMo 协议时，旧兼容面留下的克隆 ID 在官方接口无效 → 回退预置默认。
-      const MIMO_PRESET_VOICES = ['mimo_default', '冰糖', '茉莉', '苏打', '白桦', 'Mia', 'Chloe', 'Milo', 'Dean']
       // D148：官方文档口径 = 样本转 base64 后 ≤10MB（原始 mp3/wav 约 ≤7.5MB）。
       const MIMO_SAMPLE_MAX_B64 = 10 * 1024 * 1024
       // D149：音色目录 = 服务端目录 ∪ 手动添加 − 用户隐藏。隐藏名单/手动音色只存在浏览器本地，
@@ -640,6 +641,22 @@ window.__ModuleLoader__.load({
         return /^data:audio\/[a-z0-9.+-]+;base64,[A-Za-z0-9+/]{128,}={0,2}$/i.test(text)
           || /^[A-Za-z0-9+/]{128,}={0,2}$/.test(text)
       }
+      // D178：音色下拉的唯一口径——服务端目录 ∪ 手动添加 − 隐藏名单，再保留未隐藏的当前值。
+      // 语音合成页与档卡 TTS 绑定共用：前者改了隐藏/手动音色，后者下次打开读同一份 localStorage 即同步。
+      function voiceOptionsFor(ring, index, entry, prefs, currentVoice = '') {
+        const key = ring?.voicePrefsKey || voiceRingKey(ring, index)
+        const base = (entry?.voices || []).map((v) => ({ value: v.id, label: String(v.name || '').trim() || v.id }))
+        const hidden = prefs?.hidden?.[key] || []
+        const custom = prefs?.custom?.[key] || []
+        const list = [
+          ...base.filter((v) => !hidden.includes(v.value)),
+          ...custom.filter((v) => !hidden.includes(v.id)).map((v) => ({ value: v.id, label: String(v.label || '').trim() || shortVoice(v.id) })),
+        ]
+        if (currentVoice && !hidden.includes(currentVoice) && !list.some((v) => v.value === currentVoice)) {
+          list.push({ value: currentVoice, label: `${shortVoice(currentVoice)}（当前配置）` })
+        }
+        return list
+      }
 
       function normalizeTtsRing(ring) {
         const protocol = TTS_PROTOCOLS.find((p) => p.id === (ring?.id || 'openai-speech')) || TTS_PROTOCOLS[0]
@@ -660,8 +677,11 @@ window.__ModuleLoader__.load({
 
       function TtsConfigPage({ view, form }) {
         const snapshot = form?.state
-        const saved = Array.isArray(snapshot?.value?.ttsChain) ? snapshot.value.ttsChain : []
+        const savedAll = Array.isArray(snapshot?.value?.ttsChain) ? snapshot.value.ttsChain : []
+        // D179：Edge 不再是供应商环，只留兜底开关；存量配置里的 Edge 环读出来但不再展示/排序。
+        const saved = savedAll.filter((ring) => String(ring?.id || '').trim() !== 'edge-tts')
         const [draft, setDraft] = useState(null)
+        const [edgeFallback, setEdgeFallback] = useState(snapshot?.value?.edgeTtsFallback !== false)
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         const [voices, setVoices] = useState([])
@@ -751,12 +771,14 @@ window.__ModuleLoader__.load({
                 apiKey: String(ring.apiKey || '').trim(),
               }
             })
-            // D84：edge 环只填了音色也要保存（它不需要地址/模型）
-            .filter((ring) => ring.baseUrl || ring.model || (ring.id === 'edge-tts' && ring.voice))
+            .filter((ring) => ring.baseUrl || ring.model || ring.voice)
           setSaving(true)
           setStatus('保存中…')
           try {
-            const ok = await form.mutate([{ op: 'set', path: ['ttsChain'], value: clean }], snapshot?.revision)
+            const ok = await form.mutate([
+              { op: 'set', path: ['ttsChain'], value: clean },
+              { op: 'set', path: ['edgeTtsFallback'], value: edgeFallback },
+            ], snapshot?.revision)
             if (ok) {
               setDraft(null)
               setStatus('已保存（下一次朗读生效）')
@@ -820,22 +842,7 @@ window.__ModuleLoader__.load({
         // D149/D154：可用音色 = 服务端目录（去掉隐藏）+ 手动添加（去掉隐藏）；当前值若不在目录里，保留为「当前配置」。
         // D154：只显示音色名称（不露 id）——服务端目录的 name 是友好名，手动添加的是用户填的显示名；
         //       没有协议默认音色选项（voice 为空时按钮显示「未选音色」，由合成链自行兜底）。
-        const availableVoices = (ring, index, entry) => {
-          const key = voiceRingKey(ring, index)
-          const base = (entry?.voices || []).map((v) => ({ value: v.id, label: String(v.name || '').trim() || v.id }))
-          const hidden = voicePrefs.hidden[key] || []
-          const custom = voicePrefs.custom[key] || []
-          const list = [
-            ...base.filter((v) => !hidden.includes(v.value)),
-            ...custom.filter((v) => !hidden.includes(v.id)).map((v) => ({ value: v.id, label: String(v.label || '').trim() || shortVoice(v.id) })),
-          ]
-          // D156：被 × 移除的当前音色不再被「当前配置」兜底重新塞回列表；
-          // 目录里没有但用户没移除的音色仍保留，避免切协议/目录失败时丢选中值。
-          if (ring.voice && !hidden.includes(ring.voice) && !list.some((v) => v.value === ring.voice)) {
-            list.push({ value: ring.voice, label: `${shortVoice(ring.voice)}（当前配置）` })
-          }
-          return list
-        }
+        const availableVoices = (ring, index, entry) => voiceOptionsFor(ring, index, entry, voicePrefs, ring?.voice)
         const updateVoicePrefs = (next) => {
           setVoicePrefs(next)
           if (!persistVoicePrefs(next)) setStatus('音色列表已改，但浏览器存储超限无法长期记住（本次会话仍有效）')
@@ -963,33 +970,23 @@ window.__ModuleLoader__.load({
             value: ring.id,
             style: inputStyle,
             onChange: (e) => {
-              const next = TTS_PROTOCOLS.find((p) => p.id === e.currentTarget.value) || TTS_PROTOCOLS[0]
-              const edge = next.id === 'edge-tts'
-              // D150/D152：样本 data URL 不随协议乱带——切到 mimo 保留（克隆要用），
-              // 切到 breeze/其他协议清掉，避免把 10MB base64 塞进 voice_id 路径。
+              const next = TTS_SUPPLIER_PROTOCOLS.find((p) => p.id === e.currentTarget.value) || TTS_SUPPLIER_PROTOCOLS[0]
+              // D180：音色 id 属于供应商/协议——换协议一律重置为该协议的默认音色，
+              // 不把上一家（如供应商1 的 alloy）带到新供应商。MiMo 样本 data URL 是
+              // 显式导入的克隆样本，只有继续留在 mimo 协议时才保留（否则塞进 voice_id 路径必炸）。
               const sample = isSampleVoice(ring.voice)
-              const nextVoice = edge
-                ? (protocol.id === 'edge-tts' ? ring.voice : next.voice)
-                : sample
-                  ? (next.id === 'mimo-chat' ? ring.voice : next.voice)
-                  : next.id === 'mimo-chat' && ring.voice && !MIMO_PRESET_VOICES.includes(ring.voice)
-                    ? next.voice
-                    : (ring.voice || next.voice || '')
+              const nextVoice = sample && next.id === 'mimo-chat' ? ring.voice : (next.voice || '')
               const intoBreeze = next.id === 'breeze-tts' && ring.id !== 'breeze-tts'
               update(index, {
                 id: next.id,
-                // edge 不需要地址/凭据/模型；切到 breeze 时把 OpenAI 地址/模型换成官方默认
-                baseUrl: edge ? '' : (intoBreeze ? next.base : (ring.baseUrl || next.base || '')),
-                model: edge ? '' : (intoBreeze ? next.model : (ring.model || next.model || '')),
+                baseUrl: intoBreeze ? next.base : (ring.baseUrl || next.base || ''),
+                model: intoBreeze ? next.model : (ring.model || next.model || ''),
                 voice: nextVoice,
-                apiKey: edge ? '' : ring.apiKey,
-                apiKeyEnv: edge ? '' : ring.apiKeyEnv,
+                apiKey: ring.apiKey,
+                apiKeyEnv: ring.apiKeyEnv,
               })
             },
-          }, TTS_PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label))),
-          protocol.id === 'edge-tts'
-            ? h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '微软 Edge 在线朗读：免费、无需密钥；地址/模型/凭据这一环自动忽略。放在链尾做兜底最合适。')
-            : null,
+          }, TTS_SUPPLIER_PROTOCOLS.map((p) => h('option', { key: p.id, value: p.id, style: optionStyle }, p.label))),
           protocol.id !== 'edge-tts'
             ? h('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap' } },
               h('div', { style: { flex: '1 1 320px', display: 'flex', flexDirection: 'column', gap: 4 } },
@@ -1120,21 +1117,24 @@ window.__ModuleLoader__.load({
               h('input', { type: 'number', min: 0.5, max: 2, step: 0.05, value: ring.speed, style: inputStyle, onChange: (e) => update(index, { speed: Number(e.currentTarget.value) }) }),
               protocol.id === 'mimo-chat'
                 ? h('span', { style: { fontSize: 11, opacity: 0.7 } }, 'MiMo 无数字语速参数，按官方提示词近似控制')
-                : null),
-            // D153：音调只有 Edge TTS 支持——非 Edge 环整个字段不渲染，不留无效控件。
-            protocol.id === 'edge-tts'
-              ? h('div', { style: { flex: '0 1 120px', display: 'flex', flexDirection: 'column', gap: 4 } },
-                h('label', { style: labelStyle }, '音调（Hz，0 = 默认）'),
-                h('input', { type: 'number', min: -100, max: 100, step: 5, value: ring.pitch ?? 0, style: inputStyle, onChange: (e) => update(index, { pitch: Number(e.currentTarget.value) }) }))
-              : null),
+                : null)),
           )
         })
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h('p', { style: { margin: 0, fontSize: 12, opacity: 0.75, lineHeight: 1.6 } },
-            '桌宠 / QQ / Web 的朗读共用这一份合成配置；链首是主供应商，失败自动顺延下一环。桌宠设置里的 TTS 只剩「本地兜底」，DSH 连不上或这里未配置时才会用。'),
+            '桌宠 / QQ / Web 的朗读共用这一份合成配置；链首是主供应商，失败按这里配置的顺序逐个试，每家用自己的音色。Edge TTS 不参与排序，只作为最后兜底。'),
           cards.length === 0
-            ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有供应商。至少加一个，桌宠才会用 DSH 合成语音。')
+            ? h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '还没有供应商；仅靠 Edge 兜底也能朗读。')
             : cards,
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
+            h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },
+              h('input', {
+                type: 'checkbox', checked: edgeFallback, disabled: !writable,
+                onChange: (e) => { setStatus(''); setEdgeFallback(e.target.checked) },
+              }),
+              '启用 Edge TTS 兜底（免费；最低优先级，不参与供应商排序）'),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+              'D179：所有供应商失败后才试 Edge；未开启或 Edge 也失败则只输出回答文本（QQ 侧补文字）。')),
           h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
             h('button', { type: 'button', style: buttonStyle, disabled: !writable, onClick: add }, '＋ 添加供应商'),
             h('span', { style: { flex: 1 } }),
@@ -1448,7 +1448,7 @@ window.__ModuleLoader__.load({
         const titles = { general: 'QQ · 通用配置', onebot: 'QQ · OneBot 11', official: 'QQ · 官方 Bot' }
         const intros = {
           general: '群内默认仅 @ 触发；「获取群内全部消息」开关在这里，OneBot 与官方 Bot 共用（开启后非 @ 群消息只记日志、不回复）。主人不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。任何语音失败都会自动降级补发文本（红线 7）。搜索 / 推理按通道配置；回复字数上限按档设置，档与入口里每个档卡单独填。',
-          onebot: '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网，禁止裸 HTTP 公网）。管理员 QQ 号在这里配，两种传输可并存。',
+          onebot: '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或公网域名 + HTTPS 反代，禁止裸 HTTP 公网）。管理员 QQ 号在这里配，两种传输可并存。',
           official: 'QQ 开放平台官方 Bot（appid + secret）。默认只收「@ 它」的群消息与私聊；「获取群内全部消息」开关在通用配置（只记日志不回复）。语音可收发：收用 QQ 平台识别（缺结果时退咱们的 STT），发用咱们的 TTS。openid 是平台按机器人 + 用户生成的稳定 ID，和 OneBot 的 QQ 号是两套。被动回复每条消息最多 5 次（60 分钟内）。',
         }
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12, maxWidth: 760 } },
@@ -1475,7 +1475,7 @@ window.__ModuleLoader__.load({
                   return !(base.groupLinks ?? []).some((l) => l.openid === oid)
                 })],
               overview, reloadOverview, allowCustomGroup: true,
-              // D161/D165：官方群 openid 下拉数据源；已归一的群不再重复列出。
+              // D163/D165：官方群 openid 下拉数据源；已归一的群不再重复列出。
               officialGroups: (qqStatusData?.official?.recentGroups ?? [])
                 .filter((g) => !(base.groupLinks ?? []).some((l) => l.openid === g.groupId)),
               // D167：状态卡「最近 openid」也进下拉——之前只有群 openid 数据源，
@@ -1975,8 +1975,8 @@ window.__ModuleLoader__.load({
         children)
       }
 
-      function field(label, control) {
-        return h('label', { style: fieldStyle }, h('span', { style: labelStyle }, label), control)
+      function field(label, control, style) {
+        return h('label', { style: style ? { ...fieldStyle, ...style } : fieldStyle }, h('span', { style: labelStyle }, label), control)
       }
 
       function textInput(value, onChange, opts = {}) {
@@ -1990,14 +1990,14 @@ window.__ModuleLoader__.load({
         })
       }
 
-      function selectInput(value, options, onChange, disabled) {
+      function selectInput(value, options, onChange, disabled, style) {
         return h('select', {
-          style: inputStyle, value, disabled,
+          style: style ? { ...inputStyle, ...style } : inputStyle, value, disabled,
           onChange: (event) => onChange(event.target.value),
         }, options.map((o) => {
           // D113：选项可为 { value, label }——入口/档/卡在界面上一律显示中文名。
           const option = typeof o === 'string' ? { value: o, label: o } : o
-          return h('option', { key: option.value, value: option.value, style: optionStyle }, option.label ?? option.value)
+          return h('option', { key: option.value, value: option.value, style: optionStyle, title: option.title || option.label || option.value }, option.label ?? option.value)
         }))
       }
 
@@ -2047,7 +2047,7 @@ window.__ModuleLoader__.load({
       function EntryBindingSection({ title, entries, overview, reloadOverview, allowCustomGroup, officialGroups = [], recentOpenids = [], groupLinks = [], onLinkGroups, customEntries = [], onPersistEntries }) {
         const [status, setStatus] = useState('')
         const [customGroup, setCustomGroup] = useState('')
-        // D161：官方群 openid 下拉选值（空 = 只按群号绑 OneBot；非空 = 绑官方 Bot）。
+        // D163：官方群 openid 下拉选值（空 = 只按群号绑 OneBot；非空 = 绑官方 Bot）。
         const [customOfficial, setCustomOfficial] = useState('')
         // D167：下拉里选「手动输入 openid」时填的值（不写配置，仅本次添加用）。
         const [manualOfficial, setManualOfficial] = useState('')
@@ -2146,7 +2146,7 @@ window.__ModuleLoader__.load({
           ...all.map((entry) => {
             const bound = bindings[entry]?.slotId || '（未绑定）'
             const canRemove = allowCustomGroup && (entry.startsWith('qq-group:') || entry.startsWith('qq-official-group:'))
-            // D161：去掉「所属档」标签；名字与下拉同行垂直居中对齐（不再用 field 的上下两行结构）。
+            // D163：去掉「所属档」标签；名字与下拉同行垂直居中对齐（不再用 field 的上下两行结构）。
             return h('div', { key: entry, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
               h('span', { style: { fontSize: 12, flex: '1 1 130px', minWidth: 120 } }, labelOf(entry)),
               h('div', { style: { flex: '1 1 160px', minWidth: 140, display: 'flex', alignItems: 'center' } },
@@ -2650,7 +2650,7 @@ window.__ModuleLoader__.load({
       /** TTS（D74）：供应商链编辑器（真编辑，本页即权威面）+ 各档语音绑定。 */
       function TtsFieldsInner({ overview, snapshot, mutate }) {
         if (!overview) return h('p', { style: { margin: 0, fontSize: 12, opacity: 0.7 } }, '读取中…')
-        const bound = (overview.slots || []).filter((slot) => slot.ttsBinding)
+        const bound = (overview.slots || []).filter((slot) => (slot.ttsBindings || []).length || slot.ttsBinding)
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h(TtsConfigPage, { view: 'page', form: { state: snapshot, mutate } }),
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6, borderTop: '1px dashed var(--border, rgba(127,127,127,.35))', paddingTop: 8 } },
@@ -2658,8 +2658,10 @@ window.__ModuleLoader__.load({
             bound.length === 0
               ? h('span', { style: { fontSize: 12, opacity: 0.6 } }, '各档尚未绑定音色')
               : bound.map((slot) => h('div', { key: slot.id, style: { fontSize: 12 } },
-                // TtsBinding 形状 = {channelId, voiceIds}（model.ts）——旧代码读 voiceId/channel 恒落「已绑定」（D64 修）
-                `${slot.name || slot.id}：${slot.ttsBinding.channelId}${(slot.ttsBinding.voiceIds || []).length ? `（音色 ${slot.ttsBinding.voiceIds.join('/')}）` : ''}`))),
+                (() => {
+                  const list = (slot.ttsBindings || []).length ? slot.ttsBindings : (slot.ttsBinding ? [slot.ttsBinding] : [])
+                  return `${slot.name || slot.id}：${list.map((b) => `${b.channelId}${b.voiceIds?.length ? `(${b.voiceIds.join('/')})` : ''}`).join(' → ')}`
+                })))),
           h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7, lineHeight: 1.6 } },
             '档级绑定在「档与入口」页签编辑（D64 起合成会优先走绑定渠道）。'))
       }
@@ -2743,9 +2745,14 @@ window.__ModuleLoader__.load({
         const [chatDraft, setChatDraft] = useState(slot.chatModel
           ? { provider: slot.chatModel.provider, model: slot.chatModel.model }
           : null)
-        const [ttsDraft, setTtsDraft] = useState(slot.ttsBinding
-          ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
-          : null)
+        // D179：档级 TTS 绑定是有序多选项；存量单绑定作为第一项读入。
+        const ttsDraftsOf = (s) => {
+          const list = Array.isArray(s?.ttsBindings) && s.ttsBindings.length
+            ? s.ttsBindings
+            : (s?.ttsBinding ? [s.ttsBinding] : [])
+          return list.map((b) => ({ channelId: String(b?.channelId || ''), voiceIds: (b?.voiceIds || []).join(', ') }))
+        }
+        const [ttsDrafts, setTtsDrafts] = useState(() => ttsDraftsOf(slot))
         // D115：蒸馏开关本地乐观态——勾选立即生效，避免异步 reload 期间受控 checkbox 回弹。
         const [distillOn, setDistillOn] = useState(slot.distillEnabled === true || slot.distillGroups === true)
         const [capsDraft, setCapsDraft] = useState(() => capsFromSlot(slot.capabilities))
@@ -2766,11 +2773,8 @@ window.__ModuleLoader__.load({
             ? { provider: slot.chatModel.provider, model: slot.chatModel.model }
             : null)
         }, [slot.chatModel?.provider, slot.chatModel?.model])
-        useEffect(() => {
-          setTtsDraft(slot.ttsBinding
-            ? { channelId: slot.ttsBinding.channelId, voiceIds: (slot.ttsBinding.voiceIds || []).join(', ') }
-            : null)
-        }, [slot.ttsBinding?.channelId, slot.ttsBinding?.voiceIds?.join(',')])
+        const ttsKey = JSON.stringify(ttsDraftsOf(slot))
+        useEffect(() => { setTtsDrafts(ttsDraftsOf(slot)) }, [ttsKey])
         useEffect(() => {
           setDistillOn(slot.distillEnabled === true || slot.distillGroups === true)
         }, [slot.distillEnabled, slot.distillGroups])
@@ -2816,11 +2820,15 @@ window.__ModuleLoader__.load({
           return { ok: true, value: { provider, model } }
         }
         const readTts = () => {
-          if (!ttsDraft) return { ok: true, value: null }
-          const channelId = String(ttsDraft.channelId || '').trim()
-          if (!channelId) return { ok: false }
-          // D131：音色 / 语速 / 音调都在「语音合成」里配好了；档级绑定不写音色，执行时走环默认。
-          return { ok: true, value: { channelId, voiceIds: [] } }
+          const value = []
+          for (const row of ttsDrafts) {
+            const channelId = String(row?.channelId || '').trim()
+            if (!channelId) continue
+            // D178/D179：每个绑定各自带音色；空 = 走该供应商默认音色。
+            const voiceIds = String(row?.voiceIds || '').split(',').map((s) => s.trim()).filter(Boolean)
+            value.push({ channelId, voiceIds })
+          }
+          return { ok: true, value }
         }
         const readCaps = () => {
           const out = {}
@@ -2834,17 +2842,29 @@ window.__ModuleLoader__.load({
           }
           return out
         }
+        // D174：称呼可填多个别名（逗号 / 顿号分隔），前端与后端同口径：去空、去重、每个 ≤32 字、最多 6 个。
+        const cleanTitle = (value) => {
+          const seen = new Set()
+          const out = []
+          String(value || '').split(/[,，、]/).forEach((part) => {
+            const title = part.trim().slice(0, 32)
+            if (!title || seen.has(title)) return
+            seen.add(title)
+            out.push(title)
+          })
+          return out.slice(0, 6).join('、')
+        }
         // D134：整卡脏状态——所有草稿与服务端一致时禁用保存（置灰、不可点），
         // 口径与 saveAll 的逐项比较完全一致；新建档永远可保存（走 create）。
         const dirty = (() => {
           if (isNew) return true
           if (String(nameDraft || '').trim() !== slot.name) return true
           if (String(folderDraft || '').trim() !== String(slot.workspaceFolder || '').trim()) return true
-          if (String(titleDraft || '').trim().slice(0, 32) !== String(slot.ownerTitle || '').trim()) return true
+          if (cleanTitle(titleDraft) !== String(slot.ownerTitle || '').trim()) return true
           if (String(limitDraft || '') !== limitText(slot.replyCharLimit)) return true
           if (String(mainCardDraft || '').trim() !== String(slot.mainCardId || '').trim()) return true
           if (JSON.stringify(readChat().value) !== JSON.stringify(slot.chatModel ?? null)) return true
-          if (JSON.stringify(readTts().value) !== JSON.stringify(slot.ttsBinding ?? null)) return true
+          if (JSON.stringify(readTts().value) !== JSON.stringify(ttsDraftsOf(slot))) return true
           const caps = readCaps()
           for (const key of Object.keys(CAP_TITLES)) {
             const prev = (slot.capabilities || {})[key] || {}
@@ -2868,7 +2888,7 @@ window.__ModuleLoader__.load({
           if (!name) { setStatus('档名不能为空'); return }
           const folder = String(folderDraft || '').trim()
           if (folder.length > 120) { setStatus('会话文件夹不能超过 120 字符'); return }
-          const title = String(titleDraft || '').trim().slice(0, 32)
+          const title = cleanTitle(titleDraft)
           const limit = readLimit()
           if (!limit.ok) { setStatus('回复字数上限要填 10–500 的整数（或留空）'); return }
           const chat = readChat()
@@ -2886,7 +2906,7 @@ window.__ModuleLoader__.load({
               ownerTitle: title,
               replyCharLimit: limit.value,
               chatModel: chat.value,
-              ttsBinding: tts.value,
+              ttsBindings: tts.value,
               capabilities: caps,
               distillEnabled: distillOn,
             })
@@ -2919,10 +2939,10 @@ window.__ModuleLoader__.load({
             const data = await run(SLOTS_ADMIN_API, { op: 'set-chat-model', slotId: slot.id, chatModel: chat.value })
             if (!data.ok) return
           }
-          const ttsBefore = slot.ttsBinding ? JSON.stringify(slot.ttsBinding) : null
-          const ttsAfter = tts.value ? JSON.stringify(tts.value) : null
+          const ttsBefore = JSON.stringify(ttsDraftsOf(slot))
+          const ttsAfter = JSON.stringify(tts.value)
           if (ttsAfter !== ttsBefore) {
-            const data = await run(SLOTS_ADMIN_API, { op: 'set-tts-binding', slotId: slot.id, ttsBinding: tts.value })
+            const data = await run(SLOTS_ADMIN_API, { op: 'set-tts-bindings', slotId: slot.id, ttsBindings: tts.value })
             if (!data.ok) return
           }
           for (const key of Object.keys(CAP_TITLES)) {
@@ -2947,8 +2967,46 @@ window.__ModuleLoader__.load({
           providerOptions.unshift({ value: chatDraft.provider, label: `${chatDraft.provider}（已不在聊天链里）` })
         }
         const ttsOptions = (configuredTtsChannels || []).map((c) => ({ value: c.id, label: c.label || c.name }))
-        if (ttsDraft?.channelId && !ttsOptions.some((o) => o.value === ttsDraft.channelId)) {
-          ttsOptions.unshift({ value: ttsDraft.channelId, label: `${ttsDraft.channelId}（已不在合成链里）` })
+        // D182：新增行默认选中首个已配供应商——否则原生 select 视觉上显示第一家、
+        // 状态却还是空串，音色目录拿不到 channelId 就一直空白，切一次供应商才恢复。
+        const defaultTtsChannelId = ttsOptions[0]?.value || ''
+        for (const row of ttsDrafts) {
+          const id = String(row?.channelId || '').trim()
+          if (id && !ttsOptions.some((o) => o.value === id)) ttsOptions.unshift({ value: id, label: `${id}（已不在合成链里）` })
+        }
+        // D178/D179：每行的音色下拉 = 语音合成页同款目录；首行「用供应商默认音色」= voiceIds 空。
+        // D181：档卡下拉用紧凑固定宽度；音色名截断显示（完整名放 title），避免样本 data URL 把原生 select 撑到几百像素。
+        const slotSelectFieldStyle = { flex: '0 1 200px', minWidth: 150 }
+        const slotSelectStyle = { width: '100%', maxWidth: 200 }
+        const slotVoiceOptionsFor = (row) => {
+          const channel = (configuredTtsChannels || []).find((c) => c.id === row?.channelId) || null
+          const currentVoice = String(row?.voiceIds || '').split(',')[0] || ''
+          const raw = channel
+            ? [{ value: '', label: '（用供应商默认音色）' }, ...voiceOptionsFor(
+              { id: channel.id, channelId: channel.id, voice: channel.voice, voicePrefsKey: channel.ringKey },
+              0, channel, loadVoicePrefs(), currentVoice,
+            )]
+            : []
+          const seen = new Set()
+          return raw.filter((o) => {
+            if (!o?.value && o?.value !== '') return false
+            if (seen.has(o.value)) return false
+            seen.add(o.value)
+            return true
+          }).map((o) => {
+            const full = String(o.label || o.value)
+            return { ...o, label: shortVoice(full, 22), title: full }
+          })
+        }
+        // D183：目录拉取失败时明确告诉用户，避免把「只剩当前 voc_ 音色」误认为就这些音色。
+        const ttsVoiceError = ttsDrafts.map((row) => (configuredTtsChannels || []).find((c) => c.id === row?.channelId)?.error).find(Boolean) || ''
+        const patchTts = (index, patch) => setTtsDrafts(ttsDrafts.map((row, i) => (i === index ? { ...row, ...patch } : row)))
+        const moveTts = (index, delta) => {
+          const next = ttsDrafts.slice()
+          const target = index + delta
+          if (target < 0 || target >= next.length) return
+          ;[next[index], next[target]] = [next[target], next[index]]
+          setTtsDrafts(next)
         }
 
         return h('div', {
@@ -2981,7 +3039,7 @@ window.__ModuleLoader__.load({
             field('档名', textInput(nameDraft, setNameDraft, { disabled: false })),
             field('会话文件夹（在 workspace 下；空 = 用档名）', textInput(folderDraft, setFolderDraft, { placeholder: '如 work / live' })),
             field('回复字数上限（字；空 = 不限制）', textInput(limitDraft, setLimitDraft, { placeholder: '如 50 / 200' })),
-            field('主人称呼（本档专用；空 = 由角色卡决定）', textInput(titleDraft, setTitleDraft, { placeholder: '如 主人 / 小主人' })),
+            field('主人称呼（本档专用；多个用逗号分隔；空 = 由角色卡决定）', textInput(titleDraft, setTitleDraft, { placeholder: '如 主人, 小主人, 老公' })),
             field('主卡（新入口起步人格；按卡名选）', selectInput(mainCardDraft || '（未设置）', [isNew ? '（用卡库首卡）' : '（未设置）', ...cardOptions], (v) => {
               if (v === '（未设置）') setMainCardDraft('')
               else if (v !== '（用卡库首卡）') setMainCardDraft(v)
@@ -2990,7 +3048,7 @@ window.__ModuleLoader__.load({
           h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
             'D109：每个档的会话（含蒸馏）会放进各自文件夹；改名/改目录只对新建会话生效，老会话留在原目录。会话标题只写功能名，不再带档名。'),
           h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
-            'D143：主人称呼按档设置、各档可不同（本档的桌宠 / QQ / 直播 / Web 入口共用）；只改口吻，不改身份/信任/记忆判定。留空 = 不注入称呼规则，由角色卡决定。'),
+            'D143/D174：主人称呼按档设置、各档可不同（本档的桌宠 / QQ / 直播 / Web 入口共用）；可填多个别名（逗号 / 顿号分隔，最多 6 个），模型会按语境轮换使用。只改口吻，不改身份/信任/记忆判定。留空 = 不注入称呼规则，由角色卡决定。'),
           // D119/D121：档级回复字数上限——回复长度的唯一设置面，所有通道按档配置；留空不限制
           h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
             `回复字数上限写进本档所有入口（桌宠 / QQ / 直播）的硬性提示词，优先于角色卡里写的字数/风格偏好；QQ 发送时超出部分会被截断，桌宠 / 直播只靠提示词约束。`
@@ -3006,15 +3064,28 @@ window.__ModuleLoader__.load({
               setChatDraft({ provider: v, model: String(configured?.model || picked?.models?.[0]?.id || '') })
             })),
             ),
-          // TTS 绑定（D20/D64/D130）：常驻下拉，选项 = 语音合成里已配置的供应商名字。
-          h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
-            field('TTS 供应商', selectInput(ttsDraft?.channelId || '', [
-              { value: '', label: '（未绑定，走链首 + 环默认音色）' }, ...ttsOptions,
-            ], (v) => {
-              if (!v) { setTtsDraft(null); return }
-              setTtsDraft({ channelId: v, voiceIds: [] })
-            })),
-          h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '音色 / 语速 / 音调（音调仅 Edge TTS）在「语音合成」里按供应商配置，这里只选供应商；换档只换渠道。')),
+          // TTS 绑定（D179）：可加多个供应商，按行顺序尝试；失败不回全局链，直接 Edge。
+          h('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
+            h('span', { style: labelStyle }, 'TTS 供应商绑定（按行顺序尝试；全部失败直接 Edge 兜底）'),
+            ...ttsDrafts.map((row, i) => h('div', { key: i, style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'flex-end' } },
+              field(`#${i + 1} 供应商`, selectInput(row.channelId || '', [
+                { value: '', label: '（先选供应商）' }, ...ttsOptions,
+              ], (v) => patchTts(i, { channelId: v, voiceIds: '' }), false, slotSelectStyle), slotSelectFieldStyle),
+              field('音色', selectInput(String(row.voiceIds || '').split(',')[0] || '', slotVoiceOptionsFor(row), (v) => patchTts(i, { voiceIds: v ? [v] : [] }), false, slotSelectStyle), slotSelectFieldStyle),
+              h('button', { type: 'button', style: fieldButtonStyle, disabled: i === 0, title: '上移（提高优先级）', onClick: () => moveTts(i, -1) }, '↑'),
+              h('button', { type: 'button', style: fieldButtonStyle, disabled: i === ttsDrafts.length - 1, title: '下移（降低优先级）', onClick: () => moveTts(i, 1) }, '↓'),
+              h('button', { type: 'button', style: fieldButtonStyle, title: '移除这个绑定', onClick: () => setTtsDrafts(ttsDrafts.filter((_, j) => j !== i)) }, '×'))),
+            h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+              h('button', { type: 'button', style: fieldButtonStyle, onClick: () => setTtsDrafts([...ttsDrafts, { channelId: defaultTtsChannelId, voiceIds: '' }]) }, '＋ 添加 TTS 供应商'),
+              ttsDrafts.length === 0
+                ? h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, '未绑定 = 走「语音合成」链，每家用自己的音色，失败逐个试，最后 Edge 兜底')
+                : null),
+          h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+            'D178/D179：音色下拉与「聊天配置 → 语音合成」里该供应商的目录一致；留空 = 用供应商默认音色。档内绑定失败不走全局链，直接用 Edge 兜底；Edge 未开或也失败则只输出文本。'),
+          ttsVoiceError
+            ? h('span', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)' } },
+              `音色目录读取失败：${ttsVoiceError}。到「语音合成」检查该供应商的 Key / 地址，或在音色下拉底部「＋ 添加音色」手填。`)
+            : null),
           // D101：档级蒸馏总开关——勾 = 本档所有会话（桌宠/QQ私聊/QQ群/dm）都参与蒸馏；不勾 = 该档一律不蒸馏
           h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
             h('label', { style: { display: 'flex', gap: 6, alignItems: 'center', fontSize: 12.5 } },
@@ -3140,7 +3211,8 @@ window.__ModuleLoader__.load({
             .then((body) => { if (alive) setTtsVoices(Array.isArray(body?.channels) ? body.channels : []) })
             .catch(() => { if (alive) setTtsVoices([]) })
           return () => { alive = false }
-        }, [])
+          // D181：语音合成配置改动（revision）/ 本页重载后重新拉目录，避免档卡音色下拉停在旧数据。
+        }, [reloadTick, configSnapshot?.revision])
 
         useEffect(() => {
           let alive = true
@@ -3240,15 +3312,18 @@ window.__ModuleLoader__.load({
           const byId = new Map()
           ;(channels || []).forEach((c, i) => {
             const id = String(c?.id || '').trim() || `ring-${i + 1}`
-            byId.set(id, { id, name: String(c?.name || '').trim() || id, voices: c?.voice ? [{ id: c.voice, name: c.voice }] : [] })
+            byId.set(id, { id, ringKey: `${id}#${i}`, name: String(c?.name || '').trim() || id, voice: c?.voice || '', voices: c?.voice ? [{ id: c.voice, name: c.voice }] : [] })
           })
-          ;(configSnapshot?.value?.ttsChain || []).forEach((ring, i) => {
+          ;(configSnapshot?.value?.ttsChain || []).filter((ring) => String(ring?.id || '').trim() !== 'edge-tts').forEach((ring, i) => {
             const id = String(ring?.channelId || '').trim() || String(ring?.id || '').trim() || `ring-${i + 1}`
             const voiceEntry = ttsVoices.find((v) => v.id === id || v.id === ring?.id) || null
             const prev = byId.get(id) || {}
             byId.set(id, {
               id,
+              ringKey: voiceRingKey(ring, i),
               name: String(ring?.name || '').trim() || prev.name || voiceEntry?.name || `${ring?.id || '供应商'} ${i + 1}`,
+              voice: String(ring?.voice || voiceEntry?.voice || prev.voice || ''),
+              error: String(voiceEntry?.error || ''),
               voices: voiceEntry?.voices || prev.voices || (ring?.voice ? [{ id: ring.voice, name: ring.voice }] : []),
             })
           })

@@ -222,11 +222,31 @@ async function fetchRemoteTtsVoices(
   return null
 }
 
-/** D152/D156：BreezeBlue 音色目录（`GET {base}/voices`，头 xi-api-key）。
- *  官方响应 `{voices:[{voice_id,name,language_code,...}],has_more,...}`；
- *  只取第一页 100 条（够 UI 下拉），分页/失败不阻塞主流程（红线 7）。
- *  D156：真机偶发目录拉取失败——官方接口偶有慢响应/瞬时 5xx，3s 超时太紧。
- *  放宽到 8s，并对超时/网络错/5xx 重试一次；4xx（鉴权/路径错）不重试。 */
+/** D152/D156/D183：BreezeBlue 音色目录。真机反馈旧口径只能拿到 0 或 1 个 voc_ 音色，
+ *  因此兼容多种官方/网关写法：路径 `{base}/voices`、`{base}/api/v1/voices`，
+ *  鉴权 `xi-api-key` 或 `Authorization: Bearer`，响应 `voices` / `data` / `items` /
+ *  数组本体，字段 `voice_id` / `id` / `voiceId`。只取第一页，读到第一份非空结果即止。 */
+function parseBreezeVoices(payload: unknown): TtsVoiceEntry[] {
+  const bag = payload && typeof payload === 'object' ? payload as Record<string, unknown> : {}
+  const nested = bag.data && typeof bag.data === 'object' ? bag.data as Record<string, unknown> : {}
+  const groups: unknown[] = [
+    payload,
+    bag.voices, bag.items, bag.data,
+    nested.voices, nested.items,
+  ]
+  for (const group of groups) {
+    if (!Array.isArray(group) || group.length === 0) continue
+    const voices = group.map((raw) => {
+      const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
+      const id = String(v.voice_id ?? v.id ?? v.voiceId ?? '').trim()
+      const name = String(v.name ?? v.display_name ?? v.displayName ?? v.localName ?? id).trim()
+      return id ? { id, name } : null
+    }).filter((v): v is TtsVoiceEntry => v !== null)
+    if (voices.length) return voices
+  }
+  return []
+}
+
 async function fetchBreezeVoices(
   baseUrl: string,
   key: string,
@@ -234,32 +254,38 @@ async function fetchBreezeVoices(
 ): Promise<TtsVoiceEntry[] | null> {
   const base = baseUrl.trim().replace(/\/+$/, '')
   if (!base) return null
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const res = await fetchImpl(`${base}/voices?page_size=100`, {
-        method: 'GET',
-        headers: { 'xi-api-key': key },
-        signal: AbortSignal.timeout(8_000),
-      })
-      if (!res.ok) {
-        // 4xx 是配置/鉴权问题，重试也不会变好，直接降级。
-        if (res.status >= 400 && res.status < 500) return null
-        throw new Error(`HTTP ${res.status}`)
+  const apiV1 = /\/v1$/i.test(base) ? base.replace(/\/v1$/i, '/api/v1') : `${base}/api/v1`
+  const candidates: Array<{ url: string; headers: Record<string, string> }> = [
+    { url: `${base}/voices?page_size=100`, headers: { 'xi-api-key': key } },
+    { url: `${base}/voices?page_size=100`, headers: { authorization: `Bearer ${key}` } },
+    { url: `${base}/voices`, headers: { 'xi-api-key': key } },
+    { url: `${apiV1}/voices?page_size=100`, headers: { 'xi-api-key': key } },
+    { url: `${apiV1}/voices?page_size=100`, headers: { authorization: `Bearer ${key}` } },
+  ]
+  const seen = new Set<string>()
+  for (const candidate of candidates) {
+    const cacheKey = `${candidate.url}|${Object.keys(candidate.headers)[0]}`
+    if (seen.has(cacheKey)) continue
+    seen.add(cacheKey)
+    // 首个官方口径偶发慢/5xx，保留一次重试；其余候选只试一次，避免失败时拖太久。
+    for (let attempt = 0; attempt < (cacheKey.startsWith(`${base}/voices?page_size=100|xi-api-key`) ? 2 : 1); attempt++) {
+      try {
+        const res = await fetchImpl(candidate.url, {
+          method: 'GET',
+          headers: candidate.headers,
+          signal: AbortSignal.timeout(8_000),
+        })
+        if (!res.ok) {
+          // 4xx = 路径/鉴权不对，换下一个候选，不重试。
+          if (res.status >= 400 && res.status < 500) break
+          continue
+        }
+        const voices = parseBreezeVoices(JSON.parse(await res.text()) as unknown)
+        if (voices.length) return voices
+        break
+      } catch {
+        // 超时 / 抖动 / 5xx：重试或换候选。
       }
-      const payload = JSON.parse(await res.text()) as unknown
-      const list = payload && typeof payload === 'object'
-        ? (payload as Record<string, unknown>).voices
-        : null
-      if (!Array.isArray(list)) return null
-      const voices = list.map((raw) => {
-        const v = raw && typeof raw === 'object' ? raw as Record<string, unknown> : {}
-        const id = String(v.voice_id ?? v.id ?? '').trim()
-        const name = String(v.name ?? id).trim()
-        return id ? { id, name } : null
-      }).filter((v): v is TtsVoiceEntry => v !== null)
-      return voices.length ? voices : null
-    } catch {
-      // 超时 / 网络抖动 / 5xx：再试一次；两次都失败交给上层降级。
     }
   }
   return null
@@ -355,25 +381,43 @@ export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
   return crypto.createHash('sha256').update(material, 'utf8').digest('hex').slice(0, 32)
 }
 
-/** 档级 TTS 绑定的生效环（D64，纯函数可测）：channelId 匹配（环 channelId 优先、
- *  回退协议 id）；命中环提到尝试序列首位，voiceIds[0] 作为音色（req.voice 优先）。
- *  无绑定 / 渠道不在链中 = 原链原音色（带 warn 说明，不静默——红线 7）。 */
-export function applyTtsBinding(
+/** D179：Edge 只是最低优先级的兜底环，不参与供应商排序。 */
+const EDGE_FALLBACK_RING: TtsRingConfig = {
+  id: 'edge-tts', name: 'Edge TTS（兜底）', channelId: 'edge-fallback',
+  baseUrl: '', apiKey: '', apiKeyEnv: '', model: '',
+  voice: DEFAULT_EDGE_VOICE, speed: 1, pitch: 0,
+}
+
+/** D179：合成尝试序列（纯函数可测）。
+ *  - 未绑档：按语音合成链顺序，每个环用**自己配置的音色**；链尾接 Edge 兜底。
+ *  - 已绑档：只按档内绑定顺序试绑定供应商（各自音色），失败**直接 Edge 兜底**，
+ *    不再回全局链。绑定渠道失效则跳过并 warn。
+ *  Edge 未开启 = 不追加兜底环；最终全失败由 TtsChain 显式报错（红线 7）。 */
+export function planTtsRings(
   rings: readonly TtsRingConfig[],
-  binding: { channelId: string; voiceIds: readonly string[] } | undefined,
+  bindings: readonly { channelId: string; voiceIds: readonly string[] }[] | undefined,
   reqVoice: string | undefined,
-): { order: TtsRingConfig[]; voice?: string; warn?: string } {
-  const channelId = String(binding?.channelId ?? '').trim()
-  const voiceIds = binding?.voiceIds ?? []
-  if (!rings.length || !channelId) return { order: [...rings] }
-  const idx = rings.findIndex((r) => (String(r.channelId ?? '').trim() || r.id) === channelId)
-  if (idx < 0) {
-    return { order: [...rings], warn: `档绑定的 TTS 渠道「${channelId}」不在合成链里，回退链首` }
+  edge: { enabled: boolean; ring?: TtsRingConfig },
+): { order: TtsRingConfig[]; warn?: string } {
+  const suppliers = rings.filter((r) => String(r.id || '').trim() !== 'edge-tts')
+  const warns: string[] = []
+  let order: TtsRingConfig[]
+  if (bindings?.length) {
+    order = []
+    for (const binding of bindings) {
+      const channelId = String(binding.channelId || '').trim()
+      if (!channelId) continue
+      const found = suppliers.find((r) => (String(r.channelId || '').trim() || r.id) === channelId)
+      if (!found) { warns.push(`档绑定的 TTS 渠道「${channelId}」不在合成链里，已跳过`); continue }
+      const voice = String(binding.voiceIds?.[0] || '').trim() || found.voice
+      order.push({ ...found, voice })
+    }
+  } else {
+    // 未绑档：每环用自己音色；仅在无档的直接请求里让 req.voice 覆盖链首。
+    order = suppliers.map((r, i) => ({ ...r, voice: i === 0 && reqVoice ? reqVoice : r.voice }))
   }
-  const head = rings[idx]!
-  const order = [head, ...rings.filter((_, i) => i !== idx)]
-  const voice = reqVoice || String(voiceIds[0] ?? '').trim() || undefined
-  return { order, ...(voice ? { voice } : {}) }
+  if (edge.enabled) order.push({ ...EDGE_FALLBACK_RING, ...(edge.ring || {}), voice: String(edge.ring?.voice || '').trim() || DEFAULT_EDGE_VOICE })
+  return { order, ...(warns.length ? { warn: warns.join('；') } : {}) }
 }
 
 /** 渠道展示名（admin UI 下拉用）：渠道 id · 模型 · 主机。 */
@@ -694,11 +738,11 @@ export interface TtsService {
 class TtsServiceImpl implements TtsService {
   private rev = 0
   constructor(
-    private readonly cfg: () => TtsRingConfig[],
+    private readonly cfg: () => { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean },
     private readonly gate?: (slotId: string) => { allowed: boolean; reason?: string },
     private readonly commit?: (slotId: string) => void,
-    /** D64：档 → TTS 绑定（执行面数据源；缺省 = 无档绑定，行为同 M4）。 */
-    private readonly bindingOf?: (slotId: string) => { channelId: string; voiceIds: readonly string[] } | undefined,
+    /** D179：档 → TTS 有序多绑定（执行面数据源；缺省 = 未绑档，走合成链）。 */
+    private readonly bindingOf?: (slotId: string) => readonly { channelId: string; voiceIds: readonly string[] }[] | undefined,
     private readonly warn?: (message: string) => void,
   ) {}
 
@@ -711,7 +755,8 @@ class TtsServiceImpl implements TtsService {
   }
 
   channels(): Array<{ id: string; name: string; voice: string }> {
-    return this.cfg().map((ring, i) => ({
+    // D179：Edge 不再作为可选供应商出现在下拉里，只是兜底开关。
+    return this.cfg().ttsChain.filter((ring) => String(ring.id || '').trim() !== 'edge-tts').map((ring, i) => ({
       id: String(ring.channelId ?? '').trim() || ring.id || `ring-${i + 1}`,
       name: ttsChannelLabel(ring, i),
       voice: ring.voice,
@@ -726,7 +771,7 @@ class TtsServiceImpl implements TtsService {
     } catch {
       files = 0
     }
-    return { rings: this.cfg().length, cacheDir: dir, cacheFiles: files }
+    return { rings: this.cfg().ttsChain.filter((r) => String(r.id || '').trim() !== 'edge-tts').length, cacheDir: dir, cacheFiles: files }
   }
 
   cached(key: string): Uint8Array | undefined {
@@ -743,20 +788,33 @@ class TtsServiceImpl implements TtsService {
     const started = Date.now()
     const text = cleanTtsText(req.text)
     if (!text) throw new Error('合成文本为空')
-    const rings = this.cfg()
-    if (rings.length === 0) {
+    const cfg = this.cfg()
+    const all = Array.isArray(cfg.ttsChain) ? cfg.ttsChain : []
+    const edgeRing = all.find((r) => String(r.id || '').trim() === 'edge-tts')
+    const suppliers = all.filter((r) => String(r.id || '').trim() !== 'edge-tts')
+    if (suppliers.length === 0 && cfg.edgeTtsFallback === false) {
       throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里至少加一个供应商')
     }
     if (req.slotId) {
       const gate = this.gate?.(req.slotId)
       if (gate && !gate.allowed) throw new Error(gate.reason ?? '当前档未开放语音合成（D22）')
     }
-    // 档级绑定（D64/D20）：绑定环提到尝试序列首位 + voiceIds[0] 覆盖音色；
-    // 无绑定/渠道不在链中 = 原链原音色（渠道缺失显式 warn，不静默）。
-    const applied = applyTtsBinding(rings, req.slotId ? this.bindingOf?.(req.slotId) : undefined, req.voice)
+    // D179：未绑档 = 合成链逐个（各自音色）+ Edge 兜底；
+    // 已绑档 = 只按档内顺序试绑定环 + Edge 兜底（绑定失效显式 warn，不回全局链）。
+    const applied = planTtsRings(
+      suppliers,
+      req.slotId ? this.bindingOf?.(req.slotId) : undefined,
+      req.voice,
+      { enabled: cfg.edgeTtsFallback !== false, ring: edgeRing },
+    )
     if (applied.warn) this.warn?.(`[pet-suite:tts] ${applied.warn}（slot=${req.slotId}）`)
     const order = applied.order
-    const effective: TtsRequest = { ...req, text, ...(applied.voice ? { voice: applied.voice } : {}) }
+    if (order.length === 0) {
+      throw new Error('语音合成未配置：没有可用供应商，且 Edge 兜底未开启')
+    }
+    // 音色已在每个环上落定，req.voice 不再全局覆盖（各家用各家配置的音色）。
+    const effective: TtsRequest = { ...req, text }
+    delete effective.voice
     // 缓存键按生效链首算：链首换了音频就不同；命中即返回，不再走后面的环。
     const head = order[0]!
     const key = ttsCacheKey(head, effective)
@@ -859,14 +917,17 @@ export function normalizeTtsConfig(raw: unknown): TtsConfig {
 export function installTts(
   core: NonNullable<ReturnType<typeof getPetCore>>,
   ctx: HostContext,
-  cfgGetter: () => { ttsChain: TtsRingConfig[] },
+  cfgGetter: () => { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean },
 ): void {
   const impl = new TtsServiceImpl(
-    () => cfgGetter().ttsChain,
+    () => cfgGetter(),
     (slotId) => core.checkSlotFrequency(slotId, 'tts'),
     (slotId) => core.commitSlotFrequency(slotId, 'tts'),
-    // D64：档级绑定执行面（D20）——绑定环提尝试序列首位 + voiceIds[0] 覆盖音色
-    (slotId) => core.store.slot(slotId)?.ttsBinding,
+    // D179：档级有序多绑定优先；存量单绑定兼容读取。
+    (slotId) => {
+      const slot = core.store.slot(slotId)
+      return slot?.ttsBindings?.length ? slot.ttsBindings : (slot?.ttsBinding ? [slot.ttsBinding] : undefined)
+    },
     (message) => ctx.logger?.warn?.(message),
   )
   setTtsService(impl)
@@ -876,7 +937,7 @@ export function installTts(
     if (getTtsService() === impl) setTtsService(undefined)
   }, 'dsh-pet-suite-tts: service')
 
-  const rings = cfgGetter().ttsChain.length
+  const rings = cfgGetter().ttsChain.filter((r) => String(r.id || '').trim() !== 'edge-tts').length
   ctx.logger?.info?.(
     `[pet-suite:tts] 语音合成已就绪（${rings} 个供应商）` +
       (rings === 0 ? ' —— 设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里添加供应商' : ''),

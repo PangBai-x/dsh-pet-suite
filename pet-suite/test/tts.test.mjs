@@ -11,7 +11,7 @@ import {
   MAX_TTS_CHARS,
   TTS_PROTOCOLS,
   TtsChain,
-  applyTtsBinding,
+  planTtsRings,
   escapeTtsXml,
   synthesizeEdgeRing,
   ttsVoicesForRing,
@@ -205,41 +205,49 @@ test('配置归一化：支持 volatile { get() } 引用并丢弃非法环', () 
   assert.equal(normalizeTtsConfig({}).ttsChain.length, 0)
 })
 
-/* ---------------------------------------------------------------- D64 档级 TTS 绑定执行面 */
+/* ---------------------------------------------------------------- D179 TTS 兜底执行面 */
 
-test('applyTtsBinding：绑定环提首 + voiceIds[0] 生效（req.voice 优先，D64）', () => {
+const edge = { enabled: true, ring: ring({ id: 'edge-tts', voice: 'zh-CN-XiaoxiaoNeural' }) }
+
+test('planTtsRings 未绑档：按合成链顺序，每家用自己的音色，链尾 Edge 兜底', () => {
   const rings = [
-    ring({ baseUrl: 'https://a.example/v1' }),
-    ring({ baseUrl: 'https://b.example/v1', channelId: 'mimo-main' }),
-    ring({ baseUrl: 'https://c.example/v1', channelId: 'third' }),
+    ring({ voice: 'alloy' }),
+    ring({ baseUrl: 'https://b.example/v1', channelId: 'b-main', voice: 'b-voice' }),
+    ring({ id: 'edge-tts', voice: 'legacy-edge' }),
   ]
-  const r = applyTtsBinding(rings, { channelId: 'mimo-main', voiceIds: ['wanwan', 'echo'] }, undefined)
-  assert.equal(r.order.length, 3, '链长不变（提首，不摘环）')
-  assert.equal(r.order[0].baseUrl, 'https://b.example/v1', '命中环提到尝试序列首位')
-  assert.equal(r.order[1].baseUrl, 'https://a.example/v1', '原链首顺延')
-  assert.equal(r.voice, 'wanwan', '档绑定的第一个音色生效')
-  const r2 = applyTtsBinding(rings, { channelId: 'mimo-main', voiceIds: ['wanwan'] }, 'req-voice')
-  assert.equal(r2.voice, 'req-voice', '请求显式 voice 优先于档绑定')
-  // channelId 空 = 回退协议 id 匹配（单环惯例）
-  const r3 = applyTtsBinding(rings, { channelId: 'openai-speech', voiceIds: [] }, undefined)
-  assert.equal(r3.order[0].baseUrl, 'https://a.example/v1')
-  assert.equal(r3.voice, undefined, 'voiceIds 空且无 req.voice = 不覆盖环默认音色')
+  const r = planTtsRings(rings, undefined, undefined, edge)
+  assert.equal(r.order.length, 3, '两个供应商 + Edge 兜底')
+  assert.deepEqual(r.order.map((x) => x.voice), ['alloy', 'b-voice', 'zh-CN-XiaoxiaoNeural'], '各用各家音色，Edge 用支持音色')
+  assert.equal(r.order.at(-1).id, 'edge-tts', 'Edge 永远排最后')
+  const r2 = planTtsRings(rings, undefined, 'req-voice', edge)
+  assert.equal(r2.order[0].voice, 'req-voice', '无档的直接请求仅链首可被显式 voice 覆盖')
+  assert.equal(r2.order[1].voice, 'b-voice', '后续环仍是自己的音色')
 })
 
-test('applyTtsBinding：渠道不在链中 = 原链 + 显式 warn（红线 7）', () => {
-  const rings = [ring(), ring({ baseUrl: 'https://two.example/v1' })]
-  const r = applyTtsBinding(rings, { channelId: 'ghost', voiceIds: ['v'] }, undefined)
-  assert.deepEqual(r.order, rings, '顺序零变化')
+test('planTtsRings 已绑档：按档内顺序，只用绑定环；失败直接 Edge，不回全局链', () => {
+  const rings = [
+    ring({ channelId: 'a', voice: 'a-default' }),
+    ring({ channelId: 'b', voice: 'b-default' }),
+    ring({ channelId: 'c', voice: 'c-default' }),
+  ]
+  const bindings = [
+    { channelId: 'b', voiceIds: ['b-slot'] },
+    { channelId: 'a', voiceIds: [] },
+  ]
+  const r = planTtsRings(rings, bindings, undefined, edge)
+  assert.deepEqual(r.order.map((x) => x.channelId), ['b', 'a', 'edge-fallback'], '档内顺序 + Edge；不含未绑定的 c')
+  assert.deepEqual(r.order.map((x) => x.voice), ['b-slot', 'a-default', 'zh-CN-XiaoxiaoNeural'], '绑定音色/默认音色各自生效')
+})
+
+test('planTtsRings：失效绑定跳过并 warn；Edge 关闭则不追加兜底', () => {
+  const rings = [ring({ channelId: 'a', voice: 'a-default' })]
+  const r = planTtsRings(rings, [{ channelId: 'ghost', voiceIds: ['v'] }], undefined, edge)
+  assert.deepEqual(r.order.map((x) => x.id), ['edge-tts'], '绑定失效 → 只有 Edge')
   assert.match(r.warn, /ghost/)
-  assert.match(r.warn, /回退链首/)
-  assert.equal(r.voice, undefined)
-})
-
-test('applyTtsBinding：无绑定 / 空链 / 空 channelId = 原链零变化', () => {
-  const rings = [ring(), ring({ baseUrl: 'https://two.example/v1' })]
-  assert.deepEqual(applyTtsBinding(rings, undefined, 'alloy').order, rings)
-  assert.deepEqual(applyTtsBinding(rings, { channelId: '', voiceIds: ['v'] }, undefined).order, rings)
-  assert.deepEqual(applyTtsBinding([], { channelId: 'x', voiceIds: [] }, undefined).order, [])
+  assert.match(r.warn, /跳过/)
+  const off = planTtsRings(rings, undefined, undefined, { enabled: false })
+  assert.equal(off.order.length, 1, 'Edge 未开启只有供应商链')
+  assert.deepEqual(planTtsRings([], undefined, undefined, { enabled: false }).order, [], '全空链交给服务层显式报错')
 })
 
 test('ttsChannelLabel：渠道 id · 模型 · 主机（admin 下拉数据源）', () => {
@@ -427,9 +435,27 @@ test('D156：BreezeBlue 音色目录对超时/5xx 重试一次，4xx 直接降�
     ok: false, status: 401, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0),
   }))
   const result = await ttsVoicesForRing(ring({ id: 'breeze-tts' }), { fetchVoices: denied })
-  assert.equal(denied.calls.length, 1, '鉴权失败不重试')
+  assert.equal(denied.calls.length, 5, '4xx 不重试同一候选，但会换鉴权/路径各试一次')
   assert.equal(result.source, 'fallback')
   assert.deepEqual(result.voices, [])
+})
+
+test('D183：Breeze 目录兼容 Bearer 鉴权与 items/data 响应形状', async () => {
+  const mixed = fakeFetch((url, options) => {
+    if (options.headers?.['xi-api-key'] !== undefined) {
+      return { ok: false, status: 401, text: async () => '', arrayBuffer: async () => new ArrayBuffer(0) }
+    }
+    assert.equal(String(options.headers?.authorization), 'Bearer sk-test')
+    return {
+      ok: true, status: 200,
+      text: async () => JSON.stringify({ items: [{ id: 'voc_x', name: '克隆 X' }, { voice_id: 'voc_y', display_name: '克隆 Y' }] }),
+      arrayBuffer: async () => new ArrayBuffer(0),
+    }
+  })
+  const result = await ttsVoicesForRing(ring({ id: 'breeze-tts', baseUrl: 'https://api.breeze.blue/v1', apiKey: 'sk-test' }), { fetchVoices: mixed })
+  assert.equal(result.source, 'breeze')
+  assert.deepEqual(result.voices.map((v) => v.id), ['voc_x', 'voc_y'], 'items/id 也能解析')
+  assert.equal(result.voices[1].name, '克隆 Y')
 })
 
 test('D144/D145：音色目录——MiMo 预置 9 个（不探测无效端点）+ 兼容站远程音色合并，失败回退静态；试听环归一化', async () => {

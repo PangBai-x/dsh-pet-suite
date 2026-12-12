@@ -110,7 +110,10 @@ export interface Slot {
   /** 档绑主卡：这段人生的默认人格，新入口绑入时以其起步（§9.2 两层卡绑定）。 */
   mainCardId: string
   chatModel?: ModelBinding
+  /** @deprecated D179：单绑定保留兼容读取；执行面优先用下面的有序列表。 */
   ttsBinding?: TtsBinding
+  /** D179：档级 TTS 供应商有序列表（可多个）。按行顺序尝试，失败直接 Edge 兜底。 */
+  ttsBindings?: TtsBinding[]
   capabilities: Record<Capability, CapabilityPolicy>
   createdAt: number
   /** D109：该档在工作区根路径下的文件夹名（相对单级；留空 = 用档名）。
@@ -138,11 +141,28 @@ export interface Slot {
   ownerTitle?: string
 }
 
-/** D143：档级称呼清洗——trim + 32 字截断，空 = 未设。
+/** D174：主人称呼支持多个别名（英文/中文逗号、顿号分隔），最多 6 个、每个 ≤32 字。
  *  写面（建档 / set-owner-title）与读面（persona 注入）共用，避免脏数据进 prompt。 */
+export const MAX_OWNER_TITLES = 6
+export function ownerTitleList(raw: unknown): string[] {
+  if (typeof raw !== 'string') return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const part of raw.split(/[,，、]/)) {
+    const title = part.trim().slice(0, 32)
+    if (!title || seen.has(title)) continue
+    seen.add(title)
+    out.push(title)
+    if (out.length >= MAX_OWNER_TITLES) break
+  }
+  return out
+}
+
+/** D143/D174：档级称呼清洗——多个别名用「、」拼回一个字符串，空 = 未设。
+ *  单称呼仍原样保存（兼容旧配置与现有测试）。 */
 export function normalizeOwnerTitle(raw: unknown): string | undefined {
-  const title = typeof raw === 'string' ? raw.trim().slice(0, 32) : ''
-  return title || undefined
+  const titles = ownerTitleList(raw)
+  return titles.length ? titles.join('、') : undefined
 }
 
 // ── 入口绑定 ──────────────────────────────────────────────────────────────

@@ -26,6 +26,7 @@ export interface SlotInitial {
   mainCardId?: string
   chatModel?: ModelBinding | null
   ttsBinding?: TtsBinding | null
+  ttsBindings?: TtsBinding[] | null
   capabilities?: Partial<Record<Capability, CapabilityPolicy>>
   replyCharLimit?: number | null
   /** D143：档级主人称呼（空 = 不注入，由角色卡决定）。 */
@@ -248,6 +249,7 @@ export class SlotManager {
       ...(folder ? { workspaceFolder: folder } : {}),
       ...(initial.chatModel ? { chatModel: { ...initial.chatModel } } : {}),
       ...(initial.ttsBinding ? { ttsBinding: { ...initial.ttsBinding, voiceIds: [...initial.ttsBinding.voiceIds] } } : {}),
+      ...(initial.ttsBindings?.length ? { ttsBindings: initial.ttsBindings.map((b) => ({ channelId: b.channelId, voiceIds: [...b.voiceIds] })) } : {}),
       ...(initial.replyCharLimit != null ? { replyCharLimit: initial.replyCharLimit } : {}),
       ...(ownerTitle ? { ownerTitle } : {}),
       ...(initial.distillEnabled === true ? { distillEnabled: true } : {}),
@@ -260,7 +262,7 @@ export class SlotManager {
     })
     this.deps.audit(actor, 'global', 'slot.create', 'ok', `${slot.id}${folder ? ` · 目录 ${folder}` : ''}${boundEntries.length ? ` · 入口 ${boundEntries.join(',')}` : ''}`)
     const configured = Object.keys(initial).filter((key) => {
-      if (key === 'replyCharLimit' || key === 'chatModel' || key === 'ttsBinding') return initial[key as keyof SlotInitial] != null
+      if (key === 'replyCharLimit' || key === 'chatModel' || key === 'ttsBinding' || key === 'ttsBindings') return initial[key as keyof SlotInitial] != null
       if (key === 'ownerTitle') return Boolean(normalizeOwnerTitle(initial.ownerTitle))
       if (key === 'capabilities') return Object.keys(initial.capabilities || {}).length > 0
       if (key === 'distillEnabled') return initial.distillEnabled === true
@@ -541,6 +543,23 @@ export class SlotManager {
         ? `档「${slot.name}」TTS 绑定：${binding.channelId}（音色 ${binding.voiceIds.join('/') || '链默认'}）`
         : `档「${slot.name}」TTS 绑定已清除（回到链首）`,
     }
+  }
+
+  /** D179：档级 TTS 多绑定（有序）。空 = 清除，执行面回到语音合成链 + Edge 兜底。 */
+  setTtsBindings(slotId: string, bindings: TtsBinding[] | undefined, actor = 'admin'): MutationOutcome {
+    const slot = this.store.slot(slotId)
+    if (!slot) return { ok: false, error: `档不存在：${slotId}` }
+    const clean = (bindings || []).map((b) => ({ channelId: b.channelId.trim(), voiceIds: b.voiceIds.map((v) => v.trim()).filter(Boolean) })).filter((b) => b.channelId)
+    this.store.mutate((d) => {
+      const target = d.slots[slotId]!
+      if (clean.length) target.ttsBindings = clean
+      else delete target.ttsBindings
+      // 新口径写入时清掉旧单绑定，避免两处数据源打架。
+      delete target.ttsBinding
+    })
+    const detail = clean.length ? clean.map((b) => `${b.channelId}[${b.voiceIds.join('/') || '默认'}]`).join(' → ') : '(清除)'
+    this.deps.audit(actor, 'global', 'slot.tts-bindings', 'ok', detail)
+    return { ok: true, note: clean.length ? `档「${slot.name}」TTS 绑定（按序）：${detail}` : `档「${slot.name}」TTS 绑定已清除（走语音合成链）` }
   }
 
   /** D102：档级蒸馏总开关。关（默认）= 该档一律不蒸馏；

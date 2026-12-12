@@ -20,7 +20,7 @@
  */
 
 import { randomUUID } from 'node:crypto'
-import { composeToolAllowlist, intersectKnownTools, isVisionEntry, normalizeOwnerTitle, resolveEntry, resolveReplyLimit, type EntryId, type ModelBinding } from './model.js'
+import { composeToolAllowlist, intersectKnownTools, isVisionEntry, normalizeOwnerTitle, ownerTitleList, resolveEntry, resolveReplyLimit, type EntryId, type ModelBinding } from './model.js'
 import { composePersonaBlock } from './persona.js'
 import { entryLabel } from './sessionmap.js'
 import { SPEAKER_LABEL, speakerLabelOfRow, speakerRoleOf } from './identity.js'
@@ -268,12 +268,16 @@ function personaTextFor(sessionId: string, deps: AgentBindDeps): string {
     // 改档下一轮生效。只给主人本人，群聊/直播里带 [ID] 标签的是别人——与 D116 身份口径同源。
     // 留空 = 整段不注入，怎么称呼完全交给角色卡（personaPrompt / style，D141）。
     const configuredTitle = normalizeOwnerTitle(resolved.slot.ownerTitle) ?? ''
+    const configuredTitles = ownerTitleList(configuredTitle)
     // 只在主人入口（桌宠 / QQ 主人 / 直播主人窗）和群会话注入：dm:* 是别人的私聊、
     // live:p0 是礼物事件、live:p2 是观众弹幕——这些会话里把对方叫「主人」是串身份。
     const titleEntry = speakerRoleOf(entry) === 'owner'
       || entry.startsWith('qq-group:') || entry.startsWith('qq-official-group:')
+    const titlePhrase = configuredTitles.length > 1
+      ? `「${configuredTitles.join('」或「')}」（多个称呼可按语境轮换）`
+      : `「${configuredTitles[0] || configuredTitle}」`
     const ownerTitleLine = titleEntry && configuredTitle
-      ? `\n【称呼】称呼用户为「${configuredTitle}」——这条优先于角色卡里关于称呼的泛化写法。群聊/直播里带 [ID] 标签的是别人，不要这样称呼他们；这个称呼只用于主人本人。`
+      ? `\n【称呼】称呼用户为${titlePhrase}——这条优先于角色卡里关于称呼的泛化写法。群聊/直播里带 [ID] 标签的是别人，不要这样称呼他们；这个称呼只用于主人本人。`
       : ''
     // D118/D119 回复长度规则的兜底副本（主副本在 system 段，见 bindAgent 与 replyLimitRuleFor）：
     // persona 上下文是宿主的「会话背景信息」快照，约束力弱——放在本段最末尾，宿主没有

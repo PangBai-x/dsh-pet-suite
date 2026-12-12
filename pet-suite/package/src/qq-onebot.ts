@@ -1,6 +1,6 @@
 /**
  * OneBot 11 正向 ws 客户端（M5 第一刀 / D60）：插件作为 ws 客户端主动连协议端
- * （NotRainMeow 等，同机 127.0.0.1 或 Tailscale 组网；反向 ws 服务端随后续刀）。
+ * （NotRainMeow 等，同机 127.0.0.1 或公网域名 + HTTPS 反代；反向 ws 服务端随后续刀）。
  *
  * - 鉴权：Authorization: Bearer <token> + ?access_token=（双写，两种实现都吃）。
  * - 断线重连：指数退避 1/2/5/10→cap 60s（可注入序列），全程显式日志（红线 7）。

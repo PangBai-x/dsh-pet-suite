@@ -11,7 +11,7 @@
 # 默认只绑 loopback。跨机/局域网部署（固定脚本外的显式命令，见部署教程 §5.2）：
 #   DSH_HOME=... npx -y @deepseek-ai/dsh@0.2.2-rc.5 web \
 #     --host <本机内网IP> --trusted-host <本机内网IP> --port 3001 --no-open
-#   （--host 只收具体网卡地址，0.0.0.0 会被拒绝；公网/Tailscale 建议反代 + TLS）
+#   （--host 只收具体网卡地址，0.0.0.0 会被拒绝；本项目跨机走公网域名 + Nginx 反代（D177），不做 Tailscale）
 # systemd 注意：服务账号可能没有 HOME，必须在 unit 里显式
 #   Environment=DSH_HOME=/path/to/.dsh-whale（否则回退路径可能落在 / 下无权限）。
 # 版本钉 0.2.2-rc.5 = 项目实测基线；升级 DSH 时同步 DEVELOPMENT.md §3 与本行。

@@ -115,7 +115,7 @@ test('slots rename/set-main-card：重名 409、卡不存在 409（D64）', (t) 
 })
 
 test('slots set-chat-model / set-tts-binding / set-capability：校验 400 面（D64）', (t) => {
-  const { deps, cleanup } = setup()
+  const { deps, store, cleanup } = setup()
   t.after(cleanup)
   // chatModel 形状
   assert.equal(handleAdminSlots(deps, { op: 'set-chat-model', slotId: 'default', chatModel: { provider: 'apiling', model: 'glm-5.3-flash', reasoningEffort: 'low' } }).ok, true)
@@ -127,6 +127,12 @@ test('slots set-chat-model / set-tts-binding / set-capability：校验 400 面�
   const badTts = handleAdminSlots(deps, { op: 'set-tts-binding', slotId: 'default', ttsBinding: { channelId: '' } })
   assert.equal(badTts.status, 400)
   assert.match(badTts.error, /channelId/)
+  // D179：多绑定（有序）写面
+  assert.equal(handleAdminSlots(deps, { op: 'set-tts-bindings', slotId: 'default', ttsBindings: [{ channelId: 'b', voiceIds: 'v1' }, { channelId: 'a', voiceIds: [] }] }).ok, true)
+  assert.deepEqual(store.slot('default').ttsBindings.map((b) => b.channelId), ['b', 'a'])
+  assert.equal(store.slot('default').ttsBinding, undefined, '多绑定写入后旧单绑定清空')
+  assert.equal(handleAdminSlots(deps, { op: 'set-tts-bindings', slotId: 'default', ttsBindings: 'bad' }).status, 400)
+  assert.equal(handleAdminSlots(deps, { op: 'set-tts-bindings', slotId: 'default', ttsBindings: null }).ok, true, 'null 清除')
   // capability 白名单 + policy 非负
   const badCap = handleAdminSlots(deps, { op: 'set-capability', slotId: 'default', capability: 'teleport', policy: { enabled: true, cooldownSec: 0, dailyLimit: 0 } })
   assert.equal(badCap.status, 400)

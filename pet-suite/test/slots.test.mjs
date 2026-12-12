@@ -9,7 +9,7 @@ import { join } from 'node:path'
 import { PetStore } from '../package/dist/store.js'
 import { legacyFactoryData, seededStore } from './fixtures.mjs'
 import { SlotManager } from '../package/dist/slots.js'
-import { resolveEntry, sessionMapKey } from '../package/dist/model.js'
+import { normalizeOwnerTitle, ownerTitleList, resolveEntry, sessionMapKey } from '../package/dist/model.js'
 
 const T0 = Date.parse('2026-11-22T10:00:00+08:00')
 
@@ -430,6 +430,39 @@ test('D143 setOwnerTitle：落盘 / 清除 / 32 字截断 / 审计 + 建档即�
   const created = mgr.createSlot('称呼档', undefined, 'admin', undefined, [], { ownerTitle: '  老婆  ' })
   assert.equal(created.ok, true)
   assert.equal(store.slot(created.value.id).ownerTitle, '老婆', '建档时即可设称呼')
+})
+
+test('D174：主人称呼可设多个别名（逗号 / 顿号分隔，去重，最多 6 个）', (t) => {
+  const { mgr, store, cleanup } = setup()
+  t.after(cleanup)
+  const set = mgr.setOwnerTitle('default', ' 主人, 小主人，老公、主人 ', 'tester')
+  assert.equal(set.ok, true)
+  assert.equal(store.slot('default').ownerTitle, '主人、小主人、老公', '多别名归一 + 去重')
+  assert.match(set.note, /主人、小主人、老公/)
+  const six = mgr.setOwnerTitle('default', 'a,b,c,d,e,f,g')
+  assert.equal(six.ok, true)
+  assert.equal(store.slot('default').ownerTitle, 'a、b、c、d、e、f', '最多保留 6 个')
+  assert.deepEqual(ownerTitleList(' 主人 , 主人，小主人、'), ['主人', '小主人'], '解析去空去重')
+  assert.equal(normalizeOwnerTitle('主人, 小主人'), '主人、小主人', '多别名用顿号拼回')
+})
+
+test('D179 setTtsBindings：有序多绑定落盘 / 清除 / 兼容存量单绑定', (t) => {
+  const { mgr, store, cleanup } = setup()
+  t.after(cleanup)
+  const set = mgr.setTtsBindings('default', [
+    { channelId: 'b', voiceIds: ['b-voice'] },
+    { channelId: 'a', voiceIds: [] },
+  ], 'tester')
+  assert.equal(set.ok, true)
+  assert.deepEqual(store.slot('default').ttsBindings, [
+    { channelId: 'b', voiceIds: ['b-voice'] },
+    { channelId: 'a', voiceIds: [] },
+  ], '按给定顺序落盘')
+  assert.equal(store.slot('default').ttsBinding, undefined, '写多绑定时清掉旧单绑定')
+  assert.match(set.note, /按序/)
+  assert.equal(mgr.setTtsBindings('default', undefined).ok, true)
+  assert.equal(store.slot('default').ttsBindings, undefined, '清除 = 删字段')
+  assert.equal(mgr.setTtsBindings('nope', []).ok, false)
 })
 
 test('D112 新建档即带会话目录 + 无 default 时主卡回退卡库首卡', (t) => {

@@ -859,6 +859,8 @@ test('D143：主人称呼读档级 slot.ownerTitle，persona 每轮现读（改�
     assert.match(personaText('sess-g'), /【称呼】称呼用户为「主人」/, '群会话也注入（按行区分主人/成员）')
     store.mutate((d) => { d.slots.default.ownerTitle = '小主人' })
     assert.match(personaText(), /【称呼】称呼用户为「小主人」/, '改档下一轮生效')
+    store.mutate((d) => { d.slots.default.ownerTitle = '主人, 小主人，老公' })
+    assert.match(personaText(), /【称呼】称呼用户为「主人」或「小主人」或「老公」（多个称呼可按语境轮换）/, 'D174：多个别名都注入，提示可轮换')
     store.mutate((d) => { delete d.slots.default.ownerTitle })
     assert.doesNotMatch(personaText(), /【称呼】/, 'D141 留空 = 整段不注入，由角色卡决定')
     assert.doesNotMatch(personaText('sess-dm'), /【称呼】/, '别人的私聊不叫对方主人')

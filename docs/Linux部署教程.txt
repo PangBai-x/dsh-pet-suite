@@ -1,0 +1,143 @@
+Linux 部署教程（鲸鱼娘 × DSH 多通道）
+状态：v2.0（2026-12-08：跨机改为 Nginx 反代 127.0.0.1:3080 + 域名 + SSL；彻底移除 Tailscale）
+权威来源：设计稿 D14 + D177（推翻 D176 的 Tailscale 直连）。冲突时以设计稿为准。
+Windows 部署见 WindowsServer部署教程.md，共用索引见 服务器部署教程.md。
+
+操作系统
+20.04+ / Debian10+（推荐 Ubuntu 22.04/24.04、Debian 12）
+硬下限依据：Node 24.9+（当前锁 26 LTS，26.14.0）
+
+硬件要求
+最低2C 2G 20SSD 上行1Mbps 下行2Mbps
+推荐4C 4G 40SSD 上行5Mbps 下行10Mbps
+NotRainMeow 与 DSH 同机 再加 1G
+
+适用范围
+- 宿主 = dsh web（web profile）+ 常驻服务（宝塔 Node 项目 / systemd），pet-suite 装进该 web profile
+- DSH 桌面端不纳入本项目
+- 单 home：服务器专用，DSH 数据落默认 ~/.dsh（systemd 服务账号 home 须显式指定），不设 DSH_HOME 双 home 隔离（D177）
+- 桌宠不在服务器上：跨机经公网域名 + HTTPS（Nginx 反代）互联
+
+安装步骤
+1、安装宝塔面板
+
+2、宝塔-软件商店安装 Nginx、Node.js 版本管理器
+
+3、Node 版本管理器装 Node 26 LTS（node -v = v26.14.0+）
+
+4、建站点：域名解析到服务器，宝塔申请合法 SSL 证书（Let's Encrypt，自动续期）
+
+5、创建启动文件package.json：
+{
+  "name": "dsh-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --trusted-host 域名 --no-open"
+  }
+}
+ip命令：npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --host 公网ip --no-open
+域名命令：npx -y @deepseek-ai/dsh@0.2.2-rc.5 web  --trusted-host 域名 --no-open
+NAT服务器：npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --host 内网ip  --trusted-host 公网ip --no-open
+
+5、建 Node 项目：/www/wwwroot/dsh-host/package.json：
+{
+  "name": "dsh-web",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "start": "npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --trusted-host 域名 --no-open"
+  }
+}
+
+   宝塔-网站-Node项目-添加：项目目录 /www/wwwroot/dsh-host，启动选项 start，
+   Node 版本 v26.14.0，包管理器 npm/pnpm 均可，项目端口 3080，
+   勾"不安装 node_module"（走 npx 无需本地依赖），运行用户按实际（root 亦可，权衡见 §6）。
+6、装插件：dsh plugin --profile web add dsh-pet-suite + 用户插件集；
+   凭据写 <home>/.credentials.yaml（refs 段）；
+   cordis.patch.yml 填 workspacePath / chatChain / sttChain。
+7、Nginx 反代（见 §3.4）：proxy_pass http://127.0.0.1:3080，
+   必须 proxy_buffering off（SSE 流式），proxy_read_timeout 3600s。
+8、防火墙/安全组：只开 TCP 443（可选 80），3080 与所有 UDP 不开放。
+9、验收：设计稿 §17-19 全链路（桌宠跨机、手机浏览器、QQ、直播、记忆隔离）。
+
+2、客户端地址
+- 桌宠 base_url 填 https://<你的域名>，token 取启动日志。
+- 手机浏览器同地址。
+- HTTPS（secure context）下浏览器麦克风可用——这是改用域名+SSL 的收益（Tailscale 直连 HTTP 时麦克风可能被拒）。
+
+3.1 DSH 服务化（systemd，不用现成 unit 文件）
+创建 /etc/systemd/system/whale-dsh.service：
+
+[Unit]
+Description=Whale DSH web host (web profile, port 3080)
+After=network-online.target
+
+[Service]
+Type=simple
+User=<user>
+Group=<group>
+Environment=HOME=/home/<user>
+WorkingDirectory=/home/<user>
+ExecStart=/home/<user>/start-dsh.sh
+Restart=always
+
+[Install]
+WantedBy=multi-user.target
+
+start-dsh.sh 内容：
+#!/bin/sh
+exec npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --no-open
+
+sudo systemctl daemon-reload && sudo systemctl enable --now whale-dsh
+sudo journalctl -u whale-dsh -f    # 启动时打印带 token 的完整 URL，记下 token
+
+注意：systemd 服务账号可能没有 HOME，unit 里必须显式 Environment=HOME=…，
+否则 DSH 默认 home 回退路径可能落在 / 下无权限（D177 起单 home，不再用 DSH_HOME 隔离）。
+DSH 默认绑 127.0.0.1:3080，反代场景无需 --host/--trusted-host（0.0.0.0 会被 DSH 拒）。
+
+3.2 缓存与费用不受影响
+- TTS 缓存键不含访问地址 / token，换域名命中率不变。
+- 会话映射键 = entry|slotId，与网络地址无关。
+- 迁移时整份拷贝 home 目录即全部延续；唯一禁忌是改 TTS 供应商 baseUrl（进缓存键，会全量失效重计费）。
+
+4、网络要求
+出站：全云 API（DeepSeek / MiMo ASR / DashScope / 翻译 / TTS / B站弹幕 wss / QQ）+ 出站 TCP 443（ACME 证书）。
+入站：
+  TCP 443  必开（Nginx HTTPS）
+  TCP 80   可选（HTTP→HTTPS 跳转 / ACME HTTP 验证）
+  UDP 80/443  不开（HTTP/3 QUIC，与本项目无关）
+  3080  不对公网开放（DSH 只绑 127.0.0.1:3080，仅 Nginx 本机回环访问）
+关键：任何 UDP 端口都不用开。项目唯一的 UDP 需求（Tailscale 打洞 41641）已随 Tailscale 移除。
+
+5、Nginx 反代配置
+server {
+    listen 443 ssl;
+    server_name <你的域名>;
+    ssl_certificate     <证书目录>/<域名>.crt;
+    ssl_certificate_key <证书目录>/<域名>.key;
+    ssl_protocols       TLSv1.2 TLSv1.3;
+    location / {
+        proxy_pass http://127.0.0.1:3080;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+        proxy_buffering off;        # 关键：SSE 流式不缓冲
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+    }
+}
+nginx -t 通过后 reload。证书必须合法，自签会让桌宠报 CERTIFICATE_VERIFY_FAILED。
+
+6、已知坑
+1. npm 缓存 EACCES：宝塔 www 用户跑时 /www/server/nodejs/cache 是 root 拥有会报 EACCES；
+   给项目单独 npm_config_cache、或 chown -R www:www /www/server/nodejs/cache、或用 root 跑。
+2. root 运行权衡：token 泄露 = root 级 agent；服务器专用 + Nginx 反代 + 3080 不对外 + token 鉴权下攻击面很小，可接受；别把 3080 开到公网。
+3. SSE 缓冲：Nginx 不开 proxy_buffering off 会让流式回复一次性蹦出。
+4. patch 只对加载的 web profile 生效：配置写 <home>/profiles/web/cordis.patch.yml。
+5. cordis.patch.yml 必须单 YAML 文档：模板 [] 占位行要删。
+6. 杀进程要杀干净：npx 包装层终止时 node 子进程残留占端口（EADDRINUSE）——
+   ss -lptn 'sport = :3080' 找 PID 后 kill；服务化（systemd/宝塔）无此问题。
+7. 证书必须合法（见 §5）。

@@ -290,7 +290,7 @@ export interface QqStatus {
     counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
     /** D159/D160：最近一条官方群消息的判定轨迹（状态卡直显）；entry = 官方群入口钥匙。 */
     lastGroupDiag?: { at: number; text: string; atMe: boolean; observeOnly: boolean; action: string; entry: string }
-    /** D161：最近见过的官方群 openid（新→旧、去重、≤10），供入口绑定下拉选 openid。 */
+    /** D163：最近见过的官方群 openid（新→旧、去重、≤10），供入口绑定下拉选 openid。 */
     recentGroups: Array<{ groupId: string; entry: string; at: number }>
   }
   counters: { received: number; replied: number; dropped: number; unbound: number; failed: number; commands: number }
@@ -314,7 +314,7 @@ export class QqServiceImpl {
   /** 官方传输最近事件的 openid（状态卡显示供 ownerOpenids 复制；≤5 条去重）。 */
   /** 最近收到事件的 openid（D72：新者在前、带来源/时间；≤10 条，表单「添加」面板数据源）。 */
   private readonly recentOpenids: Array<{ openid: string; entry: string; at: number }> = []
-  /** D161：最近见过的官方群 openid（新→旧、去重、≤10）——入口绑定「官方群 openid」下拉数据源。 */
+  /** D163：最近见过的官方群 openid（新→旧、去重、≤10）——入口绑定「官方群 openid」下拉数据源。 */
   private readonly recentOfficialGroups: Array<{ groupId: string; entry: string; at: number }> = []
   /** D139 全量群消息只记不回：合成 sessionId 前缀的进程内 runId（重启换新避免与旧 seq 撞车），
    *  按合成 sessionId 递增 seq 去重。口径与 live.ts 直播事件 sink 一致。 */
@@ -590,7 +590,7 @@ export class QqServiceImpl {
     this.recentOpenids.splice(0, this.recentOpenids.length, ...rest.slice(0, 10))
   }
 
-  /** D161：记录最近见过的官方群 openid（新→旧、去重、≤10），供入口绑定下拉。 */
+  /** D163：记录最近见过的官方群 openid（新→旧、去重、≤10），供入口绑定下拉。 */
   private recordOfficialGroup(msg: ParsedQqMessage): void {
     if (!msg.isGroup || msg.groupId === null) return
     const groupId = String(msg.groupId)

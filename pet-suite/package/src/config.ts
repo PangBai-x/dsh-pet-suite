@@ -64,6 +64,8 @@ export interface CoreConfig {
   /** D74：TTS 供应商链（自 tts row 归并——服务随 core 常驻，组件清单不再出现）。
    *  环形状与 tts.ts TtsRingConfig 同源（id/channelId/baseUrl/apiKey/apiKeyEnv/model/voice/speed）。 */
   ttsChain: TtsRingConfig[]
+  /** D179：Edge TTS 只作为最低优先级兜底开关，不参与供应商排序；默认开。 */
+  edgeTtsFallback: boolean
   /** D104：档内对话日志注入条数（persona【本档对话】段，0 = 不注入）。日志仍完整落盘可查。 */
   conversationWindow: number
   /** D108/D110：模型上下文最小限制（token，0 = 不启用）。低于此值的模型只在
@@ -176,6 +178,7 @@ export const ConfigSchema = z.object({
     )
     .default([])
     .volatile(),
+  edgeTtsFallback: z.boolean().default(true).description('D179：Edge TTS 兜底开关（最低优先级，不参与供应商排序）').volatile(),
 })
 
 /** 读一个配置字段：volatile 字段是 cordis 的 `{ get() }` 引用，普通配置是原值。
@@ -275,5 +278,6 @@ export function normalizeConfig(raw: unknown): CoreConfig {
     // D74/D130：ttsChain 归并进 core config——复用 tts.ts 的归一（edge 环没有 baseUrl 也要保留，
     // 名字 / 音调随环读回）。
     ttsChain: normalizeTtsConfig({ ttsChain: valueOf<unknown>(cfg.ttsChain) }).ttsChain,
+    edgeTtsFallback: valueOf<unknown>(cfg.edgeTtsFallback) !== false,
   }
 }
