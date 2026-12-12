@@ -13,9 +13,9 @@
 3. 查 §8 里程碑表 —— **M3/M4 已完成（M4 收尾含 Web 朗读 D59）；M5 已全部落地（第一刀 QQ OneBot 11 文本闭环 D60、第二刀 QQ 语音链 silk D61、第三刀 QQ 文本命令解析 D65 + §9.4 通道旋钮 D62 + **收尾刀官方 Bot 传输 D70**，真机联调第一轮已通、余项见 §17-37）；M1.5 两刀全部完成（D63 记忆蒸馏全链 + D64 档/卡编辑器，M1.5 收官）；M6 前置第一刀完成（D66 live row 插件半：B 站 ws + wbi 签名 + 三窗管线 + 在线门 + 配置页）；**live 桌宠半表达侧完成（D67：live_relay 三窗轮询 + 输出仲裁器 + 气泡分源 + 功能门，端到端弹幕→生成→桌宠出声待 §17-36 真机端到端（D75 守候 / D76 接力已落地））**；**live 表达面收尾完成（D69：弹幕气泡合并 + 分源样式配置面，配置归插件 presentation、呈现归桌宠，AppShell 零改动）**；**quick_chat 悬垂引用根治完成（D68：gc.freeze 拐杖摘除，§9 #63）**；当前下一步 = §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36，D75 守候 + D76 接力已落地）**（M3 收尾补测：~~四窗并行压测~~ **已完成（D71）**，余带窗实机麦克风/热键点按；QQ 真机联调待 NotRainMeow 部署，§17-35；真蒸馏落盘与 TTS 真机出声待账户额度，§17-35 同口径）；
 4. 动手前过一遍 §7 红线与 §9 待验证清单。
 
-**文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是台账**目录**（一个主题一行，可整读）；完整叙事在 [fork-deltas-archive.md](fork-deltas-archive.md)，按编号搜 `D<n>（` 定位后只读那一段，不要整读；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **AGENTS 与本节快照已瘦身（2026-12-04）：全史叙事唯一权威 = 台账归档卷 fork-deltas-archive.md——写新 delta 时只写归档卷里所属的主题条目一处，不另开条，快照只更新版本/基线/下一步一行，禁止把 delta 细节复述进 AGENTS/§0**（多份文档复述同一事实 = 每笔同步 4–6 处负担 + 口径漂移的根因）。
+**文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是台账**目录**（一个主题一行，可整读）；完整叙事在 [fork-deltas-archive.md](fork-deltas-archive.md)，按编号搜 `D<n>（`（新改动搜 `R<n> / `）定位后只读那一段，不要整读；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **AGENTS 与本节快照已瘦身（2026-12-04）：全史叙事唯一权威 = 台账归档卷 fork-deltas-archive.md——写新 delta 时只写归档卷里所属的轮次条目一处（`R<n> / 日期 追加`），不另开条、不占号，快照只更新版本/基线/下一步一行，禁止把 delta 细节复述进 AGENTS/§0**（多份文档复述同一事实 = 每笔同步 4–6 处负担 + 口径漂移的根因）。
 
-**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.47`）；全量 pytest 基线 **7047 passed / 15 skipped**（D135 树，收集 7062；本机全量约 13 分钟）、插件 **577/577**（D183）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
+**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.47`）；全量 pytest 基线 **7047 passed / 15 skipped**（D135 树，收集 7062；本机全量约 13 分钟）、插件 **577/577**（D183 实测；D184–D190 为文档侧）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
 
 ---
 
@@ -45,8 +45,8 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 ├ docs/
 │  ├ DEVELOPMENT.md        ← 本文
 │  ├ DSH原生人格与多通道-设计稿-v1.0.md   ← 设计权威（v0.1 已删除，差异痕迹见设计稿 §18）
-│  ├ fork-deltas.md        ← 台账目录（一个主题一行；由 tools/ledger_index.py 从归档卷生成，不手改）
-│  ├ fork-deltas-archive.md ← 台账归档卷（按主题一条，各段改动原文，只追加；按编号搜，不要整读）
+│  ├ fork-deltas.md        ← 台账目录（一轮 = 一个主题，轮次号 `R<n>`；由 tools/ledger_index.py 从归档卷生成，不手改）
+│  ├ fork-deltas-archive.md ← 台账归档卷（一轮一条，各段改动原文，只追加；D 编号冻结在 D190；按编号搜，不要整读）
 │  ├ 服务器部署教程.md      ← 索引页（v0.6：平台文档入口 + 共用结论速查；保留历史链接）
 │  ├ Linux部署教程.txt      ← Linux 自包含部署（Ubuntu 20.04/Debian 10 最低 + 公网域名/NAT + Nginx 反代 + SSL + systemd）
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
@@ -306,7 +306,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 **Fork 政策**（全文见 [UPSTREAM.md](../UPSTREAM.md)）：
 - `vendor/` 的 remote 名为 `upstream`（MerZlin/dsh-pet-indesktop），**只 fetch，永不 merge、永不 push**；上游有新修复看 diff 手动摘取；
 - 改动集中在少数模块（`pet/chat/`、`features.py`、设置页、菜单），避免大改目录结构；
-- **每改一处桌宠 → 记一笔**（写进 `docs/fork-deltas-archive.md` 里所属的主题条目，再跑 `py -3.11 tools/ledger_index.py` 刷新目录）；保留上游 LICENSE 与版权声明（MIT 硬要求）；版本号 `v4.4.0-whale.N`。
+- **每改一处桌宠 → 记一笔**（写进 `docs/fork-deltas-archive.md` 里所属的轮次条目末尾，写成 `**R<n> / <日期> 追加：标题**`、不占号，再跑 `py -3.11 tools/ledger_index.py` 刷新目录）；保留上游 LICENSE 与版权声明（MIT 硬要求）；版本号 `v4.4.0-whale.N`。
 
 **改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`。
 

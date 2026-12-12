@@ -1,16 +1,19 @@
 # -*- coding: utf-8 -*-
-"""台账目录生成器：从归档卷 docs/fork-deltas-archive.md 生成 docs/fork-deltas.md 里
-<!-- ledger:index:start --> 与 <!-- ledger:index:end --> 之间的目录表。
+"""台账生成器：只手写归档卷 docs/fork-deltas-archive.md，下面两处都从它生成。
 
-归档卷结构（手写的只有归档卷，目录不要手改）：
+  1. docs/fork-deltas.md 里 <!-- ledger:index:start/end --> 之间：按主题的目录（一个主题一条 = 一轮）
+  2. 归档卷开头 <!-- ledger:timeline:start/end --> 之间：按日期的时间线（一段一行；查旧 D 编号属于哪一轮用）
+
+归档卷结构：
     ## ▌分区名
-    ### ▌D<n> · 主题标题           ← 主题条目，编号取该主题第一段的编号
-    **D<n>（日期，侧）：标题** …    ← 条目里的一段；也认 `### D<n> · …` 与 `## D<n>（…）：…`
+    ### ▌R<n> · 主题标题                      ← 轮次条目；R 是轮次号，必须从 1 起连续，开新主题 = 最大轮次 + 1
+    **D<n>（日期，侧）：标题** …               ← 带历史 D 编号的一段（D 编号已冻结在 D190，不再发放）
+    **R<n> / <日期> 追加：标题**。正文          ← 追加到某一轮的改动：不占号，n 必须等于所在轮次号
 每一段都必须以编号标题开头，否则报错。
 
 用法：
-    py -3.11 tools/ledger_index.py          # 重新生成目录表
-    py -3.11 tools/ledger_index.py --check  # 只校验：结构不合法，或目录与归档卷对不上 → 退出码 1
+    py -3.11 tools/ledger_index.py          # 重新生成目录与时间线
+    py -3.11 tools/ledger_index.py --check  # 只校验：结构不合法，或任一处与归档卷对不上 → 退出码 1
 """
 import os
 import re
@@ -20,11 +23,15 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARC = os.path.join(ROOT, 'docs', 'fork-deltas-archive.md')
 IDX = os.path.join(ROOT, 'docs', 'fork-deltas.md')
 START, END = '<!-- ledger:index:start -->', '<!-- ledger:index:end -->'
+TSTART, TEND = '<!-- ledger:timeline:start -->', '<!-- ledger:timeline:end -->'
 
 AREA = re.compile(r'^## ▌(.+)$')
-TOPIC = re.compile(r'^### ▌D(\d+) · (.+)$')
+TOPIC = re.compile(r'^### ▌R(\d+) · (.+)$')
+ENTRY_APPEND = re.compile(r'^\*\*R(\d+) / (\d{4}-\d{2}-\d{2}) 追加：')
 ENTRY = re.compile(r'^(?:### D(\d+) · |## D(\d+)（|\*\*D(\d+)(?![0-9]))')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
+VERSION = re.compile(r'whale\.(\d+)')
+FROZEN = 190  # D 编号冻结在这里：之后的新改动一律写成「R<n> / 日期 追加」，不再领 D 编号
 
 
 def load(p):
@@ -34,7 +41,7 @@ def load(p):
 
 
 def parse(lines):
-    """→ [(分区名, [[主题编号, 主题标题, [段编号], [日期]], …]), …]；结构不对直接抛 ValueError。"""
+    """→ [(分区名, [[轮次号, 主题标题, [段标签], [段日期], [(标签, 日期, 版本, 是否追加)], …]), …]；结构不对抛 ValueError。"""
     areas, area, topic, need_heading, owner = [], None, None, False, {}
     for n, line in enumerate(lines, 1):
         if not line.strip():
@@ -50,30 +57,48 @@ def parse(lines):
         m = TOPIC.match(line)
         if m:
             if area is None:
-                raise ValueError('第 %d 行：主题条目出现在第一个分区之前' % n)
-            topic = [int(m.group(1)), m.group(2).strip(), [], []]
+                raise ValueError('第 %d 行：轮次条目出现在第一个分区之前' % n)
+            topic = [int(m.group(1)), m.group(2).strip(), [], [], []]
             area[1].append(topic)
             need_heading = True
             continue
-        m = ENTRY.match(line)
+        m = ENTRY_APPEND.match(line)
+        append = bool(m)
+        if not m:
+            m = ENTRY.match(line)
         if m:
             if topic is None:
-                raise ValueError('第 %d 行：一段改动不在任何主题条目里' % n)
-            num = int(next(g for g in m.groups() if g))
-            if owner.setdefault(num, topic[0]) != topic[0]:
-                raise ValueError('第 %d 行：D%d 同时出现在主题 D%d 和 D%d 里' % (n, num, owner[num], topic[0]))
-            topic[2].append(num)
-            d = DATE.search(line)
-            if d:
-                topic[3].append(d.group(0))
+                raise ValueError('第 %d 行：一段改动不在任何轮次条目里' % n)
+            if append:
+                r, date, ver = int(m.group(1)), m.group(2), None
+                if r != topic[0]:
+                    raise ValueError('第 %d 行：追加写的 R%d 必须等于它所在轮次的编号 R%d' % (n, r, topic[0]))
+                label = 'R%d' % r
+            else:
+                num = int(next(g for g in m.groups() if g))
+                if num > FROZEN:
+                    raise ValueError('第 %d 行：D 编号已冻结在 D%d，不要再领 D%d——新改动写进所属轮次，'
+                                     '标题用 **R<n> / <日期> 追加：标题**' % (n, FROZEN, num))
+                d, v = DATE.search(line), VERSION.search(line)
+                date, ver = (d.group(0) if d else None), (v.group(1) if v else None)
+                label = 'D%d' % num
+            if owner.setdefault(label, topic[0]) != topic[0]:
+                raise ValueError('第 %d 行：%s 同时出现在 R%d 和 R%d 里' % (n, label, owner[label], topic[0]))
+            topic[2].append(label)
+            if date:
+                topic[3].append(date)
+            topic[4].append((label, date, ver, append))
             need_heading = False
             continue
         if need_heading and area is not None:
-            raise ValueError('第 %d 行：分隔线 / 主题标题之后必须是一段的编号标题，实际是「%s」' % (n, line[:40]))
-    for area in areas:
-        for topic in area[1]:
-            if topic[0] not in topic[2]:
-                raise ValueError('主题 D%d 的编号不在它自己的段里' % topic[0])
+            raise ValueError('第 %d 行：分隔线 / 轮次标题之后必须是一段的编号标题，实际是「%s」' % (n, line[:40]))
+    rounds = sorted(t[0] for _, ts in areas for t in ts)
+    if rounds != list(range(1, len(rounds) + 1)):
+        raise ValueError('轮次号必须从 1 起连续、不重复，实际是 %s' % rounds)
+    for _, ts in areas:
+        for t in ts:
+            if not t[2]:
+                raise ValueError('R%d 底下没有任何一段' % t[0])
     return areas
 
 
@@ -87,53 +112,74 @@ def span(dates):
     return '%s ~ %s' % (lo[5:], hi[5:] if hi[:4] == lo[:4] else hi)
 
 
-def nums(values):
-    """[27, 42, 45, 51, 52] → 'D27、D42、D45、D51–D52'"""
-    s, out, i = sorted(set(values)), [], 0
-    while i < len(s):
-        j = i
-        while j + 1 < len(s) and s[j + 1] == s[j] + 1:
-            j += 1
-        if j - i >= 2:
-            out.append('D%d–%d' % (s[i], s[j]))
-        else:
-            out += ['D%d' % x for x in s[i:j + 1]]
-        i = j + 1
-    return '、'.join(out)
-
-
 def render(areas):
-    out, n_topics, n_entries, all_nums = [], 0, 0, set()
+    """目录：一轮一行，只列 轮次 / 日期 / 主题 / 段数，分区内按轮次升序。旧 D 编号不在这里罗列——按编号查去时间线。"""
+    out, n_topics, n_entries = [], 0, 0
     for name, topics in areas:
-        out += ['### ' + name, '', '| 编号 | 日期 | 主题 | 包含的编号 | 段数 |', '|---|---|---|---|---|']
-        for key, title, ns, ds in topics:
-            out.append('| D%d | %s | %s | %s | %d |' % (key, span(ds), title.replace('|', '\\|'), nums(ns), len(ns)))
+        out += ['### ' + name, '', '| 轮次 | 日期 | 主题 | 段数 |', '|---|---|---|---|']
+        for key, title, labels, ds, _segs in sorted(topics, key=lambda t: t[0]):
+            out.append('| R%d | %s | %s | %d |' % (key, span(ds), title.replace('|', '\\|'), len(labels)))
             n_topics += 1
-            n_entries += len(ns)
-            all_nums.update(ns)
+            n_entries += len(labels)
         out.append('')
-    out.append('共 **%d 条**主题、%d 段改动、%d 个编号。' % (n_topics, n_entries, len(all_nums)))
+    out.append('共 **%d 轮**、%d 段；下一轮是 R%d。' % (n_topics, n_entries, n_topics + 1))
     return out
+
+
+def timeline(areas):
+    """按日期的时间线：一段一行，同一天按归档卷里的先后；旧 D 编号给出它属于哪一轮。
+    同一编号的第 2 段起标「补记」，追加写成「R<n> / 日期」，没写日期的段沿用同编号主段的日期。"""
+    rows, seen, i = [], {}, 0
+    for _, topics in areas:
+        for key, title, _labels, _ds, segs in topics:
+            for label, date, ver, append in segs:
+                i += 1
+                if date is None:
+                    date = next((d for x, d, _, a in segs if x == label and not a and d), None)
+                k = seen[label] = seen.get(label, 0) + 1
+                if append:
+                    name = 'R%d / %s' % (key, date[5:])
+                else:
+                    name = label + (' 补记' if k > 1 else '')
+                rows.append((date or '9999', i, name, key, title, ver))
+    rows.sort(key=lambda r: (r[0], r[1]))
+    out = ['## 按编号时间线', '',
+           '共 %d 段，按日期排。「版本」取自该段标题里的 `v4.4.0-whale.N`；没有的（插件 / 文档侧改动）记 —。' % len(rows),
+           '「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。',
+           '', '| 编号 | 日期 | 所属轮次 | 版本 |', '|---|---|---|---|']
+    for date, _i, name, key, title, ver in rows:
+        out.append('| %s | %s | R%d %s | %s |' % (
+            name, '—' if date == '9999' else date, key, title.replace('|', '\\|'), 'whale.%s' % ver if ver else '—'))
+    return out
+
+
+def sync(path, block, start, end):
+    """把 path 里 start / end 标记之间的内容换成 block；一致返回 True，不一致时 --check 返回 False、否则写回。"""
+    lines, nl = load(path)
+    if start not in lines or end not in lines:
+        sys.exit('%s 里找不到 %s / %s 标记' % (path, start, end))
+    s, e = lines.index(start), lines.index(end)
+    if lines[s + 1:e] == block:
+        return True
+    if '--check' in sys.argv:
+        return False
+    lines[s + 1:e] = block
+    open(path, 'w', encoding='utf-8', newline='').write(nl.join(lines))
+    return True
 
 
 def main():
     sys.stdout.reconfigure(errors='replace')
     areas = parse(load(ARC)[0])
-    block = render(areas)
-    idx, nl = load(IDX)
-    if START not in idx or END not in idx:
-        sys.exit('fork-deltas.md 里找不到 %s / %s 标记' % (START, END))
-    s, e = idx.index(START), idx.index(END)
-    if idx[s + 1:e] == block:
-        print('目录与归档卷一致：%s' % block[-1])
+    ok_index = sync(IDX, render(areas), START, END)
+    ok_timeline = sync(ARC, timeline(areas), TSTART, TEND)
+    if ok_index and ok_timeline:
+        print('目录与时间线均与归档卷一致：%d 轮、%d 段' % (
+            sum(len(ts) for _, ts in areas), sum(len(t[2]) for _, ts in areas for t in ts)))
         return 0
-    if '--check' in sys.argv:
-        print('目录与归档卷不一致：先跑 py -3.11 tools/ledger_index.py 重新生成')
-        return 1
-    idx[s + 1:e] = block
-    open(IDX, 'w', encoding='utf-8', newline='').write(nl.join(idx))
-    print('目录已重新生成：%s' % block[-1])
-    return 0
+    print('%s：目录%s、时间线%s' % ('不一致' if '--check' in sys.argv else '已重新生成',
+                              '一致' if ok_index else '已更新', '一致' if ok_timeline else '已更新'))
+    return 1 if '--check' in sys.argv else 0
 
 
 if __name__ == '__main__':

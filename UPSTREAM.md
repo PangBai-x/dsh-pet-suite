@@ -16,7 +16,7 @@ origin    = （待建）我们自己的仓库                          ← 只�
 ## 改动约束（为"将来还能手动对齐"服务）
 
 - 改动尽量集中在少数模块：`pet/chat/`、`features.py`、设置页、菜单；避免重命名与大改目录结构。
-- **每改一处就记一笔**——写进 `docs/fork-deltas-archive.md`（归档卷）里所属的主题条目，再跑 `py -3.11 tools/ledger_index.py` 刷新目录 `docs/fork-deltas.md`（按模块一句话：改了什么、为什么）。半年后 `git diff` 全是噪音，只有这份清单还能用。
+- **每改一处就记一笔**——写进 `docs/fork-deltas-archive.md`（归档卷）里所属的轮次条目末尾（写成 `**R<n> / <日期> 追加：标题**`，不占号；D 编号已冻结在 D190），再跑 `py -3.11 tools/ledger_index.py` 刷新目录 `docs/fork-deltas.md`（按模块一句话：改了什么、为什么）。半年后 `git diff` 全是噪音，只有这份清单还能用。
 - 版本号方案：`v4.4.0-whale.N`，与上游区分。
 - 保留上游 `LICENSE` 与版权声明（MIT 硬要求），发布物注明修改来源与上游地址。
 
