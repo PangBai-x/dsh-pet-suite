@@ -7,10 +7,11 @@
 
 ```
 upstream  = https://github.com/MerZlin/dsh-pet-indesktop   ← 只 fetch 做对比，永不 merge、永不 push
-origin    = （待建）我们自己的仓库                          ← 只往这里推
+origin    = https://github.com/PangBai-x/dsh-pet-indesktop  ← 我们自己的私有仓库；只往这里推，只推 main、不推标签
 ```
 
-- 基座：`v4.4.0` 标签（`59c8bda3`）；当前 local main = 标签 + 1 个 update.json 元数据提交（`34d810b1`）。
+- 基座：`v4.4.0` 标签（`59c8bda3`）+ 上游 1 个 update.json 元数据提交（`34d810b1`，即 `upstream/main`）；此后的提交都是 fork 自己的，逐笔记在工作区 `docs/fork-deltas-archive.md`（归档卷）。
+- **不推标签**：本地的 20 个 `v*` 标签是上游的，三条 `build-*.yml` 见到 `v*` 标签就会自动构建并发布 Release。
 - **永不执行 `git merge upstream/main`**。上游有新修复时：`git fetch upstream` → `git diff upstream/main -- <我们动过的路径>` → 手动摘取需要的补丁。
 
 ## 改动约束（为"将来还能手动对齐"服务）

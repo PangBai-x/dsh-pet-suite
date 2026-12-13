@@ -15,7 +15,7 @@
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是台账**目录**（一个主题一行，可整读）；完整叙事在 [fork-deltas-archive.md](fork-deltas-archive.md)，按编号搜 `D<n>（`（新改动搜 `R<n> / `）定位后只读那一段，不要整读；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **AGENTS 与本节快照已瘦身（2026-12-04）：全史叙事唯一权威 = 台账归档卷 fork-deltas-archive.md——写新 delta 时只写归档卷里所属的轮次条目一处（`R<n> / 日期 追加`），不另开条、不占号，快照只更新版本/基线/下一步一行，禁止把 delta 细节复述进 AGENTS/§0**（多份文档复述同一事实 = 每笔同步 4–6 处负担 + 口径漂移的根因）。
 
-**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.49`）；全量 pytest 基线 **7129 passed / 15 skipped**（R3 追加树，收集 7144；本机全量约 14 分钟，一律经 vendor `scripts/run_full_suite.py` 跑——带看门狗，不要裸跑后台等）、插件 **642/642**（R24 追加实测）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = 重启 DSH Web 与桌宠到 whale.49 后真机验证「所有出声按所属档的 TTS 链」（R24 追加，清单见 vendor `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`）与主动唤醒（R26，清单见归档卷）/ §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动；**本机 shell 的 `http_proxy` 等代理变量会把回环请求送去代理**（假服务端用例假失败，R26 实测），跑全量与本机回环 HTTP 实测前清空。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
+**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.49`）；全量 pytest 基线 **7132 passed / 15 skipped**（R3 / 2026-12-14 追加树，收集 7147；本机全量约 14 分钟，一律经 vendor `scripts/run_full_suite.py` 跑——带看门狗，不要裸跑后台等）、插件 **642/642**（R24 追加实测）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = 重启 DSH Web 与桌宠到 whale.49 后真机验证「所有出声按所属档的 TTS 链」（R24 追加，清单见 vendor `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`）与主动唤醒（R26，清单见归档卷）/ §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动；**本机 shell 的 `http_proxy` 等代理变量会把回环请求送去代理**（假服务端用例假失败，R26 实测），跑全量与本机回环 HTTP 实测前清空。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
 
 ---
 
@@ -40,6 +40,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 ```
 鲸鱼娘/
 ├ AGENTS.md                ← 工作区级 Agent 指南（改桌宠时另有 vendor/ 里的上游规范）
+├ README.md                ← 仓库说明页（定位、两个仓库的关系与 clone 顺序；正文入口仍是本文）
 ├ HANDOFF.md               ← 交接快照（历史，状态以本文为准）
 ├ UPSTREAM.md              ← fork / 对齐政策（必读 §10 前）
 ├ docs/
@@ -51,8 +52,9 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 │  ├ Linux部署教程.txt      ← Linux 自包含部署（Ubuntu 20.04/Debian 10 最低 + 公网域名/NAT + Nginx 反代 + SSL + systemd）
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
 │  └ cards/小鲸鱼proplus+.md ← 现成角色卡（按卡库五字段分块，可直接复制粘贴；不是设计文档）
-├ vendor/dsh-pet-indesktop/ ← 上游桌宠源码（git clone，main = v4.4.0-whale.49 + 27 笔 fork delta，ahead upstream 27；最新 `74a0c708` = whale.48–.49）
-│                            remote 已改名 upstream；改桌宠必须遵守其 AGENTS.md
+├ vendor/dsh-pet-indesktop/ ← 桌宠源码（fork 自上游 v4.4.0，分叉自养；我们自己的仓库 = 私有的 `PangBai-x/dsh-pet-indesktop`；
+│                            main = v4.4.0-whale.49 + 28 笔 fork 提交，ahead upstream 28；最新 `b53ae9fc` = PR 门禁改成 push 不触发）
+│                            remote：origin = 我们的私有仓库（只推 main、不推标签），upstream = 上游（只 fetch）；改桌宠必须遵守其 AGENTS.md
 ├ mimo-pkg/                ← dsh-mimo-tts 源码：最小 DSH 插件完整形态（host 半 + client 半
 │                            + cordis.patch.yml + locale），web-tts row 的起骨架参考
 ├ pet-probe/               ← M0 探针插件 dsh-pet-probe（package/=插件本体，test/=纯函数单测，

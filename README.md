@@ -1,0 +1,57 @@
+# 鲸鱼娘 × DSH 多通道
+
+把桌宠改成 DSH 原生形态：**DSH 是唯一的大脑**（会话 / 人格 / 记忆 / 模型 / 工具），**桌宠只是壳**（渲染 + 播放 + 触发），QQ 与 B 站直播是 DSH 的**通道插件**。目标是桌宠、手机 QQ、DSH Web 背后是同一个人、同一份记忆；群聊 / 私聊 / 直播的记忆默认完全隔离。
+
+本仓库放**通道插件 `dsh-pet-suite` 与项目文档**。桌宠源码在另一个仓库。
+
+## 两个仓库
+
+| 仓库 | 内容 | 本地位置 |
+|---|---|---|
+| [`PangBai-x/dsh-pet-suite`](https://github.com/PangBai-x/dsh-pet-suite)（本仓库） | 组合包 `pet-suite/`、探针与参考包、设计稿、台账、开发文档、部署教程 | 工作区根 |
+| [`PangBai-x/dsh-pet-indesktop`](https://github.com/PangBai-x/dsh-pet-indesktop) | 桌宠源码，fork 自 [`MerZlin/dsh-pet-indesktop`](https://github.com/MerZlin/dsh-pet-indesktop) v4.4.0（MIT），分叉自养 | `vendor/dsh-pet-indesktop/` |
+
+桌宠仓库不嵌在本仓库里（`.gitignore` 排除了 `vendor/`），要单独 clone 到 `vendor/` 下：
+
+```bash
+git clone https://github.com/PangBai-x/dsh-pet-suite.git 鲸鱼娘
+cd 鲸鱼娘
+git clone https://github.com/PangBai-x/dsh-pet-indesktop.git vendor/dsh-pet-indesktop
+# 上游只 fetch 做对比，永不 merge、永不 push（见 UPSTREAM.md）
+git -C vendor/dsh-pet-indesktop remote add upstream https://github.com/MerZlin/dsh-pet-indesktop
+```
+
+## 目录
+
+```
+├ AGENTS.md      工作区级 Agent 指南：项目在做什么、硬性红线、改动纪律
+├ UPSTREAM.md    桌宠 fork 的来源与对齐政策
+├ HANDOFF.md     早期交接快照（历史；当前状态看 docs/DEVELOPMENT.md §0）
+├ docs/          开发指南、设计稿、台账目录与归档卷、部署教程、角色卡
+├ pet-suite/     dsh-pet-suite 组合包：package/ 插件本体（说明见其 README.md），test/ 纯函数单测
+├ pet-probe/     M0 探针插件（协议验证的历史证据）
+├ mimo-pkg/      dsh-mimo-tts 源码（web-tts row 的骨架参考）
+├ scripts/       宿主启动脚本、HTTPS 反代、试听样本生成
+└ tools/         台账目录生成器 ledger_index.py、文档检索、STT 探针
+```
+
+## 从哪读起
+
+1. [AGENTS.md](AGENTS.md)：半分钟知道项目是什么、不能碰什么。
+2. [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)：开发指南的唯一入口——环境、里程碑、红线、待验证清单。
+3. [设计稿](docs/DSH原生人格与多通道-设计稿-v1.0.md)：设计权威；与其他文档冲突时以它为准。
+4. [docs/fork-deltas.md](docs/fork-deltas.md)：改动台账的目录，一个主题一行；完整叙事在[归档卷](docs/fork-deltas-archive.md)。
+
+## 开发环境
+
+- **Python 3.11**（桌宠）：虚拟环境放在工作区的 `.venv/`；调用一律走 `.venv\Scripts\python` 或 `py -3.11`。
+- **Node.js 与 pnpm**（插件）：`dsh` 命令行用 `npx -y @deepseek-ai/dsh`。
+- 版本、路径与实测记录见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) §3。
+
+## 不入库的东西
+
+用户数据、凭据、构建产物、虚拟环境一律不入库（见 `.gitignore`）。密钥与账号标识只放在 DSH home 的本地配置里。
+
+## 许可证
+
+桌宠衍生自 MIT 许可的上游项目，上游的 `LICENSE` 与版权声明保留在桌宠仓库中；fork 的来源与对齐政策见 [UPSTREAM.md](UPSTREAM.md)。
