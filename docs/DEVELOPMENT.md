@@ -15,7 +15,7 @@
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈110KB（≈30k tokens），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② [fork-deltas.md](fork-deltas.md) 是台账**目录**（一个主题一行，可整读）；完整叙事在 [fork-deltas-archive.md](fork-deltas-archive.md)，按编号搜 `D<n>（`（新改动搜 `R<n> / `）定位后只读那一段，不要整读；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **AGENTS 与本节快照已瘦身（2026-12-04）：全史叙事唯一权威 = 台账归档卷 fork-deltas-archive.md——写新 delta 时只写归档卷里所属的轮次条目一处（`R<n> / 日期 追加`），不另开条、不占号，快照只更新版本/基线/下一步一行，禁止把 delta 细节复述进 AGENTS/§0**（多份文档复述同一事实 = 每笔同步 4–6 处负担 + 口径漂移的根因）。
 
-**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.47`）；全量 pytest 基线 **7047 passed / 15 skipped**（D135 树，收集 7062；本机全量约 13 分钟）、插件 **577/577**（D183 实测；D184–D190 为文档侧）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
+**当前状态快照（权威口径；每笔 delta 的完整叙事一律查 [fork-deltas-archive.md](fork-deltas-archive.md)（归档卷；目录 [fork-deltas.md](fork-deltas.md)）——唯一权威台账，本节只留快照）**：版本 = vendor `pet/__init__.py` 的 `__version__`（当前 `v4.4.0-whale.49`）；全量 pytest 基线 **7129 passed / 15 skipped**（R3 追加树，收集 7144；本机全量约 14 分钟，一律经 vendor `scripts/run_full_suite.py` 跑——带看门狗，不要裸跑后台等）、插件 **642/642**（R24 追加实测）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步 = 重启 DSH Web 与桌宠到 whale.49 后真机验证「所有出声按所属档的 TTS 链」（R24 追加，清单见 vendor `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`）与主动唤醒（R26，清单见归档卷）/ §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声。****跑全量前必读的环境事实**：非提权 shell 下 `test_slot0_migration_under_real_concurrency` 与 1 条 detach 子进程用例为负载敏感偶发（单跑绿，非回归）；**提权 shell** 下 `test_elevation::test_decision_on_when_key_set` 会因进程已是管理员按设计返回 False（1 failed，非回归）；skipped 数随环境浮动；**本机 shell 的 `http_proxy` 等代理变量会把回环请求送去代理**（假服务端用例假失败，R26 实测），跑全量与本机回环 HTTP 实测前清空。全量挂起兜底见 D125（测试默认不联网 + `faulthandler_timeout=900` 是**单条用例**看门狗，非总量）；**在带 safe-delete 钩子的沙箱（如 CodeBuddy）里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`**（普通终端与其他 agent 环境不需要：2026-12-06 未加前缀复跑，汇总行与耗时报表完整），否则收尾清理 `Temp/pytest-of-*` 被安全钩子拦截、吞掉汇总行（D135 实测纠偏，完整命令见本文「改桌宠源码」段）。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
 
 ---
 
@@ -51,7 +51,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 │  ├ Linux部署教程.txt      ← Linux 自包含部署（Ubuntu 20.04/Debian 10 最低 + 公网域名/NAT + Nginx 反代 + SSL + systemd）
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
 │  └ cards/小鲸鱼proplus+.md ← 现成角色卡（按卡库五字段分块，可直接复制粘贴；不是设计文档）
-├ vendor/dsh-pet-indesktop/ ← 上游桌宠源码（git clone，main = v4.4.0-whale.47 + 26 笔 fork delta，ahead upstream 26）
+├ vendor/dsh-pet-indesktop/ ← 上游桌宠源码（git clone，main = v4.4.0-whale.49 + 27 笔 fork delta，ahead upstream 27；最新 `74a0c708` = whale.48–.49）
 │                            remote 已改名 upstream；改桌宠必须遵守其 AGENTS.md
 ├ mimo-pkg/                ← dsh-mimo-tts 源码：最小 DSH 插件完整形态（host 半 + client 半
 │                            + cordis.patch.yml + locale），web-tts row 的起骨架参考
@@ -161,7 +161,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | POST | `/pet/v1/tts` | `{message_id}` → `{url, cached, ms}`，幂等 |
 | GET | `/pet/v1/tts/{message_id}.mp3` | 音频（ETag） |
 
-SSE 事件：`token` / `tool` / `done` / `error`。**不提供 nudge 接口**（D7：主动搭话不做）。
+SSE 事件：`token` / `tool` / `done` / `error`。主动唤醒（R26 / 2026-12-13，推翻 D7）没有「推给桌宠」的反向通道：桌宠轮询 `POST /pet/v1/proactive/claim` 取走待发的主动消息；管理面 `POST /pet/v1/admin/proactive`（勾选 / 立即唤醒），契约见设计稿 §5。
 
 ### 两个内部抽象（TypeScript 接口全文见设计稿 §11.1 / §12.3）
 
@@ -308,15 +308,15 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 - 改动集中在少数模块（`pet/chat/`、`features.py`、设置页、菜单），避免大改目录结构；
 - **每改一处桌宠 → 记一笔**（写进 `docs/fork-deltas-archive.md` 里所属的轮次条目末尾，写成 `**R<n> / <日期> 追加：标题**`、不占号，再跑 `py -3.11 tools/ledger_index.py` 刷新目录）；保留上游 LICENSE 与版权声明（MIT 硬要求）；版本号 `v4.4.0-whale.N`。
 
-**改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`。
+**改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest（一律经 vendor `scripts/run_full_suite.py` 跑，见下）、`QT_QPA_PLATFORM=offscreen`。
 
-**全量 pytest 的标准跑法（D99 立、D135 复验固化）**：**仅在带 safe-delete 钩子的沙箱（如 CodeBuddy）里**才需要前缀 `CODEBUDDY_SAFE_DELETE_ENABLED=0`——该钩子会在 pytest 收尾清 `Temp/pytest-of-<user>/garbage-*` 时报 `BULK_GUARD_ERROR` 并**吞掉最终汇总行**（用例其实跑完 100%，却看不到 `passed/failed`、退出码变 1）。完整命令：
+**全量 pytest 的标准跑法（D99 立、D135 复验固化；2026-12-13 R3 追加起一律经带看门狗的启动器）**：在 vendor 目录下跑 `<venv>/Scripts/python scripts/run_full_suite.py`——默认就是下面这条标准命令，并清空本机代理变量；崩溃后不动 / 卡死 / 超时都会结束整棵进程树并报原因（退出码 96 / 97 / 98），启动器自己被结束时不留孤儿。原因：2026-12-13 一次全量原生崩溃后 pytest 进程冻住不退，裸命令在后台干等了 37 分钟。**不要**再裸跑 `python -m pytest -q` 然后等它结束。以下仍是启动器替你执行的那条命令与它的原说明：**仅在带 safe-delete 钩子的沙箱（如 CodeBuddy）里**才需要前缀 `CODEBUDDY_SAFE_DELETE_ENABLED=0`——该钩子会在 pytest 收尾清 `Temp/pytest-of-<user>/garbage-*` 时报 `BULK_GUARD_ERROR` 并**吞掉最终汇总行**（用例其实跑完 100%，却看不到 `passed/failed`、退出码变 1）。完整命令：
 ```
 # 首项前缀仅带 safe-delete 钩子的沙箱需要；其余环境可省略
 CODEBUDDY_SAFE_DELETE_ENABLED=0 QT_QPA_PLATFORM=offscreen \
   <venv>/Scripts/python -m pytest -q -o faulthandler_timeout=1800 --durations=20
 ```
-`faulthandler_timeout=900`（pytest.ini 默认）是**单条用例**看门狗、不是总量限制，全量实测 15~16 分钟不会触发它；`-o faulthandler_timeout=1800` 只是给慢用例留余量。**不要**用 `--basetemp` 指到项目内目录绕坑——全量下会干扰依赖 `tmp_path` 结构的用例（成片 E）。全量耗时：本机实测 **≈774s（12 分 54 秒，2026-12-06，D135 树，未加前缀）**；带 safe-delete 钩子的沙箱里 ≈916s。慢头 `test_pack_download` 两条已在 D135 打桩重试数（52s/32s → 5.5s/1.5s，已复测：5.46s 与 <5s）；当前最慢用例是 `test_low_priority_warm_interaction_yield::test_high_priority_warm_aborts_mid_batch_when_paused` ≈30s（下一个提速目标）。`Temp/pytest-of-<user>/garbage-*` 堆积会放大收尾卡顿（2026-12-06 清过一次：1.06GB / 22 万文件 / 10.6 万目录联接），清理时不要顺着目录联接删。并发锁用例偶发 failed = 负载敏感非回归（见 §0 快照）。
+`faulthandler_timeout=900`（pytest.ini 默认）是**单条用例**看门狗、不是总量限制，全量实测 15~16 分钟不会触发它；`-o faulthandler_timeout=1800` 只是给慢用例留余量；总量由启动器的 `--limit`（默认 2700 秒）兜底。**不要**用 `--basetemp` 指到项目内目录绕坑——全量下会干扰依赖 `tmp_path` 结构的用例（成片 E）。全量耗时：本机实测 **≈774s（12 分 54 秒，2026-12-06，D135 树，未加前缀）**；带 safe-delete 钩子的沙箱里 ≈916s。慢头 `test_pack_download` 两条已在 D135 打桩重试数（52s/32s → 5.5s/1.5s，已复测：5.46s 与 <5s）；当前最慢用例是 `test_low_priority_warm_interaction_yield::test_high_priority_warm_aborts_mid_batch_when_paused` ≈30s（下一个提速目标）。`Temp/pytest-of-<user>/garbage-*` 堆积会放大收尾卡顿（2026-12-06 清过一次：1.06GB / 22 万文件 / 10.6 万目录联接），清理时不要顺着目录联接删。并发锁用例偶发 failed = 负载敏感非回归（见 §0 快照）。
 
 **改插件（pet-suite/）时**：TypeScript + cordis；测试优先；长任务走 job；每 row 异常自行捕获。
 

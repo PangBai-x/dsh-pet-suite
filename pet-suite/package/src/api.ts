@@ -53,8 +53,9 @@ import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
-import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, ttsVoicesForRing } from './tts.js'
-import { handleAdminSlots, handleAdminCards, handleAdminBindings } from './admin.js'
+import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, TtsGateError, ttsVoicesForRing } from './tts.js'
+import { handleAdminSlots, handleAdminCards, handleAdminBindings, handleAdminProactive } from './admin.js'
+import { DEFAULT_PROACTIVE_PROMPT, filterProactiveEvents, type ProactiveService } from './proactive.js'
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getLiveService } from './live.js'
 import { getQqService } from './qq.js'
@@ -80,6 +81,8 @@ export interface ApiDeps {
   touchClient?(id: string, version?: string): void
   /** 后台任务日志（如本地模型下载失败，红线 7：不许静默）。 */
   log?(message: string): void
+  /** R26 主动唤醒：overview 的对话清单、管理 op、桌宠取件。 */
+  proactive?: ProactiveService
 }
 
 /** D44 档与入口只读总览（设置 → 鲸鱼娘）：档、绑定、档内对话、组件状态。 */
@@ -213,6 +216,11 @@ export function buildOverview(ctx: HostContext, deps: ApiDeps): Record<string, u
     knownEntries,
     entryLabels,
     ttsChannels,
+    // R26：主动唤醒的可选对话清单 + 内置指令原文（设置页「主动唤醒」页签；服务缺席 = 空清单）
+    proactive: {
+      conversations: deps.proactive?.listConversations() ?? [],
+      defaultPrompt: DEFAULT_PROACTIVE_PROMPT,
+    },
     counts: {
       slots: Object.keys(data.slots).length,
       cards: Object.keys(data.cards).length,
@@ -468,6 +476,24 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
     }
 
+    // ── R26 主动唤醒：桌宠取走待发的主动消息（返回即移除；30 分钟没人取则作废留痕） ──
+    if (req.method === 'POST' && normalized === '/pet/v1/proactive/claim') {
+      if (!deps.proactive) return sendError(res, 503, 'proactive-unavailable', '主动唤醒服务不可用（core 未就绪）')
+      return sendJson(res, 200, { ok: true, ...deps.proactive.claimOutbox(), time: Date.now() }, echo)
+    }
+
+    // ── R26 主动唤醒管理面：勾选 / 取消某条对话、立即唤醒 ──────────────────
+    if (req.method === 'POST' && normalized === '/pet/v1/admin/proactive') {
+      let body: unknown
+      try {
+        body = JSON.parse((await readBody(req, 1_000_000)) || '{}')
+      } catch {
+        return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
+      }
+      const result = await handleAdminProactive({ proactive: deps.proactive }, body)
+      return sendJson(res, result.ok ? 200 : (result.status ?? 409), { ...result, time: Date.now() }, echo)
+    }
+
     // ── D64 档/卡编辑器写面（M1.5 第二刀，§9.2.1）：op 路由 + 确认码两段式 ──
     if (req.method === 'POST' && (normalized === '/pet/v1/admin/slots' || normalized === '/pet/v1/admin/cards' || normalized === '/pet/v1/admin/bindings')) {
       let body: unknown
@@ -569,7 +595,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
           capturedThroughSeq?: number | null
           events?: unknown[]
         }
-        const paged = paginateMessages(snapshot.events ?? [], { before, limit })
+        // R26：滤掉主动唤醒的指令行——它不是桌宠主人说的话，不该出现在聊天窗历史里（她的回复照常显示）
+        const paged = paginateMessages(filterProactiveEvents(snapshot.events ?? []), { before, limit })
         return sendJson(res, 200, {
           ok: true,
           session: { id: messagesId, cwd: snapshot.session?.cwd ?? null, createdAt: snapshot.session?.createdAt ?? null },
@@ -751,15 +778,15 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     }
 
     // POST /pet/v1/tts —— 语音合成（M4，设计稿 §11.1 / D20 / D22）：
-    // {text, voice?, speed?, session_id?} → 合成/命中缓存 → {url, cached, ms, ring}。
-    // 配置全在 core 的 ttsChain（D74 tts row 退役，红线 8）；session_id 给了且映射到档时按该档的 D22 tts
-    // 闸门与频次计（与 /stt 同一口径）。
+    // {text, voice?, speed?, session_id? | entry?} → 合成/命中缓存 → {url, cached, ms, ring}。
+    // 配置全在 core 的 ttsChain（D74 tts row 退役，红线 8）；给了归属（session_id 或 entry）
+    // 且映射到档时按该档的 D22 tts 闸门与频次计（与 /stt 同一口径）。
     if (req.method === 'POST' && normalized === '/pet/v1/tts') {
       const tts = getTtsService()
       if (!tts) {
         return sendError(res, 503, 'tts-unavailable', '语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
       }
-      let body: { text?: unknown; voice?: unknown; speed?: unknown; session_id?: unknown }
+      let body: { text?: unknown; voice?: unknown; speed?: unknown; session_id?: unknown; entry?: unknown }
       try {
         body = JSON.parse((await readBody(req, 64_000)) || '{}')
       } catch {
@@ -767,13 +794,20 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       }
       const text = typeof body.text === 'string' ? body.text : ''
       if (!text.trim()) return sendError(res, 400, 'invalid-text', 'text 必须是非空字符串')
+      // 归属 → 档（R24 追加：只要发声都按所属档的 TTS 链）。有对话的带 session_id；没有
+      // 会话的（报时 / 提醒 / 只知道入口的回复）带 entry = 按这个入口**当前绑定的档**，
+      // 入口没聊过也一样。两个都给时会话优先；都映射不到档 = 未绑档口径（合成链 +
+      // Edge 兜底），不报错。
       let slotId: string | undefined
+      let scopeEntry: EntryId | undefined
       if (typeof body.session_id === 'string' && body.session_id) {
-        const entry = entryOfSessionFromStore(body.session_id, deps.store)
-        if (entry) {
-          const resolved = resolveEntry(entry, deps.store.get())
-          if (resolved.ok) slotId = resolved.slot.id
-        }
+        scopeEntry = entryOfSessionFromStore(body.session_id, deps.store)
+      } else if (typeof body.entry === 'string' && body.entry.trim()) {
+        scopeEntry = body.entry.trim() as EntryId
+      }
+      if (scopeEntry) {
+        const resolved = resolveEntry(scopeEntry, deps.store.get())
+        if (resolved.ok) slotId = resolved.slot.id
       }
       try {
         const result = await tts.synthesize({
@@ -791,6 +825,11 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
           ring: result.ring,
         }, echo)
       } catch (error) {
+        // 档关了语音生成 / 额度用完：是用户自己的设置，不是合成失败——403 与 STT 同口径，
+        // 调用方（桌宠）据此只出文字、不退本地引擎。
+        if (error instanceof TtsGateError) {
+          return sendError(res, 403, error.code, error.message)
+        }
         return sendError(res, 502, 'tts-failed', error instanceof Error ? error.message : String(error))
       }
     }

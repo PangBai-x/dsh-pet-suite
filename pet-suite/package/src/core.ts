@@ -9,7 +9,7 @@
  */
 
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
-import type { EntryId } from './model.js'
+import { modelForPrompt, resolveEntry, type EntryId } from './model.js'
 import { findWorkspaceByPath, sameWorkspacePath, SessionMap, entryLabel, slotWorkspacePath } from './sessionmap.js'
 import { SlotManager, auditOf } from './slots.js'
 import { PetStore } from './store.js'
@@ -20,8 +20,10 @@ import { registerCommands, entryOfSessionFromStore } from './commands.js'
 import { ChatHub, bindChatListeners } from './chat.js'
 import { bindAgent, bindLiveAgent, disposeAllBindings, onPreStep, type AgentBindDeps } from './agentbind.js'
 import { DistillService, autoDueSlots, isDistillRunning, DISTILL_TICK_MS, type DistillDeps } from './distill.js'
+import { bindProactive, isProactiveEvent, ProactiveService, PROACTIVE_TICK_MS, type ProactiveChannel } from './proactive.js'
 import { installTts } from './tts.js'
 import { getLiveService } from './live.js'
+import { getQqService } from './qq.js'
 import { setPetCore } from './coreregistry.js'
 import { autoInstallModel } from './localstt.js'
 import type { PetAgentLike, HostContext, LlmServiceLike, WorkspaceRegistryLike } from './hostservices.js'
@@ -29,6 +31,9 @@ import { getService } from './hostservices.js'
 import { ModelPolicy } from './modelpolicy.js'
 
 // ── petCore 服务（子行依赖面；cordis Service 类形态，教程 03） ───────────────
+
+/** R26：桌宠在线判定窗口（秒）——桌宠取件轮询 60 秒 / 5 秒一次，这里留足余量。 */
+const PET_PRESENCE_TTL_SEC = 90
 
 export interface PetCoreService {
   store: PetStore
@@ -49,6 +54,8 @@ export interface PetCoreService {
   readonly distill?: DistillService
   /** D104 档内对话日志（同档所有会话共享；persona【本档对话】段 + 手工回查）。 */
   readonly conversations?: ConversationLog
+  /** R26 主动唤醒（设置页清单 / 管理 op / `/pet 主动唤醒` 命令共用这一个服务）。 */
+  readonly proactive?: ProactiveService
 }
 
 class PetCoreServiceImpl {
@@ -66,6 +73,8 @@ class PetCoreServiceImpl {
     public readonly distill?: DistillService,
     /** D104 档内对话日志。 */
     public readonly conversations?: ConversationLog,
+    /** R26 主动唤醒。 */
+    public readonly proactive?: ProactiveService,
   ) {}
 
   config(): CoreConfig {
@@ -315,9 +324,52 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   }
   const distill = new DistillService(distillDeps)
 
+  // R26 主动唤醒（推翻 D7）：调度与生成都在 DSH（唯一大脑）。QQ 经 qq row 的主动发送面
+  // （不带 msg_id），桌宠经待取件（POST /pet/v1/proactive/claim 取走后气泡 + 朗读）。
+  // proactive.enabled 出厂 false，只门控自动触发；手动「立即唤醒」不受它门控。
+  // 桌宠在线 = 90 秒内有任意桌宠客户端请求过（桌宠的取件轮询本身就是心跳：没开任何
+  // 桌宠对话时 60 秒一次，开了 5 秒一次——比 pet row 的 presence TTL 宽一点，防临界抖动）。
+  const proactive = new ProactiveService({
+    store,
+    sessions,
+    sessionController: ctx.sessionController!,
+    chat,
+    conversations,
+    config: () => cfgRef().proactive,
+    qq: (): ProactiveChannel | undefined => {
+      const qq = getQqService()
+      return qq && {
+        acquire: (entry) => qq.proactiveAcquire(entry),
+        release: (entry) => qq.proactiveRelease(entry),
+        capability: (entry) => qq.proactiveCapability(entry),
+        deliver: (entry, text) => qq.sendProactive(entry, text),
+      }
+    },
+    petOnline: () => service.clients(PET_PRESENCE_TTL_SEC).length > 0,
+    // 与发消息同口径落模型（D151 modelForPrompt）：纯文本 → 聊天模型（档绑定 > 链首）；
+    // 视觉入口返回 undefined = 不动那条会话自己的视觉模型。
+    chatModelOf: (entry) => {
+      const cfg = cfgRef()
+      const resolved = resolveEntry(entry as EntryId, store.get())
+      return modelForPrompt({
+        entry: entry as EntryId,
+        hasImages: false,
+        visionModel: cfg.visionModel,
+        slotChatModel: resolved.ok ? resolved.slot.chatModel : undefined,
+        chainDefault: cfg.chatChain[0],
+      })
+    },
+    log: (level, message) => {
+      if (level === 'info') logger?.info?.(message)
+      else if (level === 'warn') logger?.warn?.(message)
+      else logger?.error?.(message)
+    },
+    audit: (actor, entry, action, result, detail) => store.audit(auditOf(actor, entry, action, result, detail)),
+  })
+
   // petCore 服务提供（同进程模块单例：coreregistry；子行经 getPetCore() 读取，
   // 缺 core = 显式报错拒绝挂载，D8。升级 cordis Service 语义待宿主包解析实证。）
-  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill, conversations)
+  const service = new PetCoreServiceImpl(store, chat, memory, slots, sessions, cfgRef, revision, distill, conversations, proactive)
   setPetCore(service)
 
   // D74：TTS 服务随 core 常驻（tts row 退役）——installTts 自带 volatile bump 与
@@ -409,6 +461,17 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
   distillTimer.unref?.()
   disposers.push(() => clearInterval(distillTimer))
 
+  // R26 主动唤醒 tick（同上纪律）：到期判定全在内存里，到期才起回合。
+  const proactiveTick = (): void => {
+    void proactive.tick()
+      .catch((error) => logger?.error?.(`[pet-suite] 主动唤醒 tick 失败：${error instanceof Error ? error.message : String(error)}`))
+  }
+  const proactiveTimer = setInterval(proactiveTick, PROACTIVE_TICK_MS)
+  proactiveTimer.unref?.()
+  disposers.push(() => clearInterval(proactiveTimer))
+  // 会话事件 → 记「上次有人说话」+ 主人回话后清未回复数（指令行自己不算）
+  disposers.push(bindProactive(ctx, proactive, (m) => logger?.warn?.(m)))
+
   // 管理员命令（直播间不注册任何命令 —— 红线 3，本文件不区分：命令挂在 Web/桌宠
   // 可达的 agent 上，直播档的会话里命令同样可用，但直播入口的消息不解析指令由
   // live row 闸门负责，M6 落地）
@@ -429,6 +492,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       distill,
       // D104：/pet 记忆 对话 <关键词> 回查本档对话日志
       conversations,
+      // R26：/pet 主动唤醒 开|关|立即|状态
+      proactive,
     }) as unknown as () => void,
   )
 
@@ -441,6 +506,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
     resolve: resolveConversationSession,
     enabled: () => true,
     logWarn: (m) => logger?.warn?.(m),
+    // R26：主动唤醒的指令行不是主人的话——不落档内日志（她的回复照常落）
+    skip: (event) => isProactiveEvent(event),
   }) as unknown as () => void)
 
   // /pet/v1 API
@@ -461,6 +528,8 @@ export function apply(ctx: HostContext, rawConfig: unknown): void {
       touchClient: (id, version) => service.touchClient(id, version),
       // D46 本地识别模型下载等后台任务日志（红线 7）
       log: (message) => logger?.warn?.(message),
+      // R26：overview 对话清单 / 管理 op / 桌宠取件
+      proactive,
     }) as unknown as () => void,
   )
 

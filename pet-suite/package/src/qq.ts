@@ -259,7 +259,20 @@ export interface QqService {
   /** volatile 热更新（qq.ts apply 内部调）。 */
   reconfigure(cfg: QqConfig): void
   stop(): void
+  /** R26 主动唤醒：占该入口的忙线窗；正忙（正在回复）返回 false，不抢。 */
+  proactiveAcquire(entry: string): boolean
+  /** R26：关忙线窗并接上期间排到的主人待办（与 finishTurn 同逻辑）。 */
+  proactiveRelease(entry: string): void
+  /** R26：这个入口现在能不能主动发；不能时给原因。 */
+  proactiveCapability(entry: string): { ok: boolean; reason?: string }
+  /** R26：主动发一条（不带 msg_id——官方 Bot 即主动消息，需在开放平台开通）；发不了抛错。
+   *  走与聊天回复同一条输出模式路径（text / voice / text+voice）：主动唤醒自己不加任何
+   *  文本 / 语音的限制，QQ 行的设置为准。返回语音发送失败的原因（没发语音 / 发成功 = 空串）。 */
+  sendProactive(entry: string, text: string): Promise<{ mode: string; voiceError: string }>
 }
+
+/** R26：主动消息的对端——结构上等同一条刚收到的消息，只带发送要用的字段；messageId 为空 = 不带 msg_id。 */
+export type QqSendTarget = Pick<ParsedQqMessage, 'source' | 'isGroup' | 'groupId' | 'senderId' | 'messageId'>
 
 export interface QqStatus {
   enabled: boolean
@@ -311,6 +324,8 @@ export class QqServiceImpl {
   private config: QqConfig
   private lastTransportKey = ''
   private lastOfficialKey = ''
+  /** R26：主人私聊最近走的那条传输与账号——`qq-private` 是多主人共用入口，主动私聊发给它。内存态。 */
+  private lastOwnerPeer: { source: 'onebot' | 'official'; senderId: number | string } | null = null
   /** 官方传输最近事件的 openid（状态卡显示供 ownerOpenids 复制；≤5 条去重）。 */
   /** 最近收到事件的 openid（D72：新者在前、带来源/时间；≤10 条，表单「添加」面板数据源）。 */
   private readonly recentOpenids: Array<{ openid: string; entry: string; at: number }> = []
@@ -369,6 +384,8 @@ export class QqServiceImpl {
       channelDefaults: () => cfg.channelDefaults,
       entryOfSession: (sessionId) => entryOfSessionFromStore(sessionId, core.store),
       ...(core.distill ? { distill: core.distill } : {}),
+      // R26：/pet 主动唤醒 走同一个服务
+      ...(core.proactive ? { proactive: core.proactive } : {}),
     }
   }
 
@@ -652,8 +669,16 @@ export class QqServiceImpl {
     }
 
     const trust = this.trustOf(msg)
+    // R26：记住主人私聊最近走的那条传输与账号——主动私聊（qq-private）发给它。
+    if (!msg.isGroup && trust === 'owner' && msg.senderId) {
+      this.lastOwnerPeer = { source: msg.source, senderId: msg.senderId }
+    }
     const entry = this.entryOf(msg, trust)
 
+    // R26 追加：群里任何人的任何消息都算「有人在说话」——主动唤醒据此不在大家聊着的时候
+    // 插话。@ 她的消息本来就会进会话、由会话事件计时；这里是那些没进会话的普通聊天
+    // （「仅 @ 触发」开着时它们到不了她跟前）。官方 Bot 平台只推 @ 消息，看不到普通聊天。
+    if (msg.isGroup) this.core.proactive?.noteActivity(entry, Date.now())
     // D139/D140：全量群消息（通用开关开启后的观察窗）——只记档日志供复盘，
     // 不进 LLM、不占闸门/幂等、不回话（用户裁定：只记不回）。红线 3：正文 <untrusted> 包裹，
     // 身份标签（昵称[openid:…]）在包裹外——与 @ 消息的 promptText 口径一致。
@@ -838,65 +863,85 @@ export class QqServiceImpl {
         await this.notify(msg, trust, '生成失败：本轮没有产出文本（回复为空）', limit)
         return
       }
-      const mode = this.config.outputMode
-      let delivered = false
-      let voiceError = ''
-      if (mode !== 'voice') {
-        await this.reply(msg, text, limit)
-        delivered = true
-      }
-      if (mode !== 'text') {
-        // D61 语音输出：TTS → mp3 → silk → record 段。任何一步失败显式留痕；
-        // voice 模式下语音失败 = 显式降级补发文本（红线 7，设计稿 §11.2 写死）。
-        try {
-          await this.sendVoiceReply(msg, sessionId, text, limit)
-          delivered = true
-        } catch (error) {
-          voiceError = error instanceof Error ? error.message : String(error)
-          this.warn(`语音回复失败（entry=${entry}）：${voiceError}${delivered ? '' : ' —— 降级补发文本（红线 7）'}`)
-        }
-      }
-      if (!delivered) await this.reply(msg, text, limit)
+      const { voiceError } = await this.sendByOutputMode(entry, msg, this.slotIdOfSession(sessionId), text, limit)
       this.bumpCounters(msg.source, 'replied')
       if (trust !== 'owner') this.gate.commitReply(msg, trust)
-      this.log(`已回复（entry=${entry} mode=${mode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
+      this.log(`已回复（entry=${entry} mode=${this.config.outputMode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
     } catch (error) {
       this.bumpCounters(msg.source, 'failed')
       this.warn(`回复发送失败（entry=${entry}）：${error instanceof Error ? error.message : String(error)}`)
     }
   }
 
-  /** D61：回复文本 → TTS（按会话所属档计 D22 tts 闸门）→ mp3 → silk → record 段。
-   *  limit = 本会话生效的档级回复上限（replyLimitOf）；未设 = 不截。 */
-  private async sendVoiceReply(msg: ParsedQqMessage, sessionId: string, text: string, limit?: number): Promise<void> {
+  /**
+   * 按 QQ 行的输出模式把一段定稿文本发出去（聊天回复与主动消息共用这一条路，R26）：
+   * text = 只发文本；voice = 只发语音；text+voice = 先文本后语音。
+   * 语音失败的处理与模式绑定：voice 模式下发不出语音 = 显式降级补发文本（红线 7，设计稿 §11.2
+   * 写死）；其余模式只留痕。字数按档级回复上限截，TTS 按档计 D22 闸门——限制都在这条路上，
+   * 调用方（包括主动唤醒）不另加也不绕开。target.messageId 为空 = 不带 msg_id。
+   */
+  private async sendByOutputMode(
+    entry: string,
+    target: QqSendTarget,
+    slotId: string | undefined,
+    text: string,
+    limit?: number,
+  ): Promise<{ voiceError: string }> {
+    const mode = this.config.outputMode
+    let delivered = false
+    let voiceError = ''
+    if (mode !== 'voice') {
+      await this.reply(target, text, limit)
+      delivered = true
+    }
+    if (mode !== 'text') {
+      // D61 语音输出：TTS → mp3 → silk → record 段。任何一步失败显式留痕；
+      // voice 模式下语音失败 = 显式降级补发文本（红线 7，设计稿 §11.2 写死）。
+      try {
+        await this.sendVoiceReply(target, slotId, text, limit)
+        delivered = true
+      } catch (error) {
+        voiceError = error instanceof Error ? error.message : String(error)
+        this.warn(`语音回复失败（entry=${entry}）：${voiceError}${delivered ? '' : ' —— 降级补发文本（红线 7）'}`)
+      }
+    }
+    if (!delivered) await this.reply(target, text, limit)
+    return { voiceError }
+  }
+
+  /** D61：回复文本 → TTS（按档计 D22 tts 闸门）→ mp3 → silk → record 段。
+   *  limit = 本会话生效的档级回复上限（replyLimitOf）；未设 = 不截。slotId 缺省 = 不加闸。 */
+  private async sendVoiceReply(target: QqSendTarget, slotId: string | undefined, text: string, limit?: number): Promise<void> {
     const tts = getTtsService()
     if (!tts) throw new Error('语音合成不可用（tts 已随 core 常驻，无需组件开关）——请在「设置 → 鲸鱼娘 → 聊天配置 → 语音合成」配置供应商链')
     const ffmpeg = resolveFfmpeg(this.config.ffmpegPath)
     if (!ffmpeg) throw new Error('未找到 ffmpeg（语音输出需转码 silk）——配置 qq 行 ffmpegPath 或安装到 PATH')
     const spoken = clampReplyTo(text, limit)
-    // slotId：与 /pet/v1/tts 同口径（会话映射到档时按该档计 D22 tts 闸门/频次）
-    let slotId: string | undefined
-    const entry = entryOfSessionFromStore(sessionId, this.core.store)
-    if (entry) {
-      const resolved = resolveEntry(entry, this.core.store.get())
-      if (resolved.ok) slotId = resolved.slot.id
-    }
     const synth = await tts.synthesize({ text: spoken, ...(slotId ? { slotId } : {}) })
     const silk = await mp3ToSilk(synth.bytes, ffmpeg)
     const file = `base64://${Buffer.from(silk).toString('base64')}`
-    const opts = { msgId: msg.messageId || undefined }
+    const opts = { msgId: target.messageId || undefined }
     // D142：官方 Bot 也支持语音了（平台 2026 能力）——TTS 用咱们的，发送按传输分流。
-    if (msg.source === 'official') {
+    if (target.source === 'official') {
       const official = this.transports.official
       if (!official) throw new Error('官方 Bot 传输未运行，语音未发送')
-      if (msg.isGroup && msg.groupId !== null) await official.sendGroupRecord(msg.groupId, file, opts)
-      else await official.sendPrivateRecord(msg.senderId!, file, opts)
+      if (target.isGroup && target.groupId !== null) await official.sendGroupRecord(target.groupId, file, opts)
+      else await official.sendPrivateRecord(target.senderId!, file, opts)
       return
     }
     const t = this.transports.onebot
     if (!t) throw new Error('OneBot 传输未运行，语音未发送')
-    if (msg.isGroup && msg.groupId !== null) await t.sendGroupRecord(msg.groupId, file)
-    else await t.sendPrivateRecord(msg.senderId!, file)
+    if (target.isGroup && target.groupId !== null) await t.sendGroupRecord(target.groupId, file)
+    else await t.sendPrivateRecord(target.senderId!, file)
+  }
+
+  /** D22：这条会话所属的档（TTS 闸门 / 频次按档计）；映射不到档 = undefined（不加闸，与 /pet/v1/tts 同语义）。 */
+  private slotIdOfSession(sessionId?: string): string | undefined {
+    if (!sessionId) return undefined
+    const entry = entryOfSessionFromStore(sessionId, this.core.store)
+    if (!entry) return undefined
+    const resolved = resolveEntry(entry, this.core.store.get())
+    return resolved.ok ? resolved.slot.id : undefined
   }
 
   /** D119/D121：本条会话生效的回复字数上限 = 档级 `slot.replyCharLimit`；档未设 / 会话不在映射里 /
@@ -911,8 +956,8 @@ export class QqServiceImpl {
   }
 
   /** 聊天回复发送：按档级上限截断（发送侧兜底——上限已写进提示词 system 段，这里是同一个数）；
-   *  未设上限 = 原样发出。 */
-  private async reply(msg: ParsedQqMessage, text: string, limit?: number): Promise<void> {
+   *  未设上限 = 原样发出。收 QqSendTarget：聊天回复与主动消息（不带 msg_id）共用。 */
+  private async reply(msg: QqSendTarget, text: string, limit?: number): Promise<void> {
     await this.sendText(msg, clampReplyTo(text, limit))
   }
 
@@ -934,7 +979,7 @@ export class QqServiceImpl {
   }
 
   /** 按来源路由发送定稿文本（长度已由调用方处理）。 */
-  private async sendText(msg: ParsedQqMessage, text: string): Promise<void> {
+  private async sendText(msg: QqSendTarget, text: string): Promise<void> {
     const t = this.transportOf(msg.source)
     if (!t) throw new Error(`${msg.source === 'official' ? '官方 Bot' : 'OneBot'} 传输未运行，回复未发送`)
     const opts = { msgId: msg.messageId || undefined }
@@ -943,6 +988,88 @@ export class QqServiceImpl {
       return
     }
     await t.sendPrivateText(msg.senderId!, text, opts)
+  }
+
+  // ── R26 主动唤醒：按入口主动发送（D139 的主动消息接口自此有触发场景） ──────
+  //
+  // 入站方向只有「消息 → 入口」；这里是反过来的「入口 → 对端」：群号 / 群 openid 就在入口
+  // id 里；主人私聊（qq-private）多主人共用一个入口，发给最近一次私聊的那位。
+
+  /** 入口 → 对端。发不了时给原因（设置页清单与命令共用这个口径）。 */
+  private proactiveTargetOf(entry: string): { target: QqSendTarget } | { reason: string } {
+    const onebotUp = this.transports.onebot !== null
+    const officialUp = this.transports.official !== null
+    const noneUp = onebotUp || officialUp ? '' : 'OneBot 与官方 Bot 传输都未运行'
+    if (entry === 'qq-private') {
+      const peer = this.lastOwnerPeer
+      if (peer) {
+        return { target: { source: peer.source, isGroup: false, groupId: null, senderId: peer.senderId, messageId: '' } }
+      }
+      // DSH 重启后还没收到过主人私聊：只有一条传输在跑时取它的第一个主人；两条都在跑 = 不知道发到哪。
+      if (noneUp) return { reason: noneUp }
+      if (onebotUp && officialUp) {
+        return { reason: '还不知道主动私聊发给谁（两条传输都在跑）——等主人先发一条私聊，或只开一条传输' }
+      }
+      const senderId = onebotUp ? this.config.adminQqs[0] : this.config.official.ownerOpenids[0]
+      if (senderId === undefined) return { reason: onebotUp ? 'OneBot 未配置管理员 QQ 号' : '官方 Bot 未配置主人 openid' }
+      return { target: { source: onebotUp ? 'onebot' : 'official', isGroup: false, groupId: null, senderId, messageId: '' } }
+    }
+    if (entry.startsWith('qq-official-group:')) {
+      if (!officialUp) return { reason: noneUp || '官方 Bot 传输未运行' }
+      return { target: { source: 'official', isGroup: true, groupId: entry.slice('qq-official-group:'.length), senderId: null, messageId: '' } }
+    }
+    if (entry.startsWith('qq-group:')) {
+      const id = entry.slice('qq-group:'.length)
+      // OneBot 在跑直接发；没在跑就看这个群有没有配官方 openid 对应关系（D165 groupLinks）
+      if (onebotUp) {
+        return { target: { source: 'onebot', isGroup: true, groupId: /^\d+$/.test(id) ? Number(id) : id, senderId: null, messageId: '' } }
+      }
+      const link = (this.config.groupLinks ?? []).find((item) => String(item.groupId) === id)
+      if (officialUp && link) {
+        return { target: { source: 'official', isGroup: true, groupId: link.openid, senderId: null, messageId: '' } }
+      }
+      return {
+        reason: noneUp || (officialUp
+          ? '这个群没配官方群 openid 对应关系，OneBot 传输也没在跑'
+          : 'OneBot 传输未运行'),
+      }
+    }
+    if (entry.startsWith('dm:')) return { reason: '非主人的私聊不主动发消息' }
+    return { reason: '这个入口不是 QQ 入口，不走 QQ 发送' }
+  }
+
+  proactiveAcquire(entry: string): boolean {
+    if (this.gate.isBusy(entry)) return false
+    this.gate.beginTurn(entry)
+    return true
+  }
+
+  proactiveRelease(entry: string): void {
+    const { ownerPending } = this.gate.endTurn(entry)
+    if (!ownerPending) return
+    this.log(`主动唤醒收尾后处理主人待办（entry=${entry}）`)
+    void this.handleMessage(ownerPending, { pending: true })
+  }
+
+  proactiveCapability(entry: string): { ok: boolean; reason?: string } {
+    const found = this.proactiveTargetOf(entry)
+    return 'target' in found ? { ok: true } : { ok: false, reason: found.reason }
+  }
+
+  /** R26：主动发一条——不带 msg_id（官方 Bot 即主动消息）；与聊天回复同一条输出模式路径
+   *  （text / voice / text+voice、语音失败补文本、档级字数上限、按档计的 TTS 闸门）。
+   *  主动唤醒自己不加任何文本 / 语音的限制，QQ 行的设置为准（用户裁定）。 */
+  async sendProactive(entry: string, text: string): Promise<{ mode: string; voiceError: string }> {
+    const found = this.proactiveTargetOf(entry)
+    if ('reason' in found) throw new Error(found.reason)
+    const resolved = resolveEntry(entry as EntryId, this.core.store.get())
+    const limit = resolved.ok ? resolveReplyLimit(resolved.slot) : undefined
+    const { voiceError } = await this.sendByOutputMode(
+      entry, found.target, resolved.ok ? resolved.slot.id : undefined, text, limit,
+    )
+    this.bumpCounters(found.target.source, 'replied')
+    this.log(`已主动发送（entry=${entry} source=${found.target.source} mode=${this.config.outputMode}${voiceError ? ' voice降级' : ''} chars=${text.length}）`)
+    return { mode: this.config.outputMode, voiceError }
   }
 
   // ── D21 语音输入：取字节 → 解码成 16k WAV → 复用 core 的 STT 链 ──────────────

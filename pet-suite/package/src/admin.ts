@@ -11,6 +11,7 @@
 
 import { CAPABILITIES, normalizeOwnerTitle, normalizeReplyCharLimit, REPLY_CHAR_LIMIT_MAX, REPLY_CHAR_LIMIT_MIN, type Capability, type CapabilityPolicy, type EntryId, type ModelBinding, type TtsBinding } from './model.js'
 import type { SlotManager } from './slots.js'
+import type { ProactiveService } from './proactive.js'
 import type { issueConfirmCode, takeConfirmCode } from './confirm.js'
 
 export interface AdminOpDeps {
@@ -392,4 +393,38 @@ export function handleAdminBindings(deps: AdminOpDeps, rawBody: unknown): AdminO
     }
   }
   return { ok: false, error: `未知 op：${op}`, status: 400 }
+}
+
+// ── /pet/v1/admin/proactive（R26 主动唤醒）─────────────────────────────────
+
+export interface AdminProactiveDeps {
+  proactive?: Pick<ProactiveService, 'setTarget' | 'run'>
+}
+
+const PROACTIVE_OPS = ['set-target', 'run'] as const
+
+/** 勾选 / 取消某条对话（`set-target`）、立即唤醒（`run`）。run 要等生成与投递的结果，所以是 async。 */
+export async function handleAdminProactive(deps: AdminProactiveDeps, rawBody: unknown): Promise<AdminOpResult> {
+  const body = readBody(rawBody)
+  const op = str(body.op).trim()
+  if (!PROACTIVE_OPS.includes(op as never)) {
+    return { ok: false, error: `未知 op：${op || '（空）'}（可用：${PROACTIVE_OPS.join(' / ')}）`, status: 400 }
+  }
+  const key = str(body.key).trim()
+  if (!key) return { ok: false, error: '缺少字段：key', status: 400 }
+  const service = deps.proactive
+  if (!service) return { ok: false, error: '主动唤醒服务不可用（core 未就绪）', status: 503 }
+  if (op === 'set-target') {
+    if (typeof body.enabled !== 'boolean') return { ok: false, error: 'enabled 需要是布尔值', status: 400 }
+    const outcome = service.setTarget(key, body.enabled, 'admin')
+    return {
+      ok: outcome.ok,
+      error: outcome.error,
+      note: outcome.note,
+      status: outcome.ok ? undefined : /不存在/.test(outcome.error ?? '') ? 404 : 409,
+    }
+  }
+  const outcome = await service.run(key, { manual: true, actor: 'admin' })
+  if (!outcome.ok) return { ok: false, error: outcome.message, status: outcome.code === 'busy' ? 409 : 400 }
+  return { ok: true, note: outcome.message, value: { text: outcome.text } }
 }

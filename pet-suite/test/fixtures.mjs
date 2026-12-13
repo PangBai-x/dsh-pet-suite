@@ -38,6 +38,7 @@ export function legacyFactoryData(now) {
     frequency: {},
     knobs: {},
     distill: {},
+    proactive: {},
     audit: [],
   }
 }

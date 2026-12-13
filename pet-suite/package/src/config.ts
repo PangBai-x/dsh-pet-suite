@@ -10,6 +10,7 @@ import z from '@deepseek-ai/schemastery'
 import type { ModelBinding } from './model.js'
 import { canonicalSttProtocol } from './stt.js'
 import type { DistillConfig } from './distill.js'
+import { DEFAULT_PROACTIVE_PROMPT, normalizeProactiveConfig, type ProactiveConfig } from './proactive.js'
 import { TTS_FORM_HINT, normalizeTtsConfig, type TtsRingConfig } from './tts.js'
 
 export const REASONING_EFFORTS = ['default', 'low', 'medium', 'high'] as const
@@ -61,6 +62,9 @@ export interface CoreConfig {
   /** M1.5 记忆蒸馏（§10.1）：enabled 出厂 false（自动触发烧模型额度，用户裁定）；
    *  手动 /pet 记忆 提炼 不受门控。 */
   distill: DistillConfig
+  /** R26 主动唤醒：按对话勾选，到期在该对话的真实会话里主动说一句（enabled 出厂 false——
+   *  每次主动是一次模型调用 + 一条真的发出去的消息）。哪些对话开在 store（设置页清单勾选）。 */
+  proactive: ProactiveConfig
   /** D74：TTS 供应商链（自 tts row 归并——服务随 core 常驻，组件清单不再出现）。
    *  环形状与 tts.ts TtsRingConfig 同源（id/channelId/baseUrl/apiKey/apiKeyEnv/model/voice/speed）。 */
   ttsChain: TtsRingConfig[]
@@ -152,6 +156,19 @@ export const ConfigSchema = z.object({
           model: z.string().default('').description('蒸馏模型 id；留空 = 跟随聊天链'),
         })
         .default({ provider: '', model: '' }),
+    })
+    .volatile(),
+  // R26 主动唤醒（推翻 D7）：总开关出厂关；哪些对话开在设置页「主动唤醒」的清单里逐个勾。
+  proactive: z
+    .object({
+      enabled: z.boolean().default(false).description('主动唤醒总开关（出厂关；每次主动唤醒是一次模型调用）'),
+      minIntervalMin: z.number().default(60).description('距上次对话多久之后才可能主动（分钟，下限）'),
+      maxIntervalMin: z.number().default(360).description('距上次对话多久之后才可能主动（分钟，上限）'),
+      quietStart: z.string().default('23:00').description('免打扰起始时刻（本地时区 HH:MM）'),
+      quietEnd: z.string().default('08:00').description('免打扰结束时刻（本地时区 HH:MM；可跨夜）'),
+      maxUnanswered: z.number().default(3).description('连续主动却没人回的上限（到了就停，有人说话后清零）'),
+      dailyLimit: z.number().default(5).description('每个对话每天最多主动几次'),
+      prompt: z.string().default(DEFAULT_PROACTIVE_PROMPT).description('唤醒指令模板（占位符：{{current_time}} {{idle}} {{unanswered}} {{entry}} {{slot}}）'),
     })
     .volatile(),
   // D104：档内对话日志注入条数（0 = 不注入；日志始终落盘）
@@ -263,6 +280,7 @@ export function normalizeConfig(raw: unknown): CoreConfig {
       // D101：蒸馏专用模型——provider/model 任一为空 = 未配置（跟随聊天链首）
       ...(distillModelProvider && distillModelId ? { model: { provider: distillModelProvider, model: distillModelId } } : {}),
     },
+    proactive: normalizeProactiveConfig(valueOf<unknown>(cfg.proactive)),
     conversationWindow: (() => {
       const n = Number(valueOf<unknown>(cfg.conversationWindow))
       return Number.isFinite(n) ? Math.min(500, Math.max(0, Math.floor(n))) : 100

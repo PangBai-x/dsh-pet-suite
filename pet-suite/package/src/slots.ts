@@ -350,6 +350,8 @@ export class SlotManager {
     const sessionId = rec.sessionId
     this.store.mutate((d: PetData) => {
       delete d.sessionMap[key]
+      // R26：这条对话的主动唤醒状态一并清（入口会话重置后又是新的对话，旧计数不该带过来）
+      delete d.proactive[key]
     })
     this.deps.audit(actor, entry, 'session.forget', 'ok', sessionId)
     // 与删档级联同一口径：DSH 侧会话归档（stopActivity 先停回合），异步尽力而为。
@@ -396,6 +398,10 @@ export class SlotManager {
           removedSessions.push(rec.sessionId)
           delete d.sessionMap[key]
         }
+      }
+      // R26：这些对话的主动唤醒状态随档删（否则重建同名档会继承旧计数）
+      for (const key of Object.keys(d.proactive)) {
+        if (key.endsWith(`|${slotId}`)) delete d.proactive[key]
       }
       for (const key of Object.keys(d.frequency)) {
         if (key.startsWith(`${slotId}|`)) delete d.frequency[key]

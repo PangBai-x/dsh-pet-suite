@@ -225,7 +225,34 @@ export interface PetData {
   knobs: Record<string, import('./knobs.js').KnobOverride>
   /** M1.5 蒸馏作业状态（§10.1）：键 = 档 id。游标按会话记（seq 是会话内语义）。 */
   distill: Record<string, DistillState>
+  /** R26 主动唤醒：键 = `入口|档`（sessionMapKey）；只存勾选过的对话。 */
+  proactive: Record<string, ProactiveConvState>
   audit: AuditRecord[]
+}
+
+/** R26：一条对话的主动唤醒状态（红线 7：每次结果显式落盘，不静默）。 */
+export interface ProactiveConvState {
+  /** 用户在设置页 / 命令里勾了这条对话。 */
+  enabled: boolean
+  /** 上一次尝试（成功或失败）的时间；调度以「上次有人说话 / 上次主动」较晚者为起点。 */
+  lastRunAt?: number
+  /** 连续主动之后这个对话里没人回过话的次数；有人说话清零。到上限即停。 */
+  unanswered: number
+  /** 每日计数（本地日 'YYYY-MM-DD'）；跨日重算。 */
+  day: string
+  used: number
+  lastStatus?: ProactiveStatus
+  lastError?: string
+  /** 桌宠入口的待发消息（生成好了、桌宠还没来取）。 */
+  outbox?: ProactiveOutboxItem
+}
+
+export type ProactiveStatus = 'sent' | 'queued' | 'error' | 'empty' | 'stale'
+
+export interface ProactiveOutboxItem {
+  id: string
+  text: string
+  createdAt: number
 }
 
 /** 单档蒸馏游标与最近运行留痕（红线 7：错误显式落盘，不静默）。 */
@@ -442,6 +469,7 @@ export function factoryData(_now: number): PetData {
     frequency: {},
     knobs: {},
     distill: {},
+    proactive: {},
     audit: [],
   }
 }

@@ -140,6 +140,8 @@ export interface ConversationLogDeps {
   resolve: (sessionId: string) => { slotId: string; entry: string } | undefined
   /** 是否启用（配置 conversationWindow > 0 时开）；关闭 = 监听仍在但不写盘。 */
   enabled(): boolean
+  /** R26：逐事件跳过钩子——主动唤醒的指令行不落盘（它不是主人的话，她的回复照常落）。 */
+  skip?(event: unknown): boolean
   cap?(): number
   logWarn(message: string): void
 }
@@ -157,6 +159,7 @@ export function bindConversationLog(ctx: CtxLike, deps: ConversationLogDeps): ()
         ? (session as { id: string }).id
         : ''
       if (!sessionId) return
+      if (deps.skip?.(event)) return
       const row = projectEvent(event)
       if (!row || (row.role !== 'user' && row.role !== 'assistant') || !row.text.trim()) return
       const resolved = deps.resolve(sessionId)

@@ -1,15 +1,18 @@
 # -*- coding: utf-8 -*-
 """台账生成器：只手写归档卷 docs/fork-deltas-archive.md，下面两处都从它生成。
 
-  1. docs/fork-deltas.md 里 <!-- ledger:index:start/end --> 之间：按主题的目录（一个主题一条 = 一轮）
+  1. docs/fork-deltas.md 里 <!-- ledger:index:start/end --> 之间：按轮次的目录（一个主题 = 一轮）
   2. 归档卷开头 <!-- ledger:timeline:start/end --> 之间：按日期的时间线（一段一行；查旧 D 编号属于哪一轮用）
 
 归档卷结构：
     ## ▌分区名
     ### ▌R<n> · 主题标题                      ← 轮次条目；R 是轮次号，必须从 1 起连续，开新主题 = 最大轮次 + 1
-    **D<n>（日期，侧）：标题** …               ← 带历史 D 编号的一段（D 编号已冻结在 D190，不再发放）
+    **D<n>（日期，侧）：标题** …               ← 带历史 D 编号的一段：一共 170 段，已封存，不会再增加
     **R<n> / <日期> 追加：标题**。正文          ← 追加到某一轮的改动：不占号，n 必须等于所在轮次号
 每一段都必须以编号标题开头，否则报错。
+
+时间线里一段的名字：首段只用编号（`D89`）；同编号第 2 段起是「D89 补记 · 标题」，追加是「R23 / 12-12 · 标题」。
+名字在全表里唯一——补记 / 追加取不到标题、或者重名，都报错。
 
 用法：
     py -3.11 tools/ledger_index.py          # 重新生成目录与时间线
@@ -27,11 +30,13 @@ TSTART, TEND = '<!-- ledger:timeline:start -->', '<!-- ledger:timeline:end -->'
 
 AREA = re.compile(r'^## ▌(.+)$')
 TOPIC = re.compile(r'^### ▌R(\d+) · (.+)$')
-ENTRY_APPEND = re.compile(r'^\*\*R(\d+) / (\d{4}-\d{2}-\d{2}) 追加：')
+ENTRY_APPEND = re.compile(r'^\*\*R(\d+) / (\d{4}-\d{2}-\d{2}) 追加：(.+?)\*\*')
 ENTRY = re.compile(r'^(?:### D(\d+) · |## D(\d+)（|\*\*D(\d+)(?![0-9]))')
+BOLD = re.compile(r'^\*\*(.*?)\*\*')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 VERSION = re.compile(r'whale\.(\d+)')
 FROZEN = 190  # D 编号冻结在这里：之后的新改动一律写成「R<n> / 日期 追加」，不再领 D 编号
+SEALED = 170  # 带 D 编号的段就这 170 段：往旧编号下续写「补记」也不行，新改动只能是追加
 
 
 def load(p):
@@ -40,9 +45,32 @@ def load(p):
     return raw.split(nl), nl
 
 
+def legacy_title(line):
+    """带旧编号的段：这一段的标题，取标题行里的原文（可以照着在归档卷里搜）。历史写法有三种：
+    「编号（备注）：标题」取「）：」之后；「编号（备注）——标题」取「——」之后；只有一句引导语的（粗体，或
+    `### D<n> · 一句话（备注）`）取括号备注之前的那一句。个别首段的标题行本身没写标题，返回空串——首段不靠标题区分。"""
+    if line.startswith('### '):
+        m = re.match(r'^### D\d+ · (.+?)（', line)
+        return m.group(1).strip() if m else ''
+    b = BOLD.match(line)
+    text = b.group(1) if b else line
+    for sep in ('）：', '——'):
+        if sep in text:
+            return text.split(sep, 1)[1].strip()
+    return text.split('（', 1)[0].strip()
+
+
+def seg_name(seg):
+    """这一段在时间线里的名字：首段只用编号；同编号第 2 段起是「D89 补记 · 标题」，追加是「R23 / 12-12 · 标题」。"""
+    label, date, _ver, title, append, k = seg
+    if append:
+        return 'R%s / %s · %s' % (label[1:], date[5:], title)
+    return label + (' 补记 · ' + title if k > 1 else '')
+
+
 def parse(lines):
-    """→ [(分区名, [[轮次号, 主题标题, [段标签], [段日期], [(标签, 日期, 版本, 是否追加)], …]), …]；结构不对抛 ValueError。"""
-    areas, area, topic, need_heading, owner = [], None, None, False, {}
+    """→ [(分区名, [[轮次号, 主题标题, [段标签], [段日期], [(标签, 日期, 版本, 标题, 是否追加, 第几段)], …]), …]；结构不对抛 ValueError。"""
+    areas, area, topic, need_heading, owner, seen = [], None, None, False, {}, {}
     for n, line in enumerate(lines, 1):
         if not line.strip():
             continue
@@ -70,26 +98,33 @@ def parse(lines):
             if topic is None:
                 raise ValueError('第 %d 行：一段改动不在任何轮次条目里' % n)
             if append:
-                r, date, ver = int(m.group(1)), m.group(2), None
-                if r != topic[0]:
-                    raise ValueError('第 %d 行：追加写的 R%d 必须等于它所在轮次的编号 R%d' % (n, r, topic[0]))
-                label = 'R%d' % r
+                label, date, ver, title = 'R%s' % m.group(1), m.group(2), None, m.group(3).strip()
+                if topic[0] != int(m.group(1)):
+                    raise ValueError('第 %d 行：追加写的 R%s 必须等于它所在轮次的编号 R%d' % (n, m.group(1), topic[0]))
             else:
                 num = int(next(g for g in m.groups() if g))
                 if num > FROZEN:
                     raise ValueError('第 %d 行：D 编号已冻结在 D%d，不要再领 D%d——新改动写进所属轮次，'
                                      '标题用 **R<n> / <日期> 追加：标题**' % (n, FROZEN, num))
                 d, v = DATE.search(line), VERSION.search(line)
-                date, ver = (d.group(0) if d else None), (v.group(1) if v else None)
-                label = 'D%d' % num
+                label, date, ver, title = 'D%d' % num, (d.group(0) if d else None), (v.group(1) if v else None), legacy_title(line)
+            k = seen[label] = seen.get(label, 0) + 1
             if owner.setdefault(label, topic[0]) != topic[0]:
                 raise ValueError('第 %d 行：%s 同时出现在 R%d 和 R%d 里' % (n, label, owner[label], topic[0]))
+            if not title and (append or k > 1):
+                raise ValueError('第 %d 行：%s%s没有标题——时间线靠标题区分同编号的各段，补记和追加都得有'
+                                 % (n, label, ' 的追加' if append else ' 的第 %d 段' % k))
             topic[2].append(label)
             if date:
                 topic[3].append(date)
-            topic[4].append((label, date, ver, append))
+            topic[4].append((label, date, ver, title, append, k))
             need_heading = False
             continue
+        # 写坏的标题行不能当成正文吞掉（那一笔改动会从时间线上消失）
+        if line.startswith('### ▌'):
+            raise ValueError('第 %d 行：轮次标题要写成 ### ▌R<n> · 标题（D 编号已冻结，不再有 ▌D<n>）' % n)
+        if re.match(r'^\*\*R\d', line):
+            raise ValueError('第 %d 行：追加的标题行要写成 **R<n> / <日期> 追加：标题**' % n)
         if need_heading and area is not None:
             raise ValueError('第 %d 行：分隔线 / 轮次标题之后必须是一段的编号标题，实际是「%s」' % (n, line[:40]))
     rounds = sorted(t[0] for _, ts in areas for t in ts)
@@ -99,6 +134,14 @@ def parse(lines):
         for t in ts:
             if not t[2]:
                 raise ValueError('R%d 底下没有任何一段' % t[0])
+    n_old = sum(1 for _, ts in areas for t in ts for s in t[4] if not s[4])
+    if n_old != SEALED:
+        raise ValueError('带 D 编号的段应当是 %d 段，实际 %d 段——D 编号已冻结，往旧编号下续写也不行，'
+                         '新改动只能写成 **R<n> / <日期> 追加：标题**' % (SEALED, n_old))
+    names = [seg_name(s) for _, ts in areas for t in ts for s in t[4]]
+    dup = sorted({n for n in names if names.count(n) > 1})
+    if dup:
+        raise ValueError('时间线里这些名字重复，分不清是哪一段：%s' % '、'.join(dup))
     return areas
 
 
@@ -127,25 +170,20 @@ def render(areas):
 
 
 def timeline(areas):
-    """按日期的时间线：一段一行，同一天按归档卷里的先后；旧 D 编号给出它属于哪一轮。
-    同一编号的第 2 段起标「补记」，追加写成「R<n> / 日期」，没写日期的段沿用同编号主段的日期。"""
-    rows, seen, i = [], {}, 0
+    """按日期的时间线：一段一行，同一天按归档卷里的先后；名字见 seg_name，必须全表唯一（parse 已校验）。
+    没写日期的段沿用同编号首段的日期。"""
+    rows, i = [], 0
     for _, topics in areas:
         for key, title, _labels, _ds, segs in topics:
-            for label, date, ver, append in segs:
+            for seg in segs:
                 i += 1
-                if date is None:
-                    date = next((d for x, d, _, a in segs if x == label and not a and d), None)
-                k = seen[label] = seen.get(label, 0) + 1
-                if append:
-                    name = 'R%d / %s' % (key, date[5:])
-                else:
-                    name = label + (' 补记' if k > 1 else '')
-                rows.append((date or '9999', i, name, key, title, ver))
+                date = seg[1] or next((s[1] for s in segs if s[0] == seg[0] and not s[4] and s[1]), None)
+                rows.append((date or '9999', i, seg_name(seg).replace('|', '\\|'), key, title, seg[2]))
     rows.sort(key=lambda r: (r[0], r[1]))
     out = ['## 按编号时间线', '',
            '共 %d 段，按日期排。「版本」取自该段标题里的 `v4.4.0-whale.N`；没有的（插件 / 文档侧改动）记 —。' % len(rows),
-           '「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。',
+           '「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题'
+           '（标题行里的原文，可以照着搜），名字全表唯一。',
            '', '| 编号 | 日期 | 所属轮次 | 版本 |', '|---|---|---|---|']
     for date, _i, name, key, title, ver in rows:
         out.append('| %s | %s | R%d %s | %s |' % (

@@ -29,6 +29,7 @@ import type { PetStore } from './store.js'
 import type { MemoryStore } from './memory.js'
 import type { SessionControllerLike, WorkspaceControllerLike, PetAgentLike } from './hostservices.js'
 import type { ModelPolicy } from './modelpolicy.js'
+import { isProactiveEvent } from './proactive.js'
 
 /** 蒸馏配置（config.distill，全 volatile）。 */
 export interface DistillConfig {
@@ -170,6 +171,8 @@ export async function collectFeed(
       const snapshot = await deps.sessionQuery.readSurface(sessionId)
       const sessionRows: FeedRow[] = []
       for (const event of snapshot?.events ?? []) {
+        // R26：主动唤醒的指令行不是谁说的话——不喂给蒸馏（否则会被当成主人的话写进长期记忆）。
+        if (isProactiveEvent(event)) continue
         const row = projectEvent(event)
         if (!row || row.role === 'tool' || !row.text.trim()) continue
         if (row.seq <= (cursors[sessionId] ?? 0)) continue
@@ -250,6 +253,7 @@ export async function countPendingOwnerRows(deps: DistillDeps, slotId: string, c
     try {
       const snapshot = await deps.sessionQuery.readSurface(sessionId)
       for (const event of snapshot?.events ?? []) {
+        if (isProactiveEvent(event)) continue // R26：指令行不计入「攒够条数」
         const row = projectEvent(event)
         if (!row || row.role === 'tool' || !row.text.trim()) continue
         if (row.seq <= (cursors[sessionId] ?? 0)) continue

@@ -2387,6 +2387,221 @@ window.__ModuleLoader__.load({
           !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，配置只读。') : null)
       }
 
+      // ── 主动唤醒（R26，推翻 D7）─────────────────────────────────────────────
+      // 上半：什么时候主动（core config 的 proactive 块，一次写整块——与记忆蒸馏同款）；
+      // 下半：哪些对话主动（逐对话勾选，存 store，走 /pet/v1/admin/proactive）。
+      // 纪律：勾选 / 立即唤醒的事件处理器只拿对话的 key（数据），不从渲染出来的节点取值（§9 #53）。
+      const PROACTIVE_ADMIN_API = '/pet/v1/admin/proactive'
+      const PROACTIVE_STATUS_LABEL = { sent: '已发送', queued: '等桌宠来取', error: '失败', empty: '没有产出文本', stale: '桌宠没来取，已作废' }
+      const PROACTIVE_DELIVERY_LABEL = { pet: '桌宠气泡 + 朗读', qq: 'QQ 消息（按 QQ 输出模式）' }
+      /** 进页签后取总览的最大尝试次数（含第一次）；都没取到就停下并给重试按钮。 */
+      const PROACTIVE_OVERVIEW_ATTEMPTS = 6
+
+      function proactiveClock(value, fallback) {
+        const text = String(value ?? '').trim()
+        return /^\d{1,2}:\d{2}$/.test(text) ? text : fallback
+      }
+
+      function proactiveInt(value, min, max, fallback) {
+        const n = Math.floor(Number(value))
+        return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : fallback
+      }
+
+      function proactiveTime(ms) {
+        if (!ms) return ''
+        const d = new Date(ms)
+        const pad = (n) => String(n).padStart(2, '0')
+        return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}`
+      }
+
+      function ProactiveFields(props) {
+        return guarded('主动唤醒', () => ProactiveFieldsInner(props))
+      }
+
+      function ProactiveFieldsInner({ snapshot, mutate, overview, reloadOverview }) {
+        const value = snapshot?.value || {}
+        const writable = Boolean(snapshot?.writable)
+        const [draft, setDraft] = useState(null)
+        const [status, setStatus] = useState('')
+        const [rowStatus, setRowStatus] = useState('')
+        const [running, setRunning] = useState('')
+        // 勾选的乐观态（点下去立刻看到，总览刷新回来对上以后清掉）
+        const [pending, setPending] = useState({})
+        const raw = value.proactive && typeof value.proactive === 'object' ? value.proactive : {}
+        const base = draft ?? {
+          enabled: raw.enabled === true,
+          minIntervalMin: String(raw.minIntervalMin ?? 60),
+          maxIntervalMin: String(raw.maxIntervalMin ?? 360),
+          quietStart: String(raw.quietStart ?? '23:00'),
+          quietEnd: String(raw.quietEnd ?? '08:00'),
+          maxUnanswered: String(raw.maxUnanswered ?? 3),
+          dailyLimit: String(raw.dailyLimit ?? 5),
+          prompt: typeof raw.prompt === 'string' ? raw.prompt : '',
+        }
+        const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
+        const rows = Array.isArray(overview?.proactive?.conversations) ? overview.proactive.conversations : []
+        const defaultPrompt = typeof overview?.proactive?.defaultPrompt === 'string' ? overview.proactive.defaultPrompt : ''
+        // 总览没取到 ≠ 没有对话（R26 追加）：外层只在配置 revision 变化时重取总览，宿主刚重启时
+        // 页面可能先于插件路由就绪打开，首次落空后这里就会一直显示「还没有任何对话」。所以进页签
+        // 先确认一次：没拿到就退避重试，到头给出原因和重试按钮，不把「没加载到」说成「没有」。
+        // 这里只有重试节流用的计数，不存任何业务数据（§9 #53）。
+        const overviewReady = Boolean(overview?.proactive)
+        const [attempts, setAttempts] = useState(0)
+        const [gaveUp, setGaveUp] = useState(false)
+        useEffect(() => {
+          if (overviewReady || gaveUp) return
+          if (attempts >= PROACTIVE_OVERVIEW_ATTEMPTS) { setGaveUp(true); return }
+          const waitMs = attempts === 0 ? 0 : Math.min(1500 * attempts, 6000)
+          const timer = setTimeout(() => { setAttempts((n) => n + 1); reloadOverview?.() }, waitMs)
+          return () => clearTimeout(timer)
+        }, [overviewReady, attempts, gaveUp])
+        const retryOverview = () => { setGaveUp(false); setAttempts(0) }
+        useEffect(() => {
+          setPending((prev) => {
+            const kept = Object.entries(prev).filter(([key, want]) => {
+              const current = rows.find((row) => row.key === key)
+              return current ? current.enabled !== want : false
+            })
+            return kept.length === Object.keys(prev).length ? prev : Object.fromEntries(kept)
+          })
+        }, [overview])
+        const groups = []
+        for (const slot of Array.isArray(overview?.slots) ? overview.slots : []) {
+          const items = rows.filter((row) => row.slotId === slot.id)
+          if (items.length) groups.push({ slotName: slot.name, items })
+        }
+        const grouped = new Set(groups.flatMap((group) => group.items.map((row) => row.key)))
+        const orphans = rows.filter((row) => !grouped.has(row.key))
+        if (orphans.length) groups.push({ slotName: '其它档', items: orphans })
+
+        const save = async () => {
+          if (!writable) return
+          setStatus('保存中…')
+          try {
+            const ops = [{
+              op: 'set',
+              path: ['proactive'],
+              value: {
+                enabled: base.enabled === true,
+                minIntervalMin: proactiveInt(base.minIntervalMin, 10, 1440, 60),
+                maxIntervalMin: proactiveInt(base.maxIntervalMin, 10, 1440, 360),
+                quietStart: proactiveClock(base.quietStart, '23:00'),
+                quietEnd: proactiveClock(base.quietEnd, '08:00'),
+                maxUnanswered: proactiveInt(base.maxUnanswered, 1, 50, 3),
+                dailyLimit: proactiveInt(base.dailyLimit, 1, 50, 5),
+                prompt: String(base.prompt ?? '').trim(),
+              },
+            }]
+            const ok = await mutate(ops, snapshot?.revision)
+            if (ok) { setDraft(null); setStatus('已保存（下一跳生效）') }
+            else setStatus('保存失败：宿主拒绝了这次配置')
+          } catch (error) {
+            setStatus(`保存失败：${error?.message || '网络错误'}`)
+          }
+        }
+
+        const toggle = (key, next) => {
+          setRowStatus('')
+          setPending((prev) => ({ ...prev, [key]: next }))
+          void postAdmin(PROACTIVE_ADMIN_API, { op: 'set-target', key, enabled: next })
+            .then(({ status: http, data }) => {
+              if (!data?.ok) setRowStatus(`勾选没保存上：${data?.error || `HTTP ${http}`}`)
+              reloadOverview?.()
+            })
+            .catch((error) => { setRowStatus(`勾选没保存上：${error?.message || '网络错误'}`); reloadOverview?.() })
+        }
+
+        const runNow = (key) => {
+          setRowStatus('')
+          setRunning(key)
+          void postAdmin(PROACTIVE_ADMIN_API, { op: 'run', key })
+            .then(({ status: http, data }) => {
+              // 桌宠对话走待取件：服务端会说明几秒内冒泡 / 最迟一分钟（没有桌宠对话开着时桌宠慢轮询）
+              if (data?.ok) setRowStatus(data.note || `已发出：${data.value?.text || '去看那条对话'}`)
+              else setRowStatus(`没发出：${data?.error || `HTTP ${http}`}`)
+            })
+            .catch((error) => setRowStatus(`没发出：${error?.message || '网络错误'}`))
+            .finally(() => { setRunning(''); reloadOverview?.() })
+        }
+
+        const hintStyle = { margin: 0, fontSize: 12, opacity: 0.75 }
+        const textareaStyle = { ...inputStyle, minHeight: 120, resize: 'vertical', lineHeight: 1.5 }
+        const rowBase = { display: 'flex', gap: 10, alignItems: 'flex-start', padding: '8px 0', borderTop: '1px solid var(--border, rgba(127,127,127,.2))' }
+        const badgeStyle = { fontSize: 11.5, padding: '1px 8px', borderRadius: 999, border: '1px solid var(--border, rgba(127,127,127,.45))', whiteSpace: 'nowrap' }
+        const deliveryOf = (row) => PROACTIVE_DELIVERY_LABEL[row.delivery] || `不能主动：${row.deliveryReason || '这个入口不支持'}`
+        return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
+          h('p', { style: hintStyle },
+            '主动唤醒 = 你勾选的对话里，距上次有人说话满一个间隔后，她在这条对话自己的档、人设和记忆里主动说一句。桌宠对话冒气泡，桌宠开着「念出回复」就朗读；QQ 对话按 QQ 行的输出模式发（文本 / 语音；官方 Bot 走主动消息，有独立配额）。从没聊过的对话不主动；连续没人回到达上限就停。每次主动是一次模型调用。'),
+          card('什么时候主动', h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            h('div', { style: { display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' } },
+              h('label', { style: { ...fieldStyle, flexDirection: 'row', alignItems: 'center', gap: 8 } },
+                h('input', { type: 'checkbox', checked: base.enabled, disabled: !writable, onChange: (e) => patch({ enabled: e.target.checked }) }),
+                h('span', { style: { ...labelStyle, margin: 0 } }, '启用主动唤醒（总开关；下面勾了的对话才会自动发）')),
+              field('最短间隔（分钟）', textInput(base.minIntervalMin, (v) => patch({ minIntervalMin: v }), { placeholder: '60', disabled: !writable })),
+              field('最长间隔（分钟）', textInput(base.maxIntervalMin, (v) => patch({ maxIntervalMin: v }), { placeholder: '360', disabled: !writable })),
+              field('免打扰开始（HH:MM）', textInput(base.quietStart, (v) => patch({ quietStart: v }), { placeholder: '23:00', disabled: !writable })),
+              field('免打扰结束（HH:MM）', textInput(base.quietEnd, (v) => patch({ quietEnd: v }), { placeholder: '08:00', disabled: !writable }))),
+            h('div', { style: { display: 'flex', gap: 16, alignItems: 'center', flexWrap: 'wrap' } },
+              field('连续没人回的上限', textInput(base.maxUnanswered, (v) => patch({ maxUnanswered: v }), { placeholder: '3', disabled: !writable })),
+              field('每个对话每天上限', textInput(base.dailyLimit, (v) => patch({ dailyLimit: v }), { placeholder: '5', disabled: !writable }))),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+              '间隔从「上次有人说话」或「上次主动」里较晚的那个算起，在区间内随机取一个时刻；免打扰可跨夜（如 23:00–08:00）。这些是全插件范围的设置，不随档。'),
+            base.enabled ? null : h('span', { style: { fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '总开关现在是关的：下面勾了也不会自动发（「立即唤醒」不受影响）。'))),
+          h('label', { style: fieldStyle },
+            h('span', { style: labelStyle }, '唤醒指令'),
+            h('textarea', { style: textareaStyle, value: base.prompt, spellCheck: false, disabled: !writable, onChange: (e) => patch({ prompt: e.target.value }) }),
+            h('span', { style: { fontSize: 11.5, opacity: 0.7 } },
+              '到点时作为一回合消息送进那条对话，她只输出要说的话。占位符：{{current_time}} 当前时刻 · {{idle}} 多久没人说话 · {{unanswered}} 连续没人回的次数 · {{entry}} 对话名 · {{slot}} 档名。留空 = 用内置的默认指令。'),
+            defaultPrompt
+              ? h('button', { type: 'button', style: fieldButtonStyle, disabled: !writable, onClick: () => patch({ prompt: defaultPrompt }) }, '填入默认指令')
+              : null),
+          card('哪些对话主动', h('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+            h('p', { style: hintStyle },
+              '一个档里有多条对话，逐条勾选。直播三窗（插件发不了弹幕）和非主人的私聊（对方没同意过）不在可勾范围，只列出来说明原因。'),
+            !overviewReady
+              ? h('div', { style: { display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' } },
+                h('span', { role: 'status', style: hintStyle }, gaveUp
+                  ? (overview
+                    ? '宿主里的插件没有主动唤醒服务：多半是 DSH Web 还没重启到新版，重启后再试。'
+                    : '档与入口总览没取到：宿主可能刚重启，或「鲸鱼娘」的 core 行没装载。')
+                  : '正在加载档与入口总览…'),
+                gaveUp
+                  ? h('button', { type: 'button', style: fieldButtonStyle, onClick: retryOverview }, '重试')
+                  : null)
+              : groups.length === 0
+              ? h('p', { style: hintStyle }, '还没有任何对话：桌宠 / QQ 入口绑好档并说过第一句话之后，会出现在这里。')
+              : groups.map((group) => h('div', { key: group.slotName, style: { display: 'flex', flexDirection: 'column' } },
+                h('div', { style: { ...rowBase, borderTop: 'none', fontWeight: 600, fontSize: 12.5 } }, `档「${group.slotName}」`),
+                group.items.map((row) => {
+                  const enabled = row.key in pending ? pending[row.key] : row.enabled
+                  const last = row.lastRunAt
+                    ? `${proactiveTime(row.lastRunAt)} ${PROACTIVE_STATUS_LABEL[row.lastStatus] || row.lastStatus}`
+                    : '还没主动过'
+                  return h('div', { key: row.key, style: rowBase },
+                    row.selectable
+                      ? h('label', { style: { display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0 } },
+                        h('input', { type: 'checkbox', checked: enabled, onChange: () => toggle(row.key, !enabled) }),
+                        h('span', { style: { fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, row.entryLabel),
+                        h('span', { style: badgeStyle }, deliveryOf(row)))
+                      : h('div', { style: { display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, opacity: 0.7 } },
+                        h('span', { style: { fontSize: 13 } }, row.entryLabel),
+                        h('span', { style: badgeStyle }, deliveryOf(row))),
+                    h('span', { style: { flex: 2, minWidth: 0, fontSize: 11.5, opacity: 0.8, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' },
+                      title: row.lastError || '' },
+                      `${last}${row.enabled && row.nextAt ? ` · 下次最早 ${proactiveTime(row.nextAt)}` : ''} · 没人回 ${row.unanswered} · 今天 ${row.usedToday}${row.pending ? ' · 有一条等桌宠来取' : ''}${row.lastError ? ` · ${row.lastError}` : ''}`),
+                    h('button', {
+                      type: 'button', style: fieldButtonStyle,
+                      disabled: !row.selectable || running !== '',
+                      onClick: () => runNow(row.key),
+                    }, running === row.key ? '生成中…' : '立即唤醒'))
+                }))),
+            rowStatus ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.85 } }, rowStatus) : null)),
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+            h('button', { type: 'button', style: { ...buttonStyle, fontWeight: 600 }, disabled: !writable, onClick: save }, '保存主动唤醒设置'),
+            status ? h('span', { role: 'status', style: { fontSize: 12, opacity: 0.8 } }, status) : null),
+          !writable ? h('p', { style: { margin: 0, fontSize: 12, color: 'var(--destructive, #d9534f)' } }, '当前 profile 不可写，全局设置只读（逐对话勾选不受影响）。') : null)
+      }
+
       function ChatModelFields(props) {
         return guarded('聊天模型', () => ChatModelFieldsInner(props))
       }
@@ -3561,7 +3776,7 @@ window.__ModuleLoader__.load({
         }, [])
         // 顶部按钮导航 + 下方内容（2026-11-26 用户口径）：默认展开「必备配置」，
         // 点其它按钮切换下面显示哪一块，不再把五块全挤在一页。
-        // 聊天相关配置收进「聊天配置」一个页签（D79）：聊天模型 / STT / TTS / 记忆蒸馏 / 档与入口。
+        // 聊天相关配置收进「聊天配置」一个页签（D79）：聊天模型 / STT / TTS / 记忆蒸馏 / 主动唤醒 / 档与入口。
         const [active, setActive] = useState('core')
         const [modelTab, setModelTab] = useState('chat')
         // D130：聊天软件 / 直播是一级域，具体软件是二级导航（为微信 / TG 等预留）。
@@ -3581,7 +3796,7 @@ window.__ModuleLoader__.load({
           {
             id: 'chat',
             title: '聊天配置',
-            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）/ 记忆蒸馏 / 档与入口——聊天相关配置（桌面 / Web / QQ / 直播共用）',
+            desc: '聊天模型 / 语音识别（STT）/ 语音合成（TTS）/ 记忆蒸馏 / 主动唤醒 / 档与入口——聊天相关配置（桌面 / Web / QQ / 直播共用）',
           },
           {
             id: 'chat-apps',
@@ -3621,6 +3836,11 @@ window.__ModuleLoader__.load({
             desc: 'L2 日摘要 / L3 长期事实的定时提炼（自动触发默认关；手动 /pet 记忆 提炼）',
           },
           {
+            id: 'proactive',
+            title: '主动唤醒',
+            desc: '勾选的对话里隔一阵她主动说一句（桌宠气泡 + 朗读 / QQ 消息；总开关默认关）',
+          },
+          {
             id: 'slots',
             title: '档与入口',
             desc: '档 = 记忆单位；可编辑档、模型与 TTS 供应商、能力开关（入口绑定在各自功能区；卡库在独立页签）',
@@ -3651,6 +3871,7 @@ window.__ModuleLoader__.load({
           if (modelTab === 'chat') return h(ChatModelFields, { snapshot, mutate })
           if (modelTab === 'stt') return h(SttConfigPage, { view: 'page', form: { state: snapshot, mutate } })
           if (modelTab === 'distill') return h(DistillFields, { snapshot, mutate })
+          if (modelTab === 'proactive') return h(ProactiveFields, { snapshot, mutate, overview: overviewOf(), reloadOverview })
           if (modelTab === 'cards') return h(CardsEditor, { reloadOverview })
           if (modelTab === 'slots') {
             return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 8 } },

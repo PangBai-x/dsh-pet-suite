@@ -41,6 +41,7 @@ function normalize(raw: unknown): PetData {
     frequency: d.frequency ?? {},
     knobs: d.knobs ?? {},
     distill: d.distill ?? {},
+    proactive: d.proactive ?? {},
     audit: Array.isArray(d.audit) ? d.audit : [],
   }
 }

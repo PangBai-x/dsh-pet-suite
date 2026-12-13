@@ -68,6 +68,12 @@ export const MAX_TTS_CHARS = 600
 export const TTS_TIMEOUT_MS = 30_000
 /** 缓存文件数上限：超出按 mtime 从旧到新删。 */
 export const TTS_CACHE_MAX_FILES = 400
+/** R24 追加：缓存键的版本位。缓存键改成跟**实际出声的那一环**之后，旧缓存里「兜底音频挂在
+ *  链首键下」的文件不能再被当成链首命中（那会让一句话永远离开档里配的音色），整批作废。 */
+const TTS_CACHE_SALT = 'per-ring'
+/** R24 追加：一个环失败后的冷却时长。冷却期内后续请求直接跳过它、用下一环（含下一环
+ *  已有的缓存），不必每句都先去撞一次它的超时；冷却到期再试一次，恢复了就回到它。 */
+export const TTS_RING_RETRY_MS = 60_000
 /** D157：试听「无声」的常见根因是 200 空响应/JSON 错误体被当成音频返回。 */
 const MIN_AUDIO_BYTES = 256
 
@@ -369,6 +375,7 @@ export async function ttsVoicesForRing(
 /** 缓存键：只放影响音频内容的东西（地址进键：换服务器后不该命中旧音频）。 */
 export function ttsCacheKey(ring: TtsRingConfig, req: TtsRequest): string {
   const material = [
+    TTS_CACHE_SALT,
     // D84：协议进键——edge 环忽略地址/模型，两个协议即使地址/音色同名也不能复用音频
     String(ring.id || 'openai-speech').trim(),
     String(ring.baseUrl || '').trim(),
@@ -723,9 +730,31 @@ export class TtsChain {
   }
 }
 
+/** R24 追加：档的语音开关关着 / 额度用完（D22）。它不是「合成失败」而是用户自己的设置——
+ *  路由据此回 403 `tts-disabled`（与 STT 同口径），桌宠据此只出文字、不退本地引擎。 */
+export class TtsGateError extends Error {
+  readonly code = 'tts-disabled'
+  constructor(message: string) {
+    super(message)
+    this.name = 'TtsGateError'
+  }
+}
+
+/** 一个环的合成接缝：测试注入假实现，生产走 synthesizeRing。 */
+export type TtsRingSynth = (ring: TtsRingConfig, req: TtsRequest) => Promise<Uint8Array>
+
+const defaultRingSynth: TtsRingSynth = (ring, req) => synthesizeRing(ring, req)
+
+/** 环在错误 / 日志里的名字：自定义名字 > 渠道 id > 协议 id（Edge 兜底环固定叫 edge-tts）。 */
+function ringName(ring: TtsRingConfig): string {
+  if (String(ring.id || '').trim() === 'edge-tts') return 'edge-tts'
+  return String(ring.name ?? '').trim() || String(ring.channelId ?? '').trim() || ring.id || 'tts'
+}
+
 /** TTS 服务面（D74 起随 core 常驻，不再是独立组件；/pet/v1/tts 路由转发到这里）。 */
 export interface TtsService {
-  /** 合成（命中缓存直接回）。`slotId` 给了就走档级闸门与频次计数（D22）。 */
+  /** 合成（命中缓存直接回）。`slotId` 给了就走档级闸门与频次计数（D22）；闸门拒绝抛
+   *  TtsGateError。 */
   synthesize(req: TtsRequest & { slotId?: string }): Promise<TtsResult>
   /** 缓存音频；键非法或不存在返回 undefined。 */
   cached(key: string): Uint8Array | undefined
@@ -735,16 +764,33 @@ export interface TtsService {
   revision(): number
 }
 
+/** createTtsService 的依赖（生产由 installTts 接 core，测试注入替身）。 */
+export interface TtsServiceDeps {
+  cfg: () => { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean }
+  /** D22：档的语音开关 + 频次闸门。 */
+  gate?: (slotId: string) => { allowed: boolean; reason?: string }
+  /** D22：合成成功后计一次频次（缓存命中不计）。 */
+  commit?: (slotId: string) => void
+  /** D179：档 → TTS 有序多绑定（执行面数据源；缺省 = 未绑档，走合成链）。 */
+  bindingOf?: (slotId: string) => readonly { channelId: string; voiceIds: readonly string[] }[] | undefined
+  warn?: (message: string) => void
+  /** 环冷却判定用的时钟（测试注入；缺省 Date.now）。 */
+  now?: () => number
+}
+
 class TtsServiceImpl implements TtsService {
   private rev = 0
+  /** R24 追加：最近一次合成失败的环 → 失败时刻（按环的身份记，与文本无关）。 */
+  private readonly failedAt = new Map<string, number>()
+
   constructor(
-    private readonly cfg: () => { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean },
-    private readonly gate?: (slotId: string) => { allowed: boolean; reason?: string },
-    private readonly commit?: (slotId: string) => void,
-    /** D179：档 → TTS 有序多绑定（执行面数据源；缺省 = 未绑档，走合成链）。 */
-    private readonly bindingOf?: (slotId: string) => readonly { channelId: string; voiceIds: readonly string[] }[] | undefined,
-    private readonly warn?: (message: string) => void,
+    private readonly deps: TtsServiceDeps,
+    private readonly ringSynth: TtsRingSynth = defaultRingSynth,
   ) {}
+
+  private cfg(): { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean } {
+    return this.deps.cfg()
+  }
 
   revision(): number {
     return this.rev
@@ -784,6 +830,20 @@ class TtsServiceImpl implements TtsService {
     }
   }
 
+  /** 落缓存（原子换名 + 按数量清理）；写失败不影响本次返回音频。 */
+  private store(key: string, bytes: Uint8Array): void {
+    try {
+      const dir = ttsCacheDir()
+      fs.mkdirSync(dir, { recursive: true })
+      const temp = path.join(dir, `${key}.part`)
+      fs.writeFileSync(temp, bytes)
+      fs.renameSync(temp, path.join(dir, `${key}.mp3`))
+      pruneCache(dir)
+    } catch {
+      /* 缓存写失败不影响本次返回音频 */
+    }
+  }
+
   async synthesize(req: TtsRequest & { slotId?: string }): Promise<TtsResult> {
     const started = Date.now()
     const text = cleanTtsText(req.text)
@@ -796,18 +856,18 @@ class TtsServiceImpl implements TtsService {
       throw new Error('语音合成未配置：设置 → 鲸鱼娘 → 聊天配置 → 语音合成 里至少加一个供应商')
     }
     if (req.slotId) {
-      const gate = this.gate?.(req.slotId)
-      if (gate && !gate.allowed) throw new Error(gate.reason ?? '当前档未开放语音合成（D22）')
+      const gate = this.deps.gate?.(req.slotId)
+      if (gate && !gate.allowed) throw new TtsGateError(gate.reason ?? '当前档未开放语音合成（D22）')
     }
     // D179：未绑档 = 合成链逐个（各自音色）+ Edge 兜底；
     // 已绑档 = 只按档内顺序试绑定环 + Edge 兜底（绑定失效显式 warn，不回全局链）。
     const applied = planTtsRings(
       suppliers,
-      req.slotId ? this.bindingOf?.(req.slotId) : undefined,
+      req.slotId ? this.deps.bindingOf?.(req.slotId) : undefined,
       req.voice,
       { enabled: cfg.edgeTtsFallback !== false, ring: edgeRing },
     )
-    if (applied.warn) this.warn?.(`[pet-suite:tts] ${applied.warn}（slot=${req.slotId}）`)
+    if (applied.warn) this.deps.warn?.(`[pet-suite:tts] ${applied.warn}（slot=${req.slotId}）`)
     const order = applied.order
     if (order.length === 0) {
       throw new Error('语音合成未配置：没有可用供应商，且 Edge 兜底未开启')
@@ -815,25 +875,40 @@ class TtsServiceImpl implements TtsService {
     // 音色已在每个环上落定，req.voice 不再全局覆盖（各家用各家配置的音色）。
     const effective: TtsRequest = { ...req, text }
     delete effective.voice
-    // 缓存键按生效链首算：链首换了音频就不同；命中即返回，不再走后面的环。
-    const head = order[0]!
-    const key = ttsCacheKey(head, effective)
-    const hit = this.cached(key)
-    if (hit) return { bytes: hit, key, cached: true, ms: Date.now() - started, ring: head.id || 'tts' }
-    const { bytes, ring } = await new TtsChain(order).synthesize(effective)
-    try {
-      const dir = ttsCacheDir()
-      fs.mkdirSync(dir, { recursive: true })
-      const temp = path.join(dir, `${key}.part`)
-      fs.writeFileSync(temp, bytes)
-      fs.renameSync(temp, path.join(dir, `${key}.mp3`))
-      pruneCache(dir)
-    } catch {
-      /* 缓存写失败不影响本次返回音频 */
+    // R24 追加：缓存键跟**实际出声的那一环**，逐环「先查缓存、再合成」。
+    // 此前兜底出来的音频挂在链首的键下、命中即返回：主环恢复之后同一句话还是一直播
+    // 兜底音色（常见的短回复等于永远离开了档里排在前面的那家）。现在每环各有自己的
+    // 键；刚失败过的环在冷却期内跳过（不必每句都先撞一次它的超时），冷却到期再问一次。
+    const now = () => (this.deps.now ?? Date.now)()
+    const errors: string[] = []
+    for (const ring of order) {
+      const key = ttsCacheKey(ring, effective)
+      const hit = this.cached(key)
+      if (hit) return { bytes: hit, key, cached: true, ms: Date.now() - started, ring: ring.id || 'tts' }
+      const identity = ttsCacheKey(ring, { text: '' })
+      const failedAt = this.failedAt.get(identity)
+      if (failedAt !== undefined && now() - failedAt < TTS_RING_RETRY_MS) {
+        errors.push(`${ringName(ring)}：刚失败过，${Math.ceil((TTS_RING_RETRY_MS - (now() - failedAt)) / 1000)} 秒后再试`)
+        continue
+      }
+      try {
+        const bytes = await this.ringSynth(ring, effective)
+        this.failedAt.delete(identity)
+        this.store(key, bytes)
+        if (req.slotId) this.deps.commit?.(req.slotId)
+        return { bytes, key, cached: false, ms: Date.now() - started, ring: ring.id || 'tts' }
+      } catch (error) {
+        this.failedAt.set(identity, now())
+        errors.push(`${ringName(ring)}：${error instanceof Error ? error.message : String(error)}`)
+      }
     }
-    if (req.slotId) this.commit?.(req.slotId)
-    return { bytes, key, cached: false, ms: Date.now() - started, ring }
+    throw new Error(`全部合成供应商失败 → ${errors.join('；')}`)
   }
+}
+
+/** 构造 TTS 服务（装载与测试共用；合成接缝可注入，缺省走真实实现）。 */
+export function createTtsService(deps: TtsServiceDeps, ringSynth: TtsRingSynth = defaultRingSynth): TtsService & { bump(): void } {
+  return new TtsServiceImpl(deps, ringSynth)
 }
 
 // ── 注册表（core 的 /pet/v1/tts 路由读这里） ──────────────────────────────
@@ -919,17 +994,17 @@ export function installTts(
   ctx: HostContext,
   cfgGetter: () => { ttsChain: TtsRingConfig[]; edgeTtsFallback?: boolean },
 ): void {
-  const impl = new TtsServiceImpl(
-    () => cfgGetter(),
-    (slotId) => core.checkSlotFrequency(slotId, 'tts'),
-    (slotId) => core.commitSlotFrequency(slotId, 'tts'),
+  const impl = createTtsService({
+    cfg: () => cfgGetter(),
+    gate: (slotId) => core.checkSlotFrequency(slotId, 'tts'),
+    commit: (slotId) => core.commitSlotFrequency(slotId, 'tts'),
     // D179：档级有序多绑定优先；存量单绑定兼容读取。
-    (slotId) => {
+    bindingOf: (slotId) => {
       const slot = core.store.slot(slotId)
       return slot?.ttsBindings?.length ? slot.ttsBindings : (slot?.ttsBinding ? [slot.ttsBinding] : undefined)
     },
-    (message) => ctx.logger?.warn?.(message),
-  )
+    warn: (message) => ctx.logger?.warn?.(message),
+  })
   setTtsService(impl)
   // volatile 字段热更新：配置 revision 供设置页/健康检查观测，不重挂 fiber。
   ctx.on('loader/volatile-update', () => impl.bump())

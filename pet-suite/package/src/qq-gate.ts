@@ -273,6 +273,11 @@ export class QqGate {
     this.busy.set(entryKey, { inFlight: true, ownerPending })
   }
 
+  /** R26：这个入口此刻是否正忙（生成在途）。主动唤醒据此决定要不要占窗，不抢正在进行的回复。 */
+  isBusy(entryKey: string): boolean {
+    return this.busy.get(entryKey)?.inFlight === true
+  }
+
   /** 回合收尾：关窗并取走主人待办（depth-1，新覆盖旧）。 */
   endTurn(entryKey: string): { ownerPending: ParsedQqMessage | null } {
     const window = this.busy.get(entryKey)

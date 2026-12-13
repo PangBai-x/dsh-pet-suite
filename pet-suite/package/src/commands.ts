@@ -11,7 +11,7 @@
  * 每条操作写审计（§9.3）。直播间不注册任何命令（红线 3：弹幕昵称可伪造）。
  */
 
-import { normalizeReplyCharLimit, resolveEntry } from './model.js'
+import { normalizeReplyCharLimit, resolveEntry, sessionMapKey } from './model.js'
 import type { EntryId } from './model.js'
 import { injectNote, type AgentBindDeps } from './agentbind.js'
 import { entryLabel } from './sessionmap.js'
@@ -20,6 +20,7 @@ import type { MemoryStore } from './memory.js'
 import type { PetStore } from './store.js'
 import { resolveKnobs, sanitizeOverride, type SearchMode } from './knobs.js'
 import { isOwnerEntry, isDistillEnabledForSlot, isDistillRunning } from './distill.js'
+import type { ProactiveService } from './proactive.js'
 import type { CommandResultLike, HostContext, PetAgentLike } from './hostservices.js'
 
 export interface CommandDeps extends AgentBindDeps {
@@ -31,9 +32,11 @@ export interface CommandDeps extends AgentBindDeps {
   distill?: import('./distill.js').DistillService
   /** D104 档内对话日志（core 挂载；缺失 = 回查命令显式报错）。 */
   conversations?: import('./conversationlog.js').ConversationLog
+  /** R26 主动唤醒服务（core 挂载；缺失 = 主动唤醒命令显式报错）。 */
+  proactive?: ProactiveService
 }
 
-export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status' | 'search' | 'reasoning'
+export type PetCommandKind = 'role' | 'slot' | 'memory' | 'status' | 'search' | 'reasoning' | 'proactive'
 
 /** 中文子命令 → kind（/pet 后第一个词）。ASCII 同义词一并收口。 */
 const CHINESE_SUBCOMMANDS: Record<string, PetCommandKind> = {
@@ -51,6 +54,9 @@ const CHINESE_SUBCOMMANDS: Record<string, PetCommandKind> = {
   search: 'search',
   推理: 'reasoning',
   reasoning: 'reasoning',
+  // R26：主动唤醒（作用于当前这条对话）
+  主动唤醒: 'proactive',
+  proactive: 'proactive',
 }
 
 /**
@@ -79,6 +85,7 @@ const ASCII_ALIASES: Record<string, PetCommandKind> = {
   'pet-status': 'status',
   'pet-search': 'search',
   'pet-reasoning': 'reasoning',
+  'pet-proactive': 'proactive',
 }
 
 /**
@@ -121,6 +128,7 @@ function dispatchCommand(deps: PetDeps, ctx: PetCommandContext, kind: PetCommand
     case 'status': return handleStatus(deps, ctx)
     case 'search': return handleSearch(deps, ctx, rest)
     case 'reasoning': return handleReasoning(deps, ctx, rest)
+    case 'proactive': return handleProactive(deps, ctx, rest)
   }
 }
 
@@ -142,7 +150,8 @@ const PET_USAGE = [
   '/pet 状态 —— 当前档、人设、模型、能力开关',
   '/pet 搜索 [关|自动|总是|清除] —— 本入口联网搜索（§9.4，粘性；清除=回通道默认）',
   '/pet 推理 [默认|低|中|高|清除] —— 本入口推理等级（§9.4，粘性）',
-  '（ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status /pet-search /pet-reasoning）',
+  '/pet 主动唤醒 [开|关|立即|状态] —— 这条对话的主动唤醒（R26）',
+  '（ASCII 快捷：/pet-role /pet-slot /pet-memory /pet-status /pet-search /pet-reasoning /pet-proactive）',
 ].join('\n')
 
 // 高危二次确认码（§9.3）：D64 起抽到 src/confirm.ts 共享模块——设置页 admin API
@@ -167,6 +176,8 @@ export interface PetDeps {
   distill?: import('./distill.js').DistillService
   /** D104 档内对话日志（core 挂载；缺失 = 回查命令显式报错）。 */
   conversations?: import('./conversationlog.js').ConversationLog
+  /** R26 主动唤醒服务（core 挂载；缺失 = 命令显式报错）。 */
+  proactive?: ProactiveService
 }
 
 function handleRole(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
@@ -310,6 +321,30 @@ function handleMemory(deps: PetDeps, ctx: PetCommandContext, input: string): Com
     `蒸馏：${distillDesc}`,
   ]
   return { kind: 'success', text: lines.join('\n') }
+}
+
+/** R26：`/pet 主动唤醒 开|关|立即|状态`——作用于发命令的这条对话（入口 × 档）。 */
+function handleProactive(deps: PetDeps, ctx: PetCommandContext, input: string): CommandResultLike {
+  const entry = ctx.entry
+  const resolved = resolveEntry(entry, deps.store.get())
+  if (!resolved.ok) return { kind: 'error', text: resolved.message }
+  if (!deps.proactive) return { kind: 'error', text: '主动唤醒服务不可用（core 未挂载 ProactiveService）' }
+  const key = sessionMapKey(entry, resolved.slot.id)
+  const arg = input.trim().toLowerCase()
+  if (arg === '开' || arg === '开启' || arg === 'on') return text(deps.proactive.setTarget(key, true, 'admin'))
+  if (arg === '关' || arg === '关闭' || arg === 'off') return text(deps.proactive.setTarget(key, false, 'admin'))
+  if (arg === '立即' || arg === '唤醒' || arg === 'now') {
+    // 命令层是同步的：先回执，生成在后台跑；结果 = 她直接在这里说出来的那句话（GUI 另有注释留痕）。
+    void deps.proactive.run(key, { manual: true, actor: 'admin' })
+      .then((outcome) => ctx.notify?.(`【主动唤醒】${outcome.ok ? '已发出' : '未发出'}：${outcome.message}`))
+      .catch((error) => ctx.notify?.(`【主动唤醒】失败：${error instanceof Error ? error.message : String(error)}`))
+    return {
+      kind: 'success',
+      text: `已发起「${entryLabel(entry)}」的主动唤醒（跳过间隔与免打扰，不占自动额度）。\n她说的话会直接出现在这里；没出现的话用 /pet 主动唤醒 状态 看原因。`,
+    }
+  }
+  if (arg === '' || arg === '状态' || arg === 'status') return { kind: 'success', text: deps.proactive.statusText(key) }
+  return { kind: 'success', text: '/pet 主动唤醒 [开|关|立即|状态]' }
 }
 
 function handleStatus(deps: PetDeps, ctx: PetCommandContext): CommandResultLike {
@@ -464,7 +499,7 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
     const commandCtx = guiCtx(inv.agent)
     if (!commandCtx) return { kind: 'error', text: NOT_PET }
     return dispatchCommand(deps, commandCtx, routed.kind, routed.rest)
-  }, { hint: '角色|档位|记忆|状态|搜索|推理 [参数]' })
+  }, { hint: '角色|档位|记忆|状态|搜索|推理|主动唤醒 [参数]' })
 
   // ASCII 快捷别名（pet- 前缀避免与内置命令撞名）
   define('pet-role', '鲸鱼娘：切换/查看角色卡（= /pet 角色）', (inv) => {
@@ -497,6 +532,11 @@ export function registerCommands(ctx: HostContext, deps: CommandDeps): () => voi
     if (!commandCtx) return { kind: 'error', text: NOT_PET }
     return handleReasoning(deps, commandCtx, inv.rawInput.trim())
   }, { hint: '[默认|低|中|高|清除]' })
+  define('pet-proactive', '鲸鱼娘：这条对话的主动唤醒（= /pet 主动唤醒，R26）', (inv) => {
+    const commandCtx = guiCtx(inv.agent)
+    if (!commandCtx) return { kind: 'error', text: NOT_PET }
+    return handleProactive(deps, commandCtx, inv.rawInput.trim())
+  }, { hint: '[开|关|立即|状态]' })
 
   return () => {
     for (const dispose of disposers.splice(0)) dispose()

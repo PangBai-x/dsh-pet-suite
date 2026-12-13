@@ -103,7 +103,8 @@ test('D132：档卡推理等级删除（默认按模型 + 通道默认），卡�
   const editor = source.slice(source.indexOf('function SlotCard'), source.indexOf('function CardRow'))
   assert.doesNotMatch(editor, /推理等级/, '档卡不再重复推理等级')
   const settings = source.slice(source.indexOf('function PetSuiteSettings'))
-  assert.match(settings, /id: 'cards',\n\s*title: '卡库'/, '卡库是聊天配置里的独立页签')
+  // `\s*\n\s*`：与下面同族断言同款——`\s*` 吃得下 CRLF 的 `\r`（git autocrlf 会把工作区规范成 CRLF，裸 `\n` 会红）
+  assert.match(settings, /id: 'cards',\s*\n\s*title: '卡库'/, '卡库是聊天配置里的独立页签')
   assert.match(settings, /if \(modelTab === 'cards'\) return h\(CardsEditor, \{ reloadOverview \}\)/, '卡库页签接 CardsEditor')
   const slots = source.slice(source.indexOf('function SlotsEditor'), source.indexOf('function CardsEditor'))
   assert.doesNotMatch(slots, /function CardRow|＋ 新建卡/, '档与入口页不再含卡库')
@@ -370,6 +371,51 @@ test('记忆蒸馏（M1.5/D79/D101）：聊天配置子页签 + 开关/时刻/�
   assert.doesNotMatch(source, /当前 400k/, '不得写死 contextWindow 数值（口径漂移）')
 })
 
+/* ---------------------------------------------------------------- R26 主动唤醒 */
+
+test('主动唤醒（R26，推翻 D7）：子页签 + 全局设置写 config.proactive + 逐对话勾选 / 立即唤醒走 admin/proactive', () => {
+  assert.match(source, /id: 'proactive',/, '主动唤醒子页签必须在聊天配置里')
+  assert.match(source, /function ProactiveFields/, 'ProactiveFields 组件必须存在')
+  assert.match(source, /modelTab === 'proactive'\) return h\(ProactiveFields, \{ snapshot, mutate, overview: overviewOf\(\), reloadOverview \}\)/, '子页签切换必须接上 ProactiveFields（带总览与刷新回调）')
+  // 全局设置：一次写整块（与记忆蒸馏同款），字段齐全
+  assert.match(source, /path: \['proactive'\]/, '保存写 config.proactive（volatile 热更新）')
+  for (const label of ['启用主动唤醒（总开关', '最短间隔（分钟）', '最长间隔（分钟）', '免打扰开始（HH:MM）', '免打扰结束（HH:MM）', '连续没人回的上限', '每个对话每天上限', '唤醒指令']) {
+    assert.ok(source.includes(label), `字段文案：${label}`)
+  }
+  assert.match(source, /\{\{current_time\}\}/, '占位符说明写进页面')
+  // 逐对话勾选 + 立即唤醒：走管理面；处理器只拿 key 与布尔（从数据派生，§9 #53）
+  assert.match(source, /const PROACTIVE_ADMIN_API = '\/pet\/v1\/admin\/proactive'/, '管理路由')
+  assert.match(source, /postAdmin\(PROACTIVE_ADMIN_API, \{ op: 'set-target', key, enabled: next \}\)/, '勾选')
+  assert.match(source, /postAdmin\(PROACTIVE_ADMIN_API, \{ op: 'run', key \}\)/, '立即唤醒')
+  assert.doesNotMatch(source, /toggle\(\{\s*key/, '勾选处理器不得从渲染节点取值（§9 #53）')
+  // 可选范围口径写进页面
+  assert.match(source, /直播三窗（插件发不了弹幕）和非主人的私聊（对方没同意过）不在可勾范围/, '可选范围说明')
+  // 总开关关着时必须显式提醒（不静默）
+  assert.match(source, /总开关现在是关的：下面勾了也不会自动发/, '总开关关闭提醒')
+})
+
+test('主动唤醒（R26 追加）：总览没取到不显示成「没有对话」——进页签重取、退避重试、到头给原因与重试按钮；发出方式跟随渠道设置', () => {
+  // 起因是实测：宿主刚重启时页面先于插件路由就绪打开，首次取总览落空且外层不重取，
+  // 清单一直显示「还没有任何对话」（实际有 3 条）。「没加载到」与「确实没有」必须分开。
+  assert.match(source, /const overviewReady = Boolean\(overview\?\.proactive\)/, '以总览里有没有 proactive 判断加载到没有')
+  assert.match(source, /const PROACTIVE_OVERVIEW_ATTEMPTS = 6/, '重试次数是具名常量')
+  assert.match(source, /Math\.min\(1500 \* attempts, 6000\)/, '退避重试')
+  assert.match(source, /setAttempts\(\(n\) => n \+ 1\); reloadOverview\?\.\(\)/, '每次重试都真的重取总览')
+  assert.match(source, /正在加载档与入口总览…/, '加载中显式说')
+  assert.match(source, /档与入口总览没取到：宿主可能刚重启/, '到头说明原因（不静默）')
+  assert.match(source, /宿主里的插件没有主动唤醒服务/, '旧版宿主也能认出来')
+  assert.match(source, /onClick: retryOverview \}, '重试'\)/, '给重试按钮')
+  // 空态文案只在「总览已加载」的分支里
+  assert.match(
+    source,
+    /!overviewReady\s*\n\s*\? h\('div'[\s\S]{0,1200}?\n\s*: groups\.length === 0\s*\n\s*\? h\('p', \{ style: hintStyle \}, '还没有任何对话/,
+    '空态文案必须在 overviewReady 为真的分支之后',
+  )
+  // 发出方式跟随渠道设置：QQ 看 QQ 行的输出模式，桌宠看「念出回复」开关——不再写死成文本
+  assert.match(source, /qq: 'QQ 消息（按 QQ 输出模式）'/, '投递徽标')
+  assert.match(source, /桌宠开着「念出回复」就朗读；QQ 对话按 QQ 行的输出模式发（文本 \/ 语音/, '说明文案')
+})
+
 /* ---------------------------------------------------------------- D64 档卡编辑器 */
 
 test('档卡编辑器（D64/D79）：SlotsEditor/SlotCard/CardRow 组件与聊天配置子页签接线', () => {
@@ -592,6 +638,7 @@ test('聊天配置（D79）：记忆蒸馏 / 档与入口 并入，顶部导航�
   assert.match(source, /id: 'stt',\s*\n\s*title: '语音识别（STT）'/, '子页签：STT')
   assert.match(source, /id: 'tts',\s*\n\s*title: '语音合成（TTS）'/, '子页签：TTS')
   assert.match(source, /id: 'distill',\s*\n\s*title: '记忆蒸馏'/, '子页签：记忆蒸馏')
+  assert.match(source, /id: 'proactive',\s*\n\s*title: '主动唤醒'/, '子页签：主动唤醒（R26）')
   assert.match(source, /id: 'slots',\s*\n\s*title: '档与入口'/, '子页签：档与入口')
   // 子页签渲染分支
   assert.match(source, /modelTab === 'slots'/, '档与入口子页签渲染分支')
