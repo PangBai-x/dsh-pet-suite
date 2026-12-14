@@ -13,6 +13,7 @@ origin    = https://github.com/PangBai-x/dsh-pet-indesktop  ← 我们自己的�
 - 基座：`v4.4.0` 标签（`59c8bda3`）+ 上游 1 个 update.json 元数据提交（`34d810b1`，即 `upstream/main`）；此后的提交都是 fork 自己的，逐笔记在工作区 `docs/fork-deltas-archive.md`（归档卷）。
 - **不推标签**：本地的 20 个 `v*` 标签是上游的，三条 `build-*.yml` 见到 `v*` 标签就会自动构建并发布 Release。
 - **永不执行 `git merge upstream/main`**。上游有新修复时：`git fetch upstream` → `git diff upstream/main -- <我们动过的路径>` → 手动摘取需要的补丁。
+- **`upstream` 的 push 地址已置为不可用**（`git remote set-url --push upstream DISABLED_never_push_upstream`，2026-12-14），误推会直接被 git 拒。这是**本地 `.git/config` 设置，不入库、不随 clone 传播**——新 clone 或 GitHub Desktop 缓存的那份要自己设一次；纪律本身仍是「永不 push upstream」。
 
 ## 改动约束（为"将来还能手动对齐"服务）
 
