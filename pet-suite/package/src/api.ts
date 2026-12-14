@@ -51,7 +51,7 @@ import { entryOfSessionFromStore } from './commands.js'
 import { requestIdOf, hasRequestMarker, validateMessageBody } from './chat.js'
 import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
-import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebServerLike } from './hostservices.js'
+import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebAuthPolicy, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
 import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, TtsGateError, ttsVoicesForRing } from './tts.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings, handleAdminProactive } from './admin.js'
@@ -336,20 +336,29 @@ async function sessionQueryOf(ctx: HostContext): Promise<{ listSessions: unknown
 }
 
 /** token 门：config.localToken 非空时校验 Bearer；同源浏览器请求走 connection
- *  栅栏（M3.4：Web GUI 里的麦克风按钮没有本地 token，但带 DSH 登录 cookie）。 */
+ *  栅栏（M3.4：Web GUI 里的麦克风按钮没有本地 token，但带 DSH 登录 cookie）。
+ *
+ *  R24 追加（DSH 0.3.0 兼容）：`admitted` = 路由准入 Peer 已由宿主给出。
+ *  0.3.0 删了 `connection.requestRejection`，浏览器路径改由宿主在路由层验 cookie
+ *  （路由 `auth: 'required'`），验过才把 Peer 交给 handler；桌宠 / QQ 这类程序化
+ *  客户端走 `auth: 'anonymous'` 回落到本函数自己的 token 门。0.2.2 没有这个参数
+ *  （恒 undefined），仍走 `requestRejection`。 */
 function authorized(
   req: import('node:http').IncomingMessage,
   cfg: CoreConfig,
   ctx: HostContext,
   extraTokens: readonly string[] = [],
+  admitted = false,
 ): boolean {
+  if (admitted) return true // 宿主已认证（0.3.0 的浏览器 cookie 路径）
   const token = cfg.localToken.trim()
   const extra = extraTokens.map((t) => t.trim()).filter(Boolean)
   if (!token && extra.length === 0) return true // 同机开发默认开放（D14：组网/公网场景必须配 token + TLS）
   const header = String(req.headers.authorization ?? '')
   if (token && header === `Bearer ${token}`) return true
   if (extra.some((t) => header === `Bearer ${t}`)) return true
-  // 浏览器路径（D14 原文：connection.requestRejection 保留给浏览器路径）
+  // 浏览器路径（D14 原文：connection.requestRejection 保留给浏览器路径）。
+  // 0.3.0 起该面被删除，`?.` 让这里自动跳过——浏览器已在上面的 admitted 分支返回。
   try {
     const connection = getService(ctx, 'connection') as ConnectionLike | undefined
     if (connection?.requestRejection && connection.requestRejection({ headers: req.headers }) === undefined) {
@@ -361,6 +370,60 @@ function authorized(
   return false
 }
 
+/** 取一个请求头（大小写不敏感；`Headers` 与 Node 的裸对象两种形态都吃）。 */
+function headerOf(headers: unknown, name: string): string {
+  if (headers == null || typeof headers !== 'object') return ''
+  const bag = headers as { get?: (key: string) => unknown } & Record<string, unknown>
+  if (typeof bag.get === 'function') {
+    try {
+      const value = bag.get(name)
+      return value == null ? '' : String(value)
+    } catch {
+      return ''
+    }
+  }
+  const lower = name.toLowerCase()
+  for (const [key, value] of Object.entries(bag)) {
+    if (key.toLowerCase() !== lower) continue
+    if (typeof value === 'string') return value
+    if (Array.isArray(value)) return value.map((v) => String(v)).join('; ')
+  }
+  return ''
+}
+
+/** 从 URL 形态（`URL` / 字符串）取 pathname；坏值返回 null。 */
+function pathnameOf(url: unknown): string | null {
+  try {
+    if (url instanceof URL) return url.pathname
+    return new URL(String(url ?? '/'), 'http://pet.internal').pathname
+  } catch {
+    return null
+  }
+}
+
+/** R24 追加（DSH 0.3.0 兼容）：路由准入策略选择器。
+ *
+ *  0.3.0 把 `webServer.register` 的 `auth` 缺省值定成了 `required`（0.2.2 没有
+ *  这个概念）——不声明的话，桌宠发来的 `Authorization: Bearer` 会在路由层被宿主
+ *  的认证 provider 直接 401（那两个 provider 只认浏览器 cookie / 设备凭据），
+ *  连 health 都进不来。这里按请求形态分流：
+ *
+ *  - `/pet/v1/health` 恒 `anonymous`：免鉴权存活口（区分网络不可达 vs 认证拒绝）
+ *  - 带 `Authorization` 的（桌宠 / QQ 协议端 / 脚本）→ `anonymous`，交回本插件的
+ *    token 门验（`authorized`）——这正是 0.2.2 的语义
+ *  - 其余（浏览器，带 DSH 登录 cookie）→ `required`，由宿主验 cookie 并下发准入
+ *    Peer；验不过宿主在路由层挡掉，验过了 handler 才拿得到 Peer
+ *
+ *  来源策略（Host/Origin 栅栏）两条路上都照常由 Connection 执行，`anonymous`
+ *  不等于免来源检查。 */
+export function authPolicyFor(request: { readonly headers: unknown; readonly url: unknown }): WebAuthPolicy {
+  const pathname = pathnameOf(request.url)
+  if (pathname !== null && pathname.replace(/\/+$/, '') === '/pet/v1/health') return 'anonymous'
+  if (headerOf(request.headers, 'authorization').trim() !== '') return 'anonymous'
+  if (headerOf(request.headers, 'cookie').trim() !== '') return 'required'
+  return 'anonymous'
+}
+
 export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
   const webServer = ctx.webServer as WebServerLike | undefined
   if (!webServer?.register) {
@@ -368,7 +431,12 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     return () => {}
   }
 
-  const dispatch = async (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse): Promise<void> => {
+  const dispatch = async (
+    req: import('node:http').IncomingMessage,
+    res: import('node:http').ServerResponse,
+    /** R24 追加：0.3.0 的准入 Peer（非空 = 宿主已认证）。0.2.2 恒 undefined。 */
+    peer?: unknown,
+  ): Promise<void> => {
     const pathname = parsePath(req.url)
     if (pathname == null) return sendError(res, 400, 'bad-request', 'malformed URL')
     const normalized = pathname.length > 1 && pathname.endsWith('/') ? pathname.slice(0, -1) : pathname
@@ -393,7 +461,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     }
 
     const surface = getPetSurface()
-    if (!authorized(req, cfg, ctx, surface ? [surface.token()] : [])) {
+    if (!authorized(req, cfg, ctx, surface ? [surface.token()] : [], peer !== undefined)) {
       return sendError(res, 401, 'unauthorized', '需要管理级 token（D14：每客户端独立 token，设置页分发）')
     }
 
@@ -1114,8 +1182,11 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     const dispose = webServer.register({
       kind: 'prefix',
       path: '/pet/v1',
-      handler: (req, res) => {
-        dispatch(req, res).catch((error) => {
+      // R24 追加（DSH 0.3.0 兼容）：0.3.0 的 auth 缺省是 required，桌宠的 Bearer
+      // 会在路由层被挡（见 authPolicyFor）。0.2.2 忽略这个字段，行为不变。
+      auth: authPolicyFor,
+      handler: (req, res, peer) => {
+        dispatch(req, res, peer).catch((error) => {
           ctx.logger?.error?.(`[pet-suite] api handler failed: ${error?.stack ?? error}`)
           if (!res.headersSent) sendError(res, 500, 'internal-error', error instanceof Error ? error.message : String(error))
           else res.destroy()

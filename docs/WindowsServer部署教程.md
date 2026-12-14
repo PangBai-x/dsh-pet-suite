@@ -107,7 +107,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --trusted-host <你的域名> --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.1 web --trusted-host <你的域名> --no-open"
   }
 }
 ```
@@ -122,7 +122,7 @@ nssm set whale-dsh AppRestartDelay 5000
 nssm start whale-dsh
 ```
 
-把 `npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --trusted-host <你的域名> --no-open` 写成独立 cmd 再注册服务。启动时打印的带 token URL 记下 token。
+把 `npx -y @deepseek-ai/dsh@0.3.0-rc.1 web --trusted-host <你的域名> --no-open` 写成独立 cmd 再注册服务。启动时打印的带 token URL 记下 token。
 
 ### 3.4 Nginx 反代配置
 
@@ -176,7 +176,7 @@ server {
 ## 5. 安装步骤（骨架，实机命令待部署期补齐）
 
 - [ ] 5.1 装 Node 26 LTS（宝塔 Node 版本管理器或 nvm-windows，`node -v` = v26.14.0+）
-- [ ] 5.2 DSH 服务化（宝塔 Node 项目 / NSSM）+ pet-suite 装进 web profile；启动命令 = `npx -y @deepseek-ai/dsh@0.2.2-rc.5 web --trusted-host <你的域名> --no-open`，绑 `127.0.0.1:3080`
+- [ ] 5.2 DSH 服务化（宝塔 Node 项目 / NSSM）+ pet-suite 装进 web profile；启动命令 = `npx -y @deepseek-ai/dsh@0.3.0-rc.1 web --trusted-host <你的域名> --no-open`，绑 `127.0.0.1:3080`
 - [ ] 5.3 装机组清单：`dsh plugin --profile web add` pet-suite + 用户插件集；凭据写 `<home>\.credentials.yaml`（refs 段）；`cordis.patch.yml` 填 workspacePath / chatChain / sttChain（参考本机 `profiles/web/cordis.patch.yml`）
 - [ ] 5.4 域名解析到服务器 + Nginx 反代 `127.0.0.1:3080` + 申请合法 SSL 证书（§3.4）
 - [ ] 5.5 防火墙/安全组落地（§2.2：只开 TCP 443，可选 80；**3080 与所有 UDP 不开放**）

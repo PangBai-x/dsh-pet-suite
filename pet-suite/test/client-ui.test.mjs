@@ -957,3 +957,44 @@ test('D168：两个传输状态块各显示「已绑档入口数」', () => {
   assert.match(source, /function officialCard\(official, boundCount = 0\)/, 'officialCard 接收已绑档数')
   assert.match(source, /已绑档入口：\$\{boundCount\} 个/, '官方块显示已绑档数')
 })
+
+test('R24 追加（DSH 0.3.0 兼容）：msedge-tts 不得顶层静态 import（触发加载器崩溃）', () => {
+  // 0.3.0 的 app-boot ResolutionRouter 遇到 msedge-tts 的无扩展名 main
+  // （./dist/index）会在 createRequire.resolve.paths 处抛错，整个 core row 挂载失败。
+  // 顶层改成 import type + 延迟 import() 后实机挂载通过——用护栏锁住不许改回去。
+  const tts = readFileSync(fileURLToPath(new URL('../package/src/tts.ts', import.meta.url)), 'utf8')
+  assert.doesNotMatch(tts, /^import\s*\{[^}]*MsEdgeTTS[^}]*\}\s*from\s*'msedge-tts'/m, '禁止顶层静态 import MsEdgeTTS')
+  assert.match(tts, /msEdgeModulePromise\s*=\s*import\('msedge-tts'\)/, '走缓存的动态 import 延迟加载')
+  assert.match(tts, /const \{ MsEdgeTTS, OUTPUT_FORMAT \} = await loadMsEdge\(\)/, 'edgeSynth 从延迟加载拿符号')
+  // dist 产物同样不能有顶层静态 import（真正加载的是 dist）。
+  const distTts = readFileSync(fileURLToPath(new URL('../package/dist/tts.js', import.meta.url)), 'utf8')
+  assert.doesNotMatch(distTts, /^import\s*\{[^}]*MsEdgeTTS[^}]*\}\s*from\s*'msedge-tts'/m, 'dist 产物也不许顶层静态 import')
+})
+
+test('R24 追加（DSH 0.3.0 兼容）：/pet/v1 必须声明 auth 策略，否则桌宠 Bearer 在路由层被 401', async () => {
+  // 0.3.0 把 webServer.register 的 auth 缺省值定为 required（0.2.2 无此概念），
+  // 宿主的认证 provider 只认浏览器 cookie / 设备凭据 → 桌宠的 Authorization: Bearer
+  // 会在进 handler 之前就被 401（health 也不例外）。护栏锁死：不许改成固定 'required'，
+  // 也不许删掉策略选择器改回不声明（那会退回 0.3.0 上的全线 401）。
+  const apiSource = readFileSync(fileURLToPath(new URL('../package/src/api.ts', import.meta.url)), 'utf8')
+  assert.match(apiSource, /auth:\s*authPolicyFor/, '注册路由时声明 auth 选择器')
+  assert.doesNotMatch(apiSource, /^\s*auth:\s*'required',/m, '不许写死 required（会挡掉桌宠）')
+
+  const { authPolicyFor } = await import('../package/dist/api.js')
+  const policy = (headers, url = '/pet/v1/health') => authPolicyFor({ headers, url })
+  // health 恒匿名：桌宠靠它区分「网络不通」和「认证拒绝」
+  assert.equal(policy({}), 'anonymous', 'health 免鉴权')
+  assert.equal(policy({ authorization: 'Bearer x' }), 'anonymous', '带 Bearer 的 health 仍匿名（token 门在 handler 里）')
+  // 程序化客户端（桌宠 / QQ 协议端）带 Authorization → 交回插件自己的 token 门
+  assert.equal(policy({ authorization: 'Bearer x' }, '/pet/v1/sessions'), 'anonymous', '桌宠 Bearer 走插件 token 门')
+  assert.equal(policy({ Authorization: 'bearer x' }, '/pet/v1/sessions'), 'anonymous', '头名大小写不敏感')
+  // 浏览器（带 DSH 登录 cookie、不带 Authorization）→ 交宿主验 cookie
+  assert.equal(policy({ cookie: 'dsh-auth-abc=1' }, '/pet/v1/admin/overview'), 'required', '浏览器走宿主 cookie 验证')
+  // 两者都没有 → 匿名，由 handler 的 token 门决定（同机 local-open 保持 D14 语义）
+  assert.equal(policy({}, '/pet/v1/sessions'), 'anonymous', '无凭据也不在路由层挡，保持 0.2.2 语义')
+  // URL 两种形态与坏值
+  assert.equal(authPolicyFor({ headers: {}, url: new URL('http://h/pet/v1/health') }), 'anonymous', '接受 URL 实例')
+  assert.equal(policy({}, '/pet/v1/health/'), 'anonymous', '尾斜杠归一')
+  assert.equal(policy({}, '/pet/v1/tts/key.mp3'), 'anonymous')
+  assert.equal(authPolicyFor({ headers: {}, url: '::not a url::' }), 'anonymous', '坏 URL 不抛，回落匿名')
+})

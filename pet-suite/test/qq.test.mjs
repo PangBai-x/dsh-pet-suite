@@ -1097,14 +1097,14 @@ test('D140 顶层 groupMessages 归一化：显式值优先（含 false 关掉�
 test('D166 customEntries 归一化：只收合法入口钥匙、去重、丢弃脏数据', () => {
   assert.deepEqual(normalizeQqConfig({}).customEntries, [], '缺省空数组')
   const cfg = normalizeQqConfig({ customEntries: [
-    'qq-group:123456789', 'qq-official-group:abc123', 'dm:openidX',
-    'qq-group:123456789', // 重复
+    'qq-group:100001', 'qq-official-group:abc123', 'dm:openidX',
+    'qq-group:100001', // 重复
     'pet-ai',             // 非群/私信入口，丢
     '', '  ', 'qq-group:', // 空/畸形，丢
     123, null,
   ] })
   assert.deepEqual(cfg.customEntries, [
-    'qq-group:123456789', 'qq-official-group:abc123', 'dm:openidX',
+    'qq-group:100001', 'qq-official-group:abc123', 'dm:openidX',
   ], '去重、只留合法的三类入口钥匙')
 })
 
@@ -1456,13 +1456,13 @@ test('D163 最近官方群 openid 列表：新者在前、去重置顶、≤10�
 
 test('D165 双填归一：官方群消息走数字群入口，未登记的 openid 仍走官方入口', async (t2) => {
   const cfg = officialCfg()
-  cfg.groupLinks = [{ openid: 'g-linked', groupId: '123456789' }]
+  cfg.groupLinks = [{ openid: 'g-linked', groupId: '100001' }]
   const h = await makeOfficialHarness({ config: cfg })
   t2.after(h.cleanup)
   await h.dispatch('GROUP_AT_MESSAGE_CREATE', {
     id: 'd165-1', author: { id: 'u1' }, content: '<@!BOT_9> hi', group_openid: 'g-linked',
   })
-  assert.equal(h.impl.status().official.lastGroupDiag?.entry, 'qq-group:123456789', '已双填：官方群归一到数字群入口')
+  assert.equal(h.impl.status().official.lastGroupDiag?.entry, 'qq-group:100001', '已双填：官方群归一到数字群入口')
   await h.dispatch('GROUP_AT_MESSAGE_CREATE', {
     id: 'd165-2', author: { id: 'u1' }, content: '<@!BOT_9> hi2', group_openid: 'g-plain',
   })

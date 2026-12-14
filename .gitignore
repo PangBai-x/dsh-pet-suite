@@ -12,6 +12,8 @@ refs/
 **/dist/
 **/__pycache__/
 *.pyc
+# pytest 临时目录（会话用 --basetemp 落在仓库根时；同名再跑会自动清空）
+.pytest_tmp_*/
 
 # 临时工作目录（诊断脚本/试验件，不做长期记录）
 .tmp-*/

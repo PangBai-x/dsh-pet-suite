@@ -33,7 +33,10 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import z from '@deepseek-ai/schemastery'
-import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'
+// R24 追加（DSH 0.3.0 兼容）：msedge-tts 的 main 是无扩展名的 './dist/index'，
+// 顶层静态 import 会让 0.3.0 的 app-boot ResolutionRouter 解析崩溃
+// （createRequire.resolve.paths is not a function），整个 core row 挂载失败。
+// 改延迟动态 import：实测 0.3.0 下 await import('msedge-tts') 正常。
 
 import { getPetCore } from './coreregistry.js'
 import type { HostContext } from './hostservices.js'
@@ -491,7 +494,15 @@ export function escapeTtsXml(value: string): string {
     .replace(/'/g, '&apos;')
 }
 
+/** R24 追加：延迟加载 msedge-tts，避免顶层静态 import 触发 0.3.0 加载器 bug。模块只加载一次。 */
+let msEdgeModulePromise: Promise<typeof import('msedge-tts')> | null = null
+function loadMsEdge(): Promise<typeof import('msedge-tts')> {
+  if (!msEdgeModulePromise) msEdgeModulePromise = import('msedge-tts')
+  return msEdgeModulePromise
+}
+
 const edgeSynth: EdgeSynthLike = async (voice, text, speed, pitch) => {
+  const { MsEdgeTTS, OUTPUT_FORMAT } = await loadMsEdge()
   const client = new MsEdgeTTS({
     connectionTimeoutMs: TTS_TIMEOUT_MS,
     synthesisTimeoutMs: TTS_TIMEOUT_MS,

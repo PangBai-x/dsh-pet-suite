@@ -1,13 +1,13 @@
 # fork-deltas-archive · 改动台账归档卷（完整叙事）
 
 > 一个主题 = 一轮（`### ▌R<n> · 标题`，R 是轮次号，按 `## ▌分区` 归类），条目里按时间顺序放着这个主题的各段改动。**只追加、不回写已落的段**——同一轮里后一段改掉前一段是常态，以最晚的为准；现行口径以设计稿决策表和 DEVELOPMENT §0 为准。
-> 目录在 [fork-deltas.md](fork-deltas.md)，由 `tools/ledger_index.py` 从本文件生成，不要手改。查某个旧编号：在本文件搜 `D<n>（` 或 `D<n> ·`，往上第一个 `### ▌` 就是它所属的轮次。按时间顺序查、或查某个 `whale.N` 改了什么，看下面的「按编号时间线」。
+> 目录在 [fork-deltas.md](fork-deltas.md)，由 `tools/ledger_index.py` 从本文件生成，不要手改。查某个旧编号：在本文件搜 `D<n>（` 或 `D<n> ·`，往上第一个 `### ▌` 就是它所属的轮次。按时间顺序查、或查某个版本（`whale.N` / `v4.4.N`）改了什么，看下面的「按编号时间线」（版本列只认标题里写了版本的段）。
 > 怎么记见 fork-deltas.md「怎么记」。**D 编号已冻结在 D190，不再发放**：D1–D26 是设计稿初版的决策编号，只出现在设计稿决策表里；D27 起的 D 编号是台账各段、决策表各行的历史身份证，代码注释和文档照旧引用。缺号 D161 / D162 = 表情包 / 分条发送，方案已撤回（见 D185）。
 
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 179 段，按日期排。「版本」取自该段标题里的 `v4.4.0-whale.N`；没有的（插件 / 文档侧改动）记 —。
+共 188 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -188,9 +188,18 @@
 | R3 / 12-13 · 全量套件启动器带看门狗——D125 的挂起看门狗管不到的一种情形（测试基建，无版本号变化） | 2026-12-13 | R3 测试与基建 | — |
 | R24 / 12-13 · 所有出声按所属档的 TTS 链——桌宠带档、缓存键跟档跟音色、插件判定后不退本地引擎 | 2026-12-13 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
 | R14 / 12-13 · live 轮询器停机时会析构在跑的线程（给主动唤醒取件器做终审时复现，一并修） | 2026-12-13 | R14 B 站直播 | — |
-| R26 / 12-13 · 主动唤醒——推翻 D7，按对话勾选，她隔一阵在该对话里主动说一句（桌宠 v4.4.0-whale.48） | 2026-12-13 | R26 主动唤醒 | — |
+| R26 / 12-13 · 主动唤醒——推翻 D7，按对话勾选，她隔一阵在该对话里主动说一句（桌宠 v4.4.0-whale.48） | 2026-12-13 | R26 主动唤醒 | whale.48 |
 | R26 / 12-13 · 主动消息跟随渠道输出设置、群普通聊天算有人说话、设置页清单加载修正 | 2026-12-13 | R26 主动唤醒 | — |
+| R8 / 12-14 · 勾选「以管理员权限运行」后多出一个控制台窗口（4.4.51） | 2026-12-14 | R8 窗口行为、提权与运行稳定性 | v4.4.51 |
+| R20 / 12-14 · 截图翻译可添加「百度大模型文本翻译」（4.4.50） | 2026-12-14 | R20 截图翻译 | v4.4.50 |
+| R20 / 12-14 · 修好百度大模型文本翻译（salt 格式 + API Key 鉴权）（4.4.53） | 2026-12-14 | R20 截图翻译 | v4.4.53 |
 | R3 / 12-14 · PR 门禁不再随 push 开跑——发布为私有仓库前的 CI 触发条件收口（测试基建，无版本号变化） | 2026-12-14 | R3 测试与基建 | — |
+| R24 / 12-14 · 插件兼容 DSH 0.3.0-rc.1——msedge-tts 顶层静态 import 触发宿主加载器崩溃 | 2026-12-14 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R24 / 12-14 · 宿主版本正式切到 0.3.0-rc.1（接上条边界里留的待办） | 2026-12-14 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R24 / 12-14 · 兼容复查揪出 0.3.0 的 /pet/v1 全线 401——路由 auth 缺省改成 required，桌宠 Bearer 在 handler 之前就被挡 | 2026-12-14 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R25 / 12-14 · 「检查更新」改查本仓库的 Releases（4.4.52） | 2026-12-14 | R25 部署教程与环境 | v4.4.52 |
+| R23 / 12-14 · 版本号改写成 v4.4.N | 2026-12-14 | R23 全项目排查、方案变更与台账 | — |
+| R23 / 12-14 · 第八次排查——版本号改制与仓库上 GitHub 后的不对照与残留 | 2026-12-14 | R23 全项目排查、方案变更与台账 | — |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -926,6 +935,16 @@ ShellExecuteW "runas" → UAC → 提权实例拿 gate 正常运行（gate trace
 
 **留后续**：中风险家族成员（AppShell `_config_reload_timer`/`_settings_watch_timer`/`QFileSystemWatcher` 无父、festival/todo/divination/chime/sound_winmm/webm_clip 的无主 QTimer——现状「C++ 连接钉住到进程退出」，有 `_LIVE_SHELLS`/`_shutdown_live_for_tests` 每测收口防线）暂不 blanket 治理，留证据驱动：若裸全量仍现漂移崩，按同模式（过继 app / 注册收口）逐个补修。
 
+---
+
+**R8 / 2026-12-14 追加：勾选「以管理员权限运行」后多出一个控制台窗口（4.4.51）**。用户口径：「勾选管理员启动后，启动桌宠是两个窗口」；追问确认：一个是控制台、一个是 python 的窗口，不开管理员模式时只有一个控制台。
+
+- **根因**：用户的桌面启动器 `.cmd` 用控制台解释器启动（`...\.venv\Scripts\python.exe -m pet --slot 0`）。提权重启走 `ShellExecuteW(None, "runas", sys.executable, ...)`，`sys.executable` 就是 `python.exe`——`runas` 会给控制台程序**新开一个控制台窗口**，于是桌宠旁边多出一个黑框；原 `.cmd` 的窗口因为 `pause` 还留着，看起来就是两个。
+- **修法**：新增 `elevation._relaunch_program()`——源码运行且当前是 `python.exe` 时，优先用同目录的 `pythonw.exe`（存在才换），冻结包原样返回；`relaunch_elevated` 改用它。提权后不再有第二个控制台。
+- **顺带补的缺口（安装版）**：`packaging/pet_entry.py` / `pet_entry_no_chat.py` 之前**没有登记提权分流**（D56 只写了 `pet/__main__.py`，而冻结启动不经过它），安装版勾「以管理员权限运行」实际不生效。两个入口现在都在 `import pet.app` 之前调 `maybe_relaunch_elevated()`（与源码入口同序，早于单实例门）。
+- **测试**：`test_elevation.py` +3（优先 pythonw、无 pythonw/冻结 exe 回退原可执行文件、两个冻结入口的提权分流早于 `import pet.app`）；原「源码重启参数」用例的 exe 断言改为 `_relaunch_program()`。提权/打包入口/设置进程隔离 63 passed；ruff 净；全量见下。
+- **验证（全量）**：首跑在 `test_quick_chat` 触发已知的 Windows 原生崩溃（看门狗 60s 收尾，退出码 0xC0000005，非本改动）；重跑 **7143 passed / 15 skipped / 1 failed**（897.89s）——唯一失败是已知偶发 `test_config_write_lock::test_concurrent_processes_distinct_keys_all_survive`，单跑 1 passed；有效基线 7144 passed / 15 skipped（收集 7159）。
+- **给用户的说明**：修完后提权只会剩桌宠窗 + 你自己的 `.cmd` 控制台（那个窗口是启动器，不是桌宠）；不想看到它，把 `.cmd` 最后一行改成 `pythonw -m pet --slot 0` 或去掉 `pause` 即可。
 
 ---
 
@@ -1312,6 +1331,27 @@ Windows 自带两个。② 修复桌宠与托盘右键菜单点击菜单外位�
   - `test_settings_features::test_badges_follow_build_constraints`：`system_tools` 不再拉起外部进程，徽标断言由「必须有『会拉起外部程序』」反转为「一条徽标都不该有」。
 - **验证**：ruff 净；受影响切片 `test_menu_layout` / `test_feature_modules_gating` / `test_desktop_pet_features`（228 passed）、`test_settings_default_marks` / `test_settings_features` / `test_harness_lifecycle` / `test_sprite_menu_parity` / `test_menu_layout` / `test_feature_modules_gating`（222 passed）、`test_settings_copy_lint` / `test_desktop_pet_features` / `test_settings_search_aliases`（115 passed）；全量 pytest 本轮跑两次：**7152 passed / 16 skipped / 零失败**（1042.94s），随后清理三处残留引用（`shared.py` 一句悬空的 `add_harness` 文档引用、`CORE_MENU_ACTION_IDS` 里的 `quark_download`、`test_menu_layout` 的 `registered` 替身集合里的两个退役 id）再复跑 **7151 passed / 16 skipped + 1 条 `test_config_write_lock::test_concurrent_processes_do_not_lose_updates`**——该用例是已知的**多进程文件锁负载敏感偶发**（单跑整文件 20/20 绿，D93 同族用例亦曾如此），与本刀无关（不读菜单与翻译设置）。收集数 7152 与 D94 基线持平：删 3 条 harness 菜单接线用例，补回翻译卡两行同构、harness/夸克退役、`system_tools` 单一入口等用例。取证照旧用独立 `--basetemp`：本环境 pytest 收尾清理 `%TEMP%\pytest-of-*` 会失败并让退出码变 1（摘要行仍在），不代表用例失败。
 
+---
+
+**R20 / 2026-12-14 追加：截图翻译可添加「百度大模型文本翻译」（4.4.50）**。用户口径：「翻译功能里，可以添加百度的大模型文本翻译吗，通用文本翻译额度太少了。」
+
+- **接口（官方文档 `api.fanyi.baidu.com/doc/21` 核对）**：`POST https://fanyi-api.baidu.com/ait/api/aiTextTranslate`，JSON 请求体；鉴权沿用通用版那套 `appid + salt + sign(md5(appid+q+salt+密钥))`（也支持 Bearer API Key，本项目仍用 sign，设置面不用多一个字段）；`model_type=llm`（默认值，显式写出）；`q` 上限 6000、官方建议单次 ≤2000；响应与通用版同形（`trans_result[*].dst`），错误码多 58004（模型参数）/ 59002–59007（指令、长度、QPS、标签）。
+- **落地**：新增供应商类型 `baidu_llm`（「百度大模型文本翻译」），与 `baidu` / `aliyun` 并列在「添加供应商」清单；它是**独立实例**（独立 id、独立钥匙串条目），可重复添加、可和通用版同时挂在链上按顺序互为后备。`config.TRANSLATION_PROVIDERS`（出厂默认两张卡）与新增的 `TRANSLATION_PROVIDER_TYPES`（可添加类型）拆开——老用户升级不会凭空多出一张空卡。
+- **参数**：分块 1800 字符（官方建议 ≤2000、硬上限 6000），块间 1.05s 串行（避免 59004）；错误文案前缀「百度大模型」；缺 AppID/密钥的条目照旧被 `_entry_ready` 跳过。
+- **顺手修文案**：截图翻译空态提示原来写「会退回聊天模型」——D124 已删掉那条兜底，改成「会提示先添加服务」。
+- **测试**：`tests/test_translate_api.py` +6（JSON 体与 `model_type=llm`、错误码映射、1800 分块与间隔、链上优先/失败落到阿里云、缺密钥跳过）；`tests/test_translation_settings.py` +2（大模型实例可添加/独立密钥/保存形状；配置层接受 `baidu_llm` 而出厂默认仍是两张卡），并更新三处下拉清单断言 2→3。翻译/截图切片 **536 passed**；ruff 净；全量见下。
+- **验证（全量）**：`scripts/run_full_suite.py` **7141 passed / 15 skipped**（921.18s，退出码 0，看门狗未触发；基线 7133 + 本轮新增 8 条用例）。
+- **说明（给用户）**：大模型文本翻译是百度翻译开放平台里的**独立服务**，要先在控制台「开通服务」里开通（个人认证后有免费字符额度），额度和通用版互不占用；没开通时调用会返回 58002/54004 一类错误，桌宠按原文报出来。
+
+---
+
+**R20 / 2026-12-14 追加：修好百度大模型文本翻译（salt 格式 + API Key 鉴权）（4.4.53）**。用户反馈「大模型文本翻译失败」并给了官方文档 `https://fanyi-api.baidu.com/product/133`（与先前依据的 `/doc/21` 同接口）。
+
+- **实测取证**：用户配置真机复现 `error_code 53001`，原始 `error_msg` = `parse json body error: aitext.AITextRequest.Salt: readUint64: unexpected character`。逐项验证：① uuid 的 32 位十六进制字符串 → 53001；② 18 位**十进制字符串** → 仍 53001；③ **JSON 数字** → 53001 消失，变成 54001 invalid sign；④ 换成同 AppID 下通用文本翻译那把「密钥」→ 成功（`trans_result: 你好`）。结论：文档写「salt 可为字母或数字的字符串」与服务端实现不符，**它按 uint64 读 JSON 数字**；用户在大模型卡里填的是控制台的 **API Key**（文档推荐），不是 sign 用的密钥。
+- **修法**：`_translate_baidu_llm` 的 `salt` 改为 uint64 范围内的随机数（`secrets.randbelow(10**10)`），JSON 里发**数字**、`baidu_sign` 里用同一串十进制文本；sign 报 `54001` 时用同一份值加 `Authorization: Bearer` **自动重试一次**（两种凭据都能用，用户不必猜填哪个）。新增 `_baidu_error_message()`：错误码映射 + 服务端 `error_msg` 原文一并给用户（红线 7），并补 53001 的可操作说明。
+- **真机复验**：用用户当前配置（大模型卡里那把 API Key）跑 `translate_with_api('hello', target='中文')` → `你好`，不再失败。
+- **测试**：`test_translate_api.py` +2（salt 为 JSON 数字且签名一致、54001 → Bearer 重试；错误码 + 服务端原文），原用例的 salt 断言同步；28 passed；ruff 净；全量见下。
+- **验证（全量）**：`scripts/run_full_suite.py` **7150 passed / 15 skipped / 1 failed**（928.52s）——唯一失败是已知偶发 `test_pet_profiles::test_slot0_migration_under_real_concurrency`，单跑 1 passed；有效基线 7151 passed / 15 skipped（收集 7166）。
 
 ---
 
@@ -2609,6 +2649,31 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 - **代价**：重复的一句话从「0 次请求」变成一次约 46 字节的回环 POST（本机实测 p50 +1.7ms、p99 +12ms；后者是这台机器回环建连的尾延迟，真实宿主同一量级）；插件每次合成多 1–2 次文件查找（各约 22µs）。本地引擎、试听、桌宠设置都没动（红线 8）。
 - **验证**：新增用例——桌宠 40 条（provider 7、音频通道 12、端到端 7、调用点与接线 12、独立设置进程的试听 2）+ 插件 10 条；端到端走真实通道 + 真实合成线程 + 真实 provider，只换网络与播放设备。最终树上做了变异复核：21 处产品代码逐个临时改坏，守卫全部变红、还原后全绿；其中 3 处起初没有守卫（旧单窗 `PetWindow` 的「看看屏幕」回复、播放时通道被占而回队的那一句、插件对预合成答「不出声」后的去重），已补。插件 `tsc` 净、**642/642**；桌宠 ruff 净、全量见 DEVELOPMENT §0（vendor `v4.4.0-whale.49`，PR 报告 `docs/PR-REPORT-TTS-SLOT-CHAIN-2026-12-13.md`）。未真机验证（需重启 DSH Web 与桌宠）。未提交 git。
 
+**R24 / 2026-12-14 追加：插件兼容 DSH 0.3.0-rc.1——msedge-tts 顶层静态 import 触发宿主加载器崩溃**。用户口径「插件升级到兼容 0.3.0-rc.1」。
+
+- **背景**：0.3.0-rc.1 已在 npm `next` 标签（latest 仍是 0.2.2-rc.5），Node 基线抬到 `^24.22.3 || >=26.13.1`，cordis 4.1→4.2 / schemastery 3.19→3.20。通读 0.2.2→0.3.0 全部升级指南，逐条比对插件依赖面：插件只用 `sessionQuery.readSurface`（未用被移除的 `inspectSession`）、systemPrompt 只用 `context()`/`section()` 写入、`ctx.inject` 签名未变、client 包用包根写法（0.3.0 仍保留兼容，改成 `/client` 反而破坏 0.2.2）——这些都不用动。
+- **真机 blocker**：用隔离 profile（Node 26.14.0 + dsh@0.3.0-rc.1）实测，`pet-suite-core failed to import: TypeError: createRequire.resolve.paths is not a function or its return value is not iterable`。二分定位：无依赖插件能加载，**加了 `msedge-tts` 就崩**——它的 `main` 是无扩展名的 `./dist/index`，0.3.0 的 app-boot `ResolutionRouter` 在解析它时调用 `createRequire(parent).resolve.paths(name)` 抛错。
+- **修法**：`tts.ts` 把 `import { MsEdgeTTS, OUTPUT_FORMAT } from 'msedge-tts'` 改成 `import type` + 缓存的动态 `import()`（`loadMsEdge()`），`edgeSynth` 用时才取；`ttsVoicesForRing` 本就是动态 import，不动。动态 import 实测在 0.3.0 下正常，且 0.2.2 同样支持，双版本兼容。
+- **验证**：重编 dist，`tsc` 净、插件全量 **643/643**（+1 源码护栏：禁止顶层静态 import msedge-tts，dist 同样不许）。**0.3.0-rc.1 实机挂载通过**（隔离 profile，无任何 failed to import/warning）；0.2.2-rc.5 未回退实测但动态 import 语法本身兼容。未提交 git。
+- **边界**：启动脚本 `start-whale.sh/.cmd` 仍钉 0.2.2-rc.5（项目实测基线），本次只做到「插件兼容 0.3.0」，**没有切换宿主版本**——要真用 0.3.0 需另行改脚本版本钉 + 确认 Node ≥26.13.1；0.3.0 新增 `/api` browser-trust fence 会拒绝裸 curl（unauthorized），真机走浏览器不受影响。engines.dsh 保持 `>=0.2.0-0`（已覆盖 0.3.0）。
+
+**R24 / 2026-12-14 追加：宿主版本正式切到 0.3.0-rc.1（接上条边界里留的待办）**。用户口径「切」。
+
+- **改动**：`scripts/start-whale.sh` / `start-whale.cmd` 版本钉 `0.2.2-rc.5` → `0.3.0-rc.1`（含跨机命令示例、版本说明注释）；`.sh` 加 Node 基线提示（0.3.0 engines `^24.22.3 || >=26.13.1`，服务器装 Node 26 LTS），`.cmd` 保持 ASCII+CRLF。文档同步「当前宿主版本」表述：DEVELOPMENT.md §3 宿主行 + §4 DSH 安装行、两份部署教程启动命令、AGENTS.md 当前状态（桌面侧 0.2.2-rc.5 标为「不纳入本项目」保留）。**历史实证记录**（「0.2.2-rc.5 源码实测」等带日期/D 编号的台账条目）一律不动。
+- **Node 判定**：真机/服务器 PATH 首位是 workbuddy 注入的 node v22.23.4，v26.13.0 在 `D:\environment\nodejs`；实测 node22 直跑 0.3.0 CLI 能正常 boot（engines 是软声明，npx 不硬拦），但脚本不强行绑 node 路径（保 Linux 通用性 + 用户偏好简洁），只在注释提示 Node 26 LTS 基线。
+- **关键发现（配套升级）**：用真机 profile 结构（link 插件 + 1.3MB patch）实测，0.3.0 **跳过两个不兼容的第三方插件**：`dshmarket@1.86.1`（dsh-settings 要求止于 0.2.2-rc.1）、`@xrn1997/dsh-session-delete@0.14.1`（engines `<0.3.0-0`）。升级到 `dshmarket@1.88.1` + `dsh-session-delete@0.17.0`（均明确兼容 0.3.0）后重测：**三插件全部挂载，无 skipping / 无 failed to import，服务正常监听**。→ 真机切换时必须同步升级这两个插件，否则市场与会话删除功能失效。
+- **验证**：隔离 HOME 复刻真机 web profile（link + patch）跑 0.3.0，先复现 skipping、升级后全绿。`git diff --check` 待提交时核。未提交 git。真机还需：升级真机 profile 两插件 + 重启 DSH Web 才生效。
+
+**R24 / 2026-12-14 追加：兼容复查揪出 0.3.0 的 /pet/v1 全线 401——路由 auth 缺省改成 required，桌宠 Bearer 在 handler 之前就被挡**。用户口径「我用其他 agent 完成了插件兼容 0.3.0-rc.1 的更新，并跑了全量测试。你看下有没有其他问题」「继续吧，更新后的是否还支持 0.2.2」。
+
+- **怎么发现的**：上条只做了「能挂载」的验证（无 failed to import），没验「能调用」。这次在隔离 HOME 里复刻真机 profile（link 插件 + 1.3MB patch，两版各一份），拿同一个 profile 分别在 0.3.0-rc.1（3021）与 0.2.2-rc.5（3022）上起宿主，打同一组请求：**0.3.0 上 `/pet/v1/health` 连免鉴权端点都返回 401，带桌宠同款 `Authorization: Bearer <启动 token>` 也还是 401**；0.2.2 同一 profile 两种请求都是 200。→ 插件「升级后」在 0.3.0 上等于不可用，桌宠会把它当成认证失败。
+- **根因（0.3.0 三处 breaking 叠加）**：① `webServer.register` 的 `auth` 缺省值从「不拦」变成 `required`（`authPolicy()` = `auth ?? "required"`），桌宠的请求在进 handler 之前就被宿主路由层挡下，插件自己的 token 门根本没机会跑；② 宿主两个内置认证 provider（`dsh-host-authentication-token` / `dsh-client-remote-connection`）只认浏览器 cookie / 设备凭据，**不解析 `Authorization: Bearer`**；③ `connection.requestRejection`（0.2.2 的浏览器鉴权面，D14 原文依赖）在 0.3.0 已整个删除。三者合起来 = 程序化客户端无路可走，浏览器也只剩 `/connect?token=` 换 cookie 一条路。
+- **修法（双版本兼容，不牺牲 0.2.2）**：`api.ts` 注册 `/pet/v1` 前缀路由时声明 `auth: authPolicyFor` 选择器（`WebAuthPolicy = 'anonymous' | 'required' | 'deny'`，新增于 `hostservices.ts`）；策略：`/pet/v1/health`（含尾斜杠）恒 `anonymous` → 桌宠能靠它区分「网络不通」和「认证拒绝」；带 `Authorization` 头 → `anonymous`，交回插件自己的 token 门（跨机 token/exchange token 语义原样）；只带 cookie → `required`，交宿主验浏览器会话；其余 → `anonymous`（保持 0.2.2「同机 local-open」语义）。handler 收第三个参数 `peer`（0.3.0 传入准入 Peer，非空 = 宿主已认证），`authorized(..., admitted)` 见到即放行；`connection.requestRejection` 改成可选面，`?.` 自动跳过——0.2.2 上它还在就继续用，只影响性能不影响结论。
+- **0.2.2 为什么不破**：0.2.2 的 `webServer.register` 只把 route 对象存进表、分发时只读 `kind/path/handler`，**从不解引用 `auth` 字段**（源码实测）；第三个参数在 0.2.2 上恒为 `undefined`。多传的字段和参数是纯增量，不改变旧行为。
+- **验证矩阵（真机级，隔离 HOME + 真机 profile 副本，两版各起一次）**：`/pet/v1/health` 无鉴权 → 两版均 200；`/pet/v1/admin/overview` 带 `Bearer <启动 token>`（localToken 为空）→ 两版均 200；另建 `localToken: probe-token-123` 的最小 profile 双版本对照 → **两版四条完全一致**：health 无鉴权 200 / overview 无凭据 401 / overview 正确插件 token 200 / overview 错 token 401（0.3.0 走 3023，0.2.2 走 3024）。浏览器路径在 0.3.0 上补负向对照：`/connect?token=` 换真 cookie → overview 200；**伪造 cookie → 401**（证明是宿主在路由层真验，不是被放行）；无凭据 + localToken 空 → 200（同机语义保持）。插件全量 **644/644**（+1：`authPolicyFor` 八条策略断言 + 源码护栏「注册时必须声明 auth 选择器、不许写死 required」），`tsc` 净。
+- **边界**：本次只改插件（`pet-suite/package/src/{api,hostservices}.ts`），**不动桌宠 vendor**，故 `v4.4.53` 不变。真机仍需重启 DSH Web 让新 dist 生效；前面那条遗留的真机 profile 两插件升级（`dshmarket` 1.86.1→1.88.2、`@xrn1997/dsh-session-delete` 0.14.1→0.17.0）仍未做，本次复查再次复现 skipping 日志。
+- **顺带记录（未修，属别的会话/用户处理）**：vendor README 变更记录顺序是 v4.4.52 → .53 → .51 → .50 → .49（乱序）；`translate.py` / `translate_api.py` / 两个翻译测试里共 9 处引用 R27，但 R27 在归档卷里没有对应条目（悬空引用）；R24 前面几条追加里「未提交 git」的说法在提交后已失真，按台账纪律不回写历史条目。
+
 
 ---
 
@@ -3525,6 +3590,17 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **设计稿 / 快照 / 代码注释**：决策表新增 D177 行并保留 D176 历史行；D14/D18/D26/§12/§17-7/§17-19/手机入口表的 Tailscale 口径改「公网域名 + HTTPS 反代」（STT 跨机与 OneBot 跨机措辞改通用「内网/公网域名」，因那两处是跨机出站场景、nginx 入站反代不适用）；AGENTS 快照、DEVELOPMENT §2 文件树与 §17-7/#19、start-whale.sh 注释、voice.mjs / qq-onebot.ts / pet-probe 注释同步。
 - **验证**：全仓（排除 vendor 文档 / 依赖）现行口径已无 Tailscale 依赖（剩余提及均为「已移除」说明）；两台教程 + nginx 模板 + 代码注释已无 Tailscale 现行口径。未改插件逻辑与 dist，未重启 DSH Web。未提交 git。
 
+---
+
+**R25 / 2026-12-14 追加：「检查更新」改查本仓库的 Releases（4.4.52）**。用户口径：「检查更新换成咱们自己的仓库」；追问确认「检查更新是判断是否有新发布的 Releases 对吧，和仓库提交没有关系」——对：判的是已发布的最新 Release 的版本号（不含草稿和预发布），推送 main 不产生 Release，三个构建流程都是手动触发。
+
+- **改之前**：`updater.REPO` 是上游 `MerZlin/dsh-pet-indesktop`，检查更新 = 查上游发布页。上游一发版，fork 就会被提示「有新版本」，点「下载并安装」装上去等于把 fork 换回上游；此前没出事只是因为 fork 的版本号一直比上游大（改前实测：查到的是上游的 4.4.0，8 个资产）。同一个常量还被三处共用——检查更新、角色包清单 / 素材地址、右键菜单「GitHub 项目页」——只改常量会把后两处一起带偏。
+- **改法**：拆成两个常量。`UPDATE_REPO = 'PangBai-x/dsh-pet-indesktop'` 管检查更新（GitHub API + `update.json` 的 CDN 副本、「打开下载页」、清单缺页面地址时的默认值）；`REPO` 仍是上游，只管角色包清单 / 素材和右键「GitHub 项目页」（作者署名，随 MIT 一并保留）。可信地址校验对两个仓库的 github.com 路径都放行，别的仓库照旧拦。
+- **拿不到时分清原因（红线 7）**：`_fetch_json` 对 404 返回 `_NOT_FOUND`，与「没连上」的 None 区分；三个 CDN 地址**全部**明确回 404 → 抛 `UpdateSourceUnavailable`「拿不到发布信息：更新仓库是私有的，或还没有发布过版本。」（CDN 对匿名请求的 404 不受 GitHub API 限流影响，是「不可公开读取」的确凿证据）。设置页照实显示这句，不再笼统说「请检查网络」；API 拿不到但 CDN 上有清单时照常返回清单。更新检查只在用户点「检查更新」时才跑（右键菜单 / 设置页），不是启动自动查——换仓库不会让桌宠每次启动弹提示。
+- **现状（用户须知）**：本仓库是私有的，GitHub 对匿名请求一律 404，所以现在点「检查更新」提示的就是上面那句。仓库公开、并发布带安装包（清单里要有 size / sha256）的 Release 之后才正常工作；自动安装还要求是冻结的 Windows 安装版（既有条件）。
+- **测试先行**：`tests/test_updater.py` +4——更新源指向本仓库而上游常量只管角色包；github.com 上只放行两个仓库；API 回 404 或被限流 + CDN 全 404 → 报「私有」；API 404 但 CDN 有清单 → 返回清单并补自己的页面地址。`tests/test_update_feature.py` +1——设置页照实显示原因、「打开下载页」去本仓库。改产品代码前5 条全红，改后绿。
+- **有意不动**：`update.json` 还是上游的内容（4.4.0 + 上游资产地址）。它是 CDN 兜底清单，应由发布流程在发版时改写；现在仓库私有时 CDN 读不到它，公开后即使读到也只是「不算更新」（4.4.0 比 fork 低，不会误装上游）。**发布流程未建，记作后续项。** README 顶部徽章、「关于」页的作者署名照旧指上游。
+- **验证**：ruff 净；受影响切片（updater / 更新页 / 角色包页与下载 / 设置页侧栏 / 关于页 / 右键与托盘菜单 / CI 工作流 / 品牌词扫描）199 passed；实机联网只读——查询地址 = `https://api.github.com/repos/PangBai-x/dsh-pet-indesktop/releases/latest`，真实结果 `UpdateSourceUnavailable`，设置页状态栏「拿不到发布信息：更新仓库是私有的，或还没有发布过版本。」，「打开下载页」→ `https://github.com/PangBai-x/dsh-pet-indesktop`；角色包清单与右键项目页仍指上游。全量 `scripts/run_full_suite.py` **7149 passed / 15 skipped**（799.52s，收集 7164）。版本 4.4.51 → 4.4.52。未提交 git。
 
 ---
 
@@ -3695,3 +3771,30 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **没选「每一行都带标题」**：162 个首段的名字本来就唯一；全带会让归档卷开头的时间线从 11 KB 涨到 22 KB，其中还有 60 字上下的长标题。要知道某个首段的标题，照旧在归档卷里搜 `D<n>（`。
 - **标题怎么取**：都是标题行里的原文，可以照着在归档卷里搜。旧补记的标题行写法不统一，按三种形状取：「编号（备注）：标题」取冒号后，「编号（备注）——标题」取破折号后，只有一句引导语的取括号前。这些段已封存、不会再增加，取法不会再遇到新写法；追加的标题按「追加：标题」的固定写法取。
 - **验证**：`ledger_index.py --check` 通过；时间线 173 行 173 个名字（含本条）；162 个首段的名字与上一笔提交逐字相同；归档卷除时间线和本条外一字未动；写坏标题行、续写补记、标题重名等八种情况逐个试过，都被拦下。纯文档与脚本，不涉 pytest。未提交 git。
+
+---
+
+**R23 / 2026-12-14 追加：版本号改写成 v4.4.N**。用户口径：「桌宠的版本号不要whale.49了，直接写成v4.4.49。这个版本号是多少进制的是不是每满100进一」。
+
+- **结果**：`pet/__init__.py` 的 `__version__` 由 `4.4.0-whale.49` 改为 `4.4.49`，功能不变；往后每合并一笔功能改动第三段 +1（4.4.50、4.4.51…）。规则文字同步：工作区 `AGENTS.md`（改动纪律 + 当前版本）、`UPSTREAM.md`、`DEVELOPMENT.md`（纪律 + 当前版本）、本目录「怎么记」第 5 条；vendor `README.md` 说明块加一条，写明对照关系。
+- **答问——不是进制，也不进位**：版本号不是某一种进制里的一个数，是三段各自独立的十进制整数（主版本.次版本.修订号）。本项目前两段跟上游（4.4），第三段是 fork 序号。三段之间不进位：4.4.99 之后是 4.4.100；更新检查（`updater.version_parts`）按段比数值，100 就排在 99 后面，所以没有「满 100 进一」这回事，也不需要有。
+- **为什么改**：旧写法把序号挂在后缀里。`version_parts` 按「.」切段、每段只取前导数字，`4.4.0-whale.49` 读出来是 [4, 4, 0, 49]——对外比较时第三段一直是 0，做了 49 版，版本号看上去一直停在 4.4.0；`character_packs_page._version_tuple` 是靠 `int()` 失败补 0 才没炸。序号进第三段后两处都读成 [4, 4, 49]。
+- **连带效果（如实记）**：检查更新比的是上游发布页的最新 tag。旧写法下上游一出 4.4.1 就会被判成「有新版本」；现在上游 4.4.x（x < 49）不再触发。上游出 4.5.0 及以上仍会提示——既有行为，没动。
+- **兼容**：装着旧写法的构建不会卡住不更新——`version_parts('4.4.49')` > `version_parts('4.4.0-whale.49')`。安装包的 `AppVersion` 由 CI 从 `__version__` 注入（`build-windows.yml` → `.iss`），新写法可直接用；插件只把 `x-pet-client-version` 当字符串记，不解析。
+- **测试先行**：`tests/test_updater.py` 新增 `test_app_version_is_three_plain_decimal_segments`——当前版本必须是三段纯数字、当前版本比旧写法新而反过来不成立、上游 v4.4.0 不算更新、4.4.100 > 4.4.99。改产品代码前先跑，红在格式断言（`4.4.0-whale.49` 不是三段纯数字）；改后绿。
+- **同步的注释**：`modern_settings_dialog.py` 侧栏版本脚注那段还写着「fork 版本号（v4.4.0-whale.N）比 upstream 长」——`Ignored` 宽度策略这个保险保留，注释改成如实（版本串现在短了，留着是不让它以后再撑宽侧栏）；`tests/test_update_feature.py` 里「fork 版本号带 -whale.N 后缀」的注释同理改掉。
+- **有意不动的旧字面量**：`README.md` 各条历史说明与代码注释里的 `whale.8` / `whale.10` 是当时的写法与出处，不改写历史（README 新条目里给了对照：`whale.N` = `4.4.N`）；`scripts/bench_proactive_inbox.py` 和插件测试 `proactive-api.test.mjs` 里的 `4.4.0-whale.48` 只是请求头样例（发什么、断言什么），不读真实版本；`tools/ledger_index.py` 只从已封存的 170 段旧标题里认 `whale.N` 这种写法，照旧有效；`HANDOFF.md` 与 `DEVELOPMENT.md` 仓库结构图里对远端 main 的描述是历史快照。
+- **验证**：ruff 全仓净；受影响切片（updater / 更新设置页 / 设置页侧栏 / CI 工作流 / 角色包页 / README 回归 / 品牌词扫描）161 passed / 1 skipped；实机 offscreen 读数——设置页脚注「版本 v4.4.49」、更新页「当前版本  v4.4.49」、客户端版本头 `4.4.49`；全量 `scripts/run_full_suite.py` **7133 passed / 15 skipped**（808.17s，收集 7148）；`ledger_index.py --check` 通过。按 vendor AGENTS 的豁免条款（版本号类改动不改变运行行为）不另出 PR 报告，逐文件描述见上。未提交 git。
+
+---
+
+**R23 / 2026-12-14 追加：第八次排查——版本号改制与仓库上 GitHub 后的不对照与残留**。用户口径「整体检查项目看有没有不对照和残留」。范围：两个仓库的已跟踪文件（桌宠侧不含上游编年文档）。
+
+- **对得上的（不用动）**：死链 0（92 个相对链接，含大小写核对——Windows 不分大小写、GitHub 分）；CI 触发条件与说法一致（三条构建 = 手动 + `v*` 标签，PR 门禁 = PR + 手动，推 main 不触发）；两个仓库本地 main 与本地记录的 origin/main 一致，桌宠领先上游 28 笔；远端实际状态没能核实——这个 shell 连不上 GitHub（`git ls-remote` 超时），本地 20 个上游标签「没推」是按纪律推断的；凭据扫描 1057 个文本文件，没有真实密钥、没有私有域名（命中的长十六进制串都是提交号与文件校验值）；插件单测 642/642，桌宠更新 / CI / 更新页切片 83 passed，插件 dist 不比源码旧；设计稿 D7 已标「被 R26 取代」、R24 追加已写进 D179 行；AGENTS 与 DEVELOPMENT §0 的版本 / 基线 / 下一步互相一致；§9 实证表仍是 71 条。
+- **已修（纯文档，不涉 pytest）**：① `.gitignore` 加 `.pytest_tmp_*/`——根目录有 11 个会话自定 `--basetemp` 留下的临时目录（约 2.7 MB、2400 多个文件，最大的一个 2323 个）没被忽略，一次 `git add -A` 就会推上 GitHub；② 生成器的「版本」列认追加标题里的版本号（`whale.N` / `v4.4.N`）——此前只认已封存的旧标题，12-13 起的 11 笔追加全是 `—`，归档卷开头「查某个版本改了什么」的承诺对新版本不成立；归档卷开头与时间线说明同步，目录「怎么记」加一句「改了版本号就写进标题」；③ DEVELOPMENT 四处过期数字 / 指针：设计稿体量 ≈110KB → ≈316KB、「决策记录见 §2（D1–D11）」、pet-suite 单测 577 → 642、工作区地图缺 `scripts/`；④ 两份快照的「下一步」从「重启到 whale.49」改成「当前构建（4.4.49 及以上）」——旧写法，且已是 4.4.53；⑤ 目录「已被改掉的编号」补 D7→R26；⑥ 设计稿 D54 行的「失败退本地」加一句指向 D179 行末的 R24 追加。
+- **没修，要另一个会话或用户处理**（都在它未提交的在途改动里，我没有动）：① **归错轮次**——12-14 记在 R23 下的 5 笔里有 4 笔是别的主题：「截图翻译可添加百度大模型文本翻译」「修好百度大模型文本翻译」应在 R20 截图翻译，「勾选以管理员权限运行后多出控制台窗口」应在 R8 窗口行为、提权与运行稳定性，「检查更新改查本仓库的 Releases」应在 R25 部署教程与环境；② **R27 悬空**——桌宠 `translate.py` / `translate_api.py` / 两份测试的注释里有 10 处 `R27`，台账没有这一轮（下一轮才是 R27）；挪到 R20 后注释应改成 `R20 追加`，不要真去开 R27，vendor README 里 4 条新日志的「R23 追加」同理；③ vendor README 更新日志是新的在上，`v4.4.53` 那条却插在 `.52` 与 `.51` 之间；④ 台账最后一笔「修好百度大模型文本翻译」没写版本号（4.4.52 → 4.4.53）和提交状态；⑤ DEVELOPMENT §2「main = v4.4.0-whale.49 + 28 笔、最新 b53ae9fc」说的是已提交状态，在途的 17 个桌宠文件落库后要跟着改。
+- **留作建议**：`HANDOFF.md` 两行旧话（往 fork-deltas.md 里逐条记、版本号 `v4.4.0-whale.N`；它本身标了是历史快照）；设计稿 D160 行里有一个真实群号（**已脱敏，见下一条**）；桌宠仓库 `upstream` 的 push 地址还在，可以改成禁推；两处测试夹具的请求头样例仍是旧写法 `4.4.0-whale.48`（只是样例，不读真实版本）；11 个 `.pytest_tmp_*` 目录没删（是另一个会话的，同名再跑会自动清空）。
+- **本段列的处理项已收口（同日晚些时候）**：① 归错轮次的 4 笔已搬到实际主题——「截图翻译可添加百度大模型文本翻译」（4.4.50）、「修好百度大模型文本翻译」（4.4.53）→ R20 截图翻译；「勾选以管理员权限运行后多出一个控制台窗口」（4.4.51）→ R8 窗口行为、提权与运行稳定性；「检查更新改查本仓库的 Releases」（4.4.52）→ R25 部署教程与环境。只挪块，正文一字未改，标题补了版本号；② 悬空的 `R27` 已清——桌宠 `translate.py` 1 处、`translate_api.py` 4 处、两份测试各 2 处，共 9 处改 `R20 追加`（没开 R27）；vendor README 那 4 条日志的「R23 追加」同步改成 R20 / R8 / R25；③ vendor README 更新日志按版本降序重排：`.53` 提到最上，现为 .53 → .52 → .51 → .50 → .49；④ 上一笔「修好百度大模型文本翻译」标题已补「（4.4.53）」；⑤ DEVELOPMENT §2 的 main 指针改为「v4.4.0-whale.49 + 在途未提交改动」——桌宠那 17 个文件仍未提交，等落库后再写实际提交号（本条不动已提交状态的描述）。
+- **第九次补齐（同日晚些时候）**：本段 ③ 写的「pet-suite 单测 577 → 642」是当时实测；另一个会话随后又加了 2 条（`client-ui` 分页用例），当前实测 **644/644**；DEVELOPMENT 工作区地图已同步为 644。`ledger_index.py --check` 通过（26 轮、188 段）。
+- **敏感内容脱敏（同日）**：用户口径「把敏感的内容删掉」。全量扫描两个仓库的文本文件（排除 `.git` / `.venv` / `node_modules` / `dist`），真实标识只有两类，已全部换成占位值：① **一个真实 QQ 群号** → 文档里改为 `123456789`（与设计稿原有示例号一致）、测试夹具里改为 `100001`，共 10 处（设计稿 D160 行 2 处、归档卷 D160 段 3 处、`qq.test.mjs` 5 处）——断言与语义不变，644/644 复跑通过；② **本机用户名** → `<用户名>`，共 8 处（归档卷 6 处：两段 `Users\<用户名>` 路径、Documents 下的工作区路径、`pytest-of-<用户名>` 两处；DEVELOPMENT §9 #44 的会话目录编码名与 profile 路径 2 处）。**保留不动的**：平台错误码（`40054005` 等）、`intents 33554432`、示例 admin 号 `123456789` / `987654321`、`openid:E8CF3D98D13C`（JSDoc / 测试里演示截断的示意值）、官方 API 域名（`api.xiaomimimo.com` 等）、`F:\code\鲸鱼娘`（项目名，非隐私）、npm registry 地址。所有者仓库名（`PangBai-x`）是公开仓库地址的一部分，不动。**同时清理了 git 历史**（用户裁定「现在清」）：含这两个值的 8 个提交（`8ae6b83` 2026-11-24 最早，`c911204` 最近）已用 `git filter-repo --replace-text` 改写，替换规则与上面一致（群号 → `123456789`、用户名 → `<用户名>`）；改写后强推 `main`（只推 main、不推标签），所有 commit hash 已变。桌宠仓库没有这两个值，未动。**代价**：本机其他 clone（如 GitHub Desktop 缓存的那份）需重新 clone 或 `git fetch --force && git reset --hard origin/main`。
+- **验证**：`ledger_index.py --check` 通过（26 轮、188 段）；与改前备份逐行比，只动了上面列的行；`git diff --check` 净。未提交 git。

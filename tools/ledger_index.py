@@ -13,6 +13,7 @@
 
 时间线里一段的名字：首段只用编号（`D89`）；同编号第 2 段起是「D89 补记 · 标题」，追加是「R23 / 12-12 · 标题」。
 名字在全表里唯一——补记 / 追加取不到标题、或者重名，都报错。
+时间线的「版本」列：旧标题里的 whale.N，或追加标题里写了的版本号（whale.N / v4.4.N）；没写记 —。
 
 用法：
     py -3.11 tools/ledger_index.py          # 重新生成目录与时间线
@@ -35,6 +36,7 @@ ENTRY = re.compile(r'^(?:### D(\d+) · |## D(\d+)（|\*\*D(\d+)(?![0-9]))')
 BOLD = re.compile(r'^\*\*(.*?)\*\*')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 VERSION = re.compile(r'whale\.(\d+)')
+VERSION_IN_TITLE = re.compile(r'v?4\.4\.0-whale\.(\d+)|v?4\.4\.(\d+)')  # 追加标题里的版本号：旧写法 whale.N，2026-12-14 起 v4.4.N
 FROZEN = 190  # D 编号冻结在这里：之后的新改动一律写成「R<n> / 日期 追加」，不再领 D 编号
 SEALED = 170  # 带 D 编号的段就这 170 段：往旧编号下续写「补记」也不行，新改动只能是追加
 
@@ -98,7 +100,10 @@ def parse(lines):
             if topic is None:
                 raise ValueError('第 %d 行：一段改动不在任何轮次条目里' % n)
             if append:
-                label, date, ver, title = 'R%s' % m.group(1), m.group(2), None, m.group(3).strip()
+                title = m.group(3).strip()
+                v = VERSION_IN_TITLE.findall(title)  # 标题里写了版本号才有；写了几个取最后一个
+                ver = ('whale.%s' % v[-1][0] if v[-1][0] else 'v4.4.%s' % v[-1][1]) if v else None
+                label, date = 'R%s' % m.group(1), m.group(2)
                 if topic[0] != int(m.group(1)):
                     raise ValueError('第 %d 行：追加写的 R%s 必须等于它所在轮次的编号 R%d' % (n, m.group(1), topic[0]))
             else:
@@ -107,7 +112,7 @@ def parse(lines):
                     raise ValueError('第 %d 行：D 编号已冻结在 D%d，不要再领 D%d——新改动写进所属轮次，'
                                      '标题用 **R<n> / <日期> 追加：标题**' % (n, FROZEN, num))
                 d, v = DATE.search(line), VERSION.search(line)
-                label, date, ver, title = 'D%d' % num, (d.group(0) if d else None), (v.group(1) if v else None), legacy_title(line)
+                label, date, ver, title = 'D%d' % num, (d.group(0) if d else None), ('whale.%s' % v.group(1) if v else None), legacy_title(line)
             k = seen[label] = seen.get(label, 0) + 1
             if owner.setdefault(label, topic[0]) != topic[0]:
                 raise ValueError('第 %d 行：%s 同时出现在 R%d 和 R%d 里' % (n, label, owner[label], topic[0]))
@@ -181,13 +186,14 @@ def timeline(areas):
                 rows.append((date or '9999', i, seg_name(seg).replace('|', '\\|'), key, title, seg[2]))
     rows.sort(key=lambda r: (r[0], r[1]))
     out = ['## 按编号时间线', '',
-           '共 %d 段，按日期排。「版本」取自该段标题里的 `v4.4.0-whale.N`；没有的（插件 / 文档侧改动）记 —。' % len(rows),
+           '共 %d 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；'
+           '标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。' % len(rows),
            '「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题'
            '（标题行里的原文，可以照着搜），名字全表唯一。',
            '', '| 编号 | 日期 | 所属轮次 | 版本 |', '|---|---|---|---|']
     for date, _i, name, key, title, ver in rows:
         out.append('| %s | %s | R%d %s | %s |' % (
-            name, '—' if date == '9999' else date, key, title.replace('|', '\\|'), 'whale.%s' % ver if ver else '—'))
+            name, '—' if date == '9999' else date, key, title.replace('|', '\\|'), ver or '—'))
     return out
 
 

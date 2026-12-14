@@ -156,18 +156,37 @@ export interface ToolsServiceLike {
 
 // ── 会话/事件与 webServer（M0 已实证 webServer.register） ───────────────────
 
+/** 路由准入策略（0.3.0 `WebAuthenticationRule` 的最小可用面）。
+ *  `anonymous` = 本插件自己验（/pet/v1 的 token 门）；`required` = 交给宿主验
+ *  （浏览器 cookie）；`deny` = 直接 403。 */
+export type WebAuthPolicy = 'anonymous' | 'required' | 'deny'
+
 export interface WebServerLike {
   register(route: {
     kind: 'exact' | 'prefix'
     path: string
-    handler: (req: import('node:http').IncomingMessage, res: import('node:http').ServerResponse) => void | Promise<void>
+    handler: (
+      req: import('node:http').IncomingMessage,
+      res: import('node:http').ServerResponse,
+      /** R24 追加：0.3.0 传入的准入 Peer——非空 = 宿主已认证（浏览器 cookie）。
+       *  0.2.2 不传第三个参数，恒为 undefined。 */
+      peer?: unknown,
+    ) => void | Promise<void>
+    /** R24 追加：0.3.0 的 `auth` 声明（缺省 `required`）。0.2.2 无此概念，
+     *  多传一个字段它只是存进 route 对象，不影响分发。 */
+    auth?: WebAuthPolicy | ((request: { readonly headers: unknown; readonly url: unknown }) => WebAuthPolicy)
   }): () => void
   getOrigin(): string
 }
 
 /** connection 服务（M3.4 浏览器鉴权）：`requestRejection` 返回 401/403 = 拒绝，
  *  undefined = 浏览器会话已认证（dsh-host-open-in-app 同款用法，Host/Origin 栅栏
- *  + 登录 cookie 一处收口）。 */
+ *  + 登录 cookie 一处收口）。
+ *
+ *  **R24 追加：0.3.0 已删除 `requestRejection`**（改为 `connection.authentication`
+ *  provider 制 + `webserver/authorize` 事件）。这里保留成可选历史面只为 0.2.2
+ *  继续可用；0.3.0 的浏览器路径改由路由 `auth` 选择器 + handler 的准入 Peer
+ *  判定（见 api.ts `authorized`）。 */
 export interface ConnectionLike {
   requestRejection?(request: { readonly headers: import('node:http').IncomingHttpHeaders }): 401 | 403 | undefined
 }
