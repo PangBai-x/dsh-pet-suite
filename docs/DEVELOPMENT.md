@@ -53,8 +53,8 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
 │  └ cards/小鲸鱼proplus+.md ← 现成角色卡（按卡库五字段分块，可直接复制粘贴；不是设计文档）
 ├ vendor/dsh-pet-indesktop/ ← 桌宠源码（fork 自上游 v4.4.0，分叉自养；我们自己的仓库 = 私有的 `PangBai-x/dsh-pet-indesktop`；
-│                            main = v4.4.0-whale.49 + 28 笔 fork 提交，ahead upstream 28；最新 `b53ae9fc` = PR 门禁改成 push 不触发；
-│                            另有在途未提交改动（12-14 的翻译/更新/提权一批，17 个文件），落库后把提交号写到这里）
+│                            main = v4.4.53 + 33 笔 fork 提交，ahead upstream 33；12-14 那批已落库（5 笔）：
+│                            `d973b797` 翻译 4.4.50/.53 → `c499eae7` 提权 4.4.51 → `e41af944` 检查更新 4.4.52 → `2192b7c1` 版本号 .53 + README → `924e491` .gitignore）
 │                            remote：origin = 我们的私有仓库（只推 main、不推标签），upstream = 上游（只 fetch）；改桌宠必须遵守其 AGENTS.md
 ├ mimo-pkg/                ← dsh-mimo-tts 源码：最小 DSH 插件完整形态（host 半 + client 半
 │                            + cordis.patch.yml + locale），web-tts row 的起骨架参考
