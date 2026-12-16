@@ -9,14 +9,14 @@
 #   pet/agent_link/dsh_state.py），双方零配置互通。3080 = 上游 dsh web 原生默认，
 #   让位给 DSH 桌面端/其他服务——那里有监听不会被当成我们的实例复用。
 # 默认只绑 loopback。跨机/局域网部署（固定脚本外的显式命令，见部署教程 §5.2）：
-#   DSH_HOME=... npx -y @deepseek-ai/dsh@0.3.0-rc.1 web \
+#   DSH_HOME=... npx -y @deepseek-ai/dsh@0.3.0-rc.2 web \
 #     --host <本机内网IP> --trusted-host <本机内网IP> --port 3001 --no-open
 #   （--host 只收具体网卡地址，0.0.0.0 会被拒绝；本项目跨机走公网域名 + Nginx 反代（D177），不做 Tailscale）
 # systemd 注意：服务账号可能没有 HOME，必须在 unit 里显式
 #   Environment=DSH_HOME=/path/to/.dsh-whale（否则回退路径可能落在 / 下无权限）。
-# 版本钉 0.3.0-rc.1（2026-12-14 由 0.2.2-rc.5 切换，pet-suite 已兼容，见归档卷 R24 追加）；
+# 版本钉 0.3.0-rc.2（2026-12-16 由 0.3.0-rc.1 切换，pet-suite 已兼容，见归档卷 R24 追加）；
 #   Node 基线 >= 26.13.1（0.3.0 的 engines：^24.22.3 || >=26.13.1）——服务器请装 Node 26 LTS。
 #   升级 DSH 时同步 DEVELOPMENT.md §3 与本行。
 # ============================================================
 export DSH_HOME="${DSH_HOME:-$HOME/.dsh-whale}"
-exec npx -y @deepseek-ai/dsh@0.3.0-rc.1 web --host 127.0.0.1 --port 3001 --no-open
+exec npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --host 127.0.0.1 --port 3001 --no-open

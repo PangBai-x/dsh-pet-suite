@@ -9,6 +9,18 @@
 必备配置 / 聊天配置〔聊天模型·STT·TTS·记忆蒸馏·主动唤醒·卡库·档与入口〕/ 聊天软件 / 直播 / 桌宠连接；
 D79 的六页签与「可选组件」看板已随 D130 退役）——插件页的行**不再有「配置」入口**，`plugins.row.config`
 槽位全部退役。
+
+## 安装与更新
+
+- **npm（推荐）**：在 DSH 插件管理里输入 `dsh-pet-suite`，或命令行
+  `dsh plugin --profile web add dsh-pet-suite`；装完重启 DSH Web。发新版本后由插件管理检查更新。
+- **GitHub Releases**：每个 `v<version>` tag 会生成 Release，资产含 `dsh-pet-suite-<version>.tgz` 与 `.sha256`；
+  可下载后用 `dsh plugin --profile web add <tgz 绝对路径或 URL>` 离线安装（tarball 安装不参与自动版本检查）。
+- **本地源码**：profile 里 `"dsh-pet-suite": "link:<仓库>/pet-suite/package"`，改完 `npm run build` 后重启 DSH。
+- **发版**：先对齐 `package.json` 的 `version`，`npm run release -- --dry-run` 预演，`npm run release` 发布到 npm；
+  推 `v<version>` tag 触发 `.github/workflows/release-plugin.yml` 打 tarball 并挂到 GitHub Release。
+  `prepack` 会自动执行 `build`（tsc）和全量测试。
+
 **D130/D131/D132 补充**：顶栏按「必备配置 / 聊天配置 / 聊天软件 / 直播 / 桌宠连接」分域——聊天软件下的 QQ 再分通用配置 / OneBot / 官方 Bot 三页，直播下为 BiliBili；「可选组件」看板已删（组件启停仍在 Plugins 页）。聊天配置里「卡库」独立成页签，不再和档挤在一起。四条链的供应商都能起名；档卡模型绑定只选供应商（模型 id 从对应链带出）；TTS 可在档里加多个供应商、按行顺序尝试，每行音色下拉与语音合成页同源（可隐藏/添加的目录同步）。未绑档走语音合成链，每家用自己的音色，失败按链顺序试；Edge TTS 不再参与供应商排序，只留一个兜底开关（最低优先级），Edge 失败或未开则只输出文本；直播三窗显示名为 b站-礼物 / b站-主人 / b站-弹幕；QQ 私聊入口改叫「QQ 主人」，多个管理员 QQ 号 / 多个主人 openid 都算同一个主人、私聊共用同一入口。
 **D143/D174 补充**：主人称呼在档卡里按档设置（留空 = 不注入，由角色卡决定），可填多个别名、用逗号 / 顿号分隔（每个 ≤32 字、最多 6 个）；只进 persona 的【称呼】段作为口吻偏好，不改 D116 身份/信任/记忆归属。桌宠 / QQ 主人 / 直播主人窗与 QQ 群会话注入；`dm:*`（别人的私聊）、直播礼物窗与观众弹幕窗不注入，避免把别人叫成主人。\n**§9.4 通道旋钮已接线（D62，D129 归位）**：channelDefaults（search/reasoning 按通道）经 agentbind
 落 live agent——search off = 工具表摘除 + 显式 deny / auto = 可见 / always = persona 区

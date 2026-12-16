@@ -63,6 +63,8 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 ├ pet-suite/               ← M1 core row dsh-pet-suite（package/=插件本体：src/*.ts + dist/，
 │                            client/voice.mjs=浏览器半（语音按钮 + STT 行配置页），
 │                            test/=644 条纯函数单测（2026-12-14 实测）；cordis.patch.yml=出厂 insert 层；
+│                            package/ 可发布 npm（prepack=build+test，scripts/publish.mjs；tag v* 触发
+│                            .github/workflows/release-plugin.yml 打 tgz + sha256 挂 GitHub Release）；
 │                            数据面 = $DSH_HOME/pet-suite/pet-data.json + memory/）
 ├ scripts/                  ← start-whale.cmd / .sh（宿主启动）+ https/（nginx-whale.conf 模板 + README）+ make-voice-sample.mjs（QQ 语音样本，D61）
 ├ tools/                   ← list_docs.js（在 DSH 安装 docs 内搜关键词）+ duet-stt-probe.mjs + ledger_index.py（台账目录生成 / `--check` 校验）
@@ -91,7 +93,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | Node.js | v26.13.0 | `D:\environment\nodejs` | 插件开发 |
 | npm / pnpm | 11.20.0 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
 | **DSH Host（桌面侧）** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，个人使用（2026-11-24 起**不纳入本项目**，D41） | 仅桌面版个人数据 |
-| 鲸鱼娘宿主 | **0.3.0-rc.1**（start-whale 脚本钉死；2026-12-14 由 0.2.2-rc.5 切换，pet-suite 已兼容，见归档卷 R24 追加） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
+| 鲸鱼娘宿主 | **0.3.0-rc.2**（start-whale 脚本钉死；2026-12-16 由 0.3.0-rc.1 切换，pet-suite 已兼容，见归档卷 R24 追加） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
 | 桌宠安装 | E:\Program Files\dsh-pet-standalone-webm-chat | PyInstaller onedir | M2 联调 |
 | **桌宠素材** | `%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`（1.5 GB，`2.0.0-base-640x360` + `frameseq`） | ✓ 完整 | M2 渲染 |
 | winget | 可用 | PATH | 补装 Python/ffmpeg |
@@ -129,7 +131,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | 鲸鱼娘启动脚本 | `scripts/start-whale.cmd`（Windows）/ `scripts/start-whale.sh`（Linux）——DSH_HOME 写死 `.dsh-whale`，端口 3001（D78） |
 | 桌面侧 profile（个人，历史） | `%USERPROFILE%\.dsh\profiles\desktop\`（D41 起不纳入本项目；桌面侧 `pet-probe` 亦在此 home） |
 | bridge 源码（两处同物） | `vendor/dsh-pet-indesktop/integrations/dsh-pet-bridge/index.js` ≈ `E:\...\_internal\integrations\dsh-pet-bridge\index.js` |
-| DSH 安装 | 桌面侧（个人、不纳入本项目）`D:\Program Files\DeepSeekHarness\`（Electron 0.2.2-rc.5；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜）；本项目 CLI 侧走 `npx -y @deepseek-ai/dsh@0.3.0-rc.1`（npx 缓存 `%LOCALAPPDATA%\npm-cache\_npx`） |
+| DSH 安装 | 桌面侧（个人、不纳入本项目）`D:\Program Files\DeepSeekHarness\`（Electron 0.2.2-rc.5；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜）；本项目 CLI 侧走 `npx -y @deepseek-ai/dsh@0.3.0-rc.2`（npx 缓存 `%LOCALAPPDATA%\npm-cache\_npx`） |
 
 ---
 

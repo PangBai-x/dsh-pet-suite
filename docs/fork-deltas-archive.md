@@ -7,7 +7,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 191 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 193 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -202,6 +202,8 @@
 | R23 / 12-14 · 第八次排查——版本号改制与仓库上 GitHub 后的不对照与残留 | 2026-12-14 | R23 全项目排查、方案变更与台账 | — |
 | R23 / 12-15 · 插件 README 单测基线同步 577→644 | 2026-12-15 | R23 全项目排查、方案变更与台账 | — |
 | R23 / 12-15 · 素材包合并成一个整包，下载页显示压缩包名（4.4.54） | 2026-12-15 | R23 全项目排查、方案变更与台账 | v4.4.54 |
+| R24 / 12-16 · 宿主升级 DSH 0.3.0-rc.2（插件兼容复查，同时保留 rc.1 / 0.2.2-rc.5） | 2026-12-16 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R25 / 12-16 · 插件改成可发布 npm 包 + GitHub Release 流水线（对照 PC2005-cloud/dsh-pet） | 2026-12-16 | R25 部署教程与环境 | — |
 | R23 / 12-16 · 素材包可随意改名（含中文），空清单不再说成网络故障（4.4.55） | 2026-12-16 | R23 全项目排查、方案变更与台账 | v4.4.55 |
 <!-- ledger:timeline:end -->
 
@@ -2677,6 +2679,12 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 - **边界**：本次只改插件（`pet-suite/package/src/{api,hostservices}.ts`），**不动桌宠 vendor**，故 `v4.4.53` 不变。真机仍需重启 DSH Web 让新 dist 生效；前面那条遗留的真机 profile 两插件升级（`dshmarket` 1.86.1→1.88.2、`@xrn1997/dsh-session-delete` 0.14.1→0.17.0）仍未做，本次复查再次复现 skipping 日志。
 - **顺带记录（未修，属别的会话/用户处理）**：vendor README 变更记录顺序是 v4.4.52 → .53 → .51 → .50 → .49（乱序）；`translate.py` / `translate_api.py` / 两个翻译测试里共 9 处引用 R27，但 R27 在归档卷里没有对应条目（悬空引用）；R24 前面几条追加里「未提交 git」的说法在提交后已失真，按台账纪律不回写历史条目。
 
+**R24 / 2026-12-16 追加：宿主升级 DSH 0.3.0-rc.2（插件兼容复查，同时保留 rc.1 / 0.2.2-rc.5）**。用户口径「升级吧，把插件升级到适配 0.3.0-rc.2，同时兼容旧版本」。
+
+- **rc.2 变更核查（rc.1 → rc.2 实包比对）**：CLI 包依赖全部从 `0.3.0-rc.1` 升到 `0.3.0-rc.2`；`@deepseek-ai/cordis` 4.2.0→4.2.1、`schemastery` 3.20.0→3.20.1（补丁级）。真正有源码/构建变化且与插件可能相关的只有：`dsh-app-boot` 新增 `migrateCuaBundle`（把已退役的 `@deepseek-ai/dsh-cua-bundle` 迁移到内置 `ui-cua` 设置行，只对含该 bundle 的 profile 生效）；`dsh-client-ui-plugin-manager` 新增 `plugins.item.control` slot / 内置项图标 / `pluginNavigation.openItem`；`dsh-client-ui-session-panel` 活动面板折叠预算调整；`dsh-agent-loop` 把已废弃的 `agents` 配置从「校验失败」改为「忽略并 warn」。**插件依赖面（webServer.register/auth 选择器、settings.section、slots、systemPrompt.section、sessionQuery.readSurface、ctx.inject、client 包根写法）未变**——插件源码不需要改，`engines.dsh: ">=0.2.0-0"` 保留（DSH 兼容判定带 includePrerelease，rc.2/rc.1/0.2.2-rc.5 都满足）。
+- **版本钉切换**：`scripts/start-whale.cmd` / `start-whale.sh`、`docs/Linux部署教程.txt`、`docs/WindowsServer部署教程.md`、`docs/DEVELOPMENT.md` §3/§4、`AGENTS.md` 当前宿主行的 `0.3.0-rc.1` → `0.3.0-rc.2`；`.cmd` 保持 ASCII + CRLF；Node 基线仍 `^24.22.3 || >=26.13.1`。
+- **验证（隔离 HOME + 真机 web profile 副本，link 插件）**：rc.2（3025）/ rc.1（3026）/ 0.2.2-rc.5（3027）三版同跑：`/pet/v1/health` 均 200，`/pet/v1/admin/overview` 带启动 token / 无 token / 错 token 均 200（localToken 为空语义），四个组件全部 `enabled:true`；rc.2 另起带 `localToken: probe-token-123` 的 profile（3028）：health 200 / overview 无凭据 401 / 正确插件 token 200 / 错 token 401，浏览器 `/?token=` 换真 cookie → overview 200、伪造 cookie → 401。rc.2 上 `dsh-pet-suite/client.js` 组合资源 200（含设置页标记）、`/pet/v1/admin/cards` create 写路径 200、`--dump-config` 列出四条 pet-suite 行；插件 `npx tsc -p .` 重编 dist 净、全量 **644/644**。测试宿主均已停止。
+- **边界**：本次不改插件源码/测试（无破坏性变更需适配），只切宿主钉点并做双版本回归；真机仍需重启 DSH Web 到 rc.2 让新钉点生效。未提交 git。
 
 ---
 
@@ -3604,6 +3612,18 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **测试先行**：`tests/test_updater.py` +4——更新源指向本仓库而上游常量只管角色包；github.com 上只放行两个仓库；API 回 404 或被限流 + CDN 全 404 → 报「私有」；API 404 但 CDN 有清单 → 返回清单并补自己的页面地址。`tests/test_update_feature.py` +1——设置页照实显示原因、「打开下载页」去本仓库。改产品代码前5 条全红，改后绿。
 - **有意不动**：`update.json` 还是上游的内容（4.4.0 + 上游资产地址）。它是 CDN 兜底清单，应由发布流程在发版时改写；现在仓库私有时 CDN 读不到它，公开后即使读到也只是「不算更新」（4.4.0 比 fork 低，不会误装上游）。**发布流程未建，记作后续项。** README 顶部徽章、「关于」页的作者署名照旧指上游。
 - **验证**：ruff 净；受影响切片（updater / 更新页 / 角色包页与下载 / 设置页侧栏 / 关于页 / 右键与托盘菜单 / CI 工作流 / 品牌词扫描）199 passed；实机联网只读——查询地址 = `https://api.github.com/repos/PangBai-x/dsh-pet-indesktop/releases/latest`，真实结果 `UpdateSourceUnavailable`，设置页状态栏「拿不到发布信息：更新仓库是私有的，或还没有发布过版本。」，「打开下载页」→ `https://github.com/PangBai-x/dsh-pet-indesktop`；角色包清单与右键项目页仍指上游。全量 `scripts/run_full_suite.py` **7149 passed / 15 skipped**（799.52s，收集 7164）。版本 4.4.51 → 4.4.52。未提交 git。
+
+---
+
+**R25 / 2026-12-16 追加：插件改成可发布 npm 包 + GitHub Release 流水线（对照 PC2005-cloud/dsh-pet）**。用户口径「做成跟他形式一样的，然后咱们github也发Releases」。
+
+- **参照对象**：`PC2005-cloud/dsh-pet` 的插件包在仓库子目录 `dsh-pet/`，包名 `dsh-pet`（npm 当前 0.4.14），`lib/` 不入库、由 `prepack` 构建后随 `files` 白名单发 npm；发布用本机 `scripts/publish.mjs`（钉官方 registry + 登录/版本占用/脏树预检）；GitHub Release 由 tag 触发流水线构建并上传固定名资产。
+- **package.json（`pet-suite/package`）**：去掉 `"private": true`；补 `homepage` / `repository`（directory=pet-suite/package）/ `bugs`；新增 `scripts.build = tsc -p .`、`scripts.test = node --test "../test/*.test.mjs"`、`scripts.prepack = npm run build && npm test`、`scripts.release = node scripts/publish.mjs`；`dsh.compatibility.dshReleases` 声明 `0.3.0-rc.2 / 0.3.0-rc.1 / 0.2.2-rc.5` 兼容；**`@deepseek-ai/schemastery` 从 devDependencies 移到 dependencies**（dist 运行期裸 import，npm 安装不会装 devDeps），package-lock 同步。
+- **发布脚本**：新增 `pet-suite/package/scripts/publish.mjs`——显式钉 `https://registry.npmjs.org/`，预检 whoami / 版本是否已占用 / 已跟踪文件是否脏，支持 `--dry-run` 与 `--allow-dirty`；不进入 npm 包（files 白名单不含 scripts）。
+- **GitHub Release**：新增 `.github/workflows/release-plugin.yml`——push `v*` tag 或 workflow_dispatch 触发；Node 24 + `npm ci`；校验 tag 与 package.json version 完全一致；`npm pack`（prepack 自动 build + 全量测试）→ 校验 tarball 含 `dist/core.js` / `client/voice.mjs` / `cordis.patch.yml` → 生成 `.sha256` → 不存在则 `gh release create --generate-notes`，再 `gh release upload --clobber` 上传 `.tgz` 与 `.sha256`。
+- **README**：顶部新增「安装与更新」——npm 安装 `dsh-pet-suite` / `dsh plugin --profile web add dsh-pet-suite`；GitHub Release 资产可离线安装；本地 link 源码安装；发版前 `npm run release -- --dry-run`、推 `v<version>` tag 触发 Release。
+- **验证**：`npm pack --dry-run` 通过（81 files，package 365.5 kB / unpacked 1.2 MB）；实际 tarball 含 `package/dist/core.js`、`client/voice.mjs`、`cordis.patch.yml`；临时 consumer 目录 `npm install` tarball（45 packages）后 `import('dsh-pet-suite')` 成功导出 `Config/apply/inject/name`（证明 schemastery 等运行依赖随包安装）；`node --check scripts/publish.mjs` 净、插件全量 **644/644**、`tsc` 净。**未执行 npm publish、未推 tag/未创建真实 Release**（需要 npm 登录与 git 推送权限）。
+- **边界**：npm 包首次发布前需 `npm login --registry https://registry.npmjs.org/`；发布后 DSH 里输入 `dsh-pet-suite` 安装，后续递增 version 发布即可被插件管理检查到更新。GitHub 仓库为私有，Actions/Release 需仓库权限；tag 必须 `v<package.json version>`（当前 `v0.1.0`）。未提交 git。
 
 ---
 
