@@ -7,7 +7,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 188 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 191 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -200,6 +200,9 @@
 | R25 / 12-14 · 「检查更新」改查本仓库的 Releases（4.4.52） | 2026-12-14 | R25 部署教程与环境 | v4.4.52 |
 | R23 / 12-14 · 版本号改写成 v4.4.N | 2026-12-14 | R23 全项目排查、方案变更与台账 | — |
 | R23 / 12-14 · 第八次排查——版本号改制与仓库上 GitHub 后的不对照与残留 | 2026-12-14 | R23 全项目排查、方案变更与台账 | — |
+| R23 / 12-15 · 插件 README 单测基线同步 577→644 | 2026-12-15 | R23 全项目排查、方案变更与台账 | — |
+| R23 / 12-15 · 素材包合并成一个整包，下载页显示压缩包名（4.4.54） | 2026-12-15 | R23 全项目排查、方案变更与台账 | v4.4.54 |
+| R23 / 12-16 · 素材包可随意改名（含中文），空清单不再说成网络故障（4.4.55） | 2026-12-16 | R23 全项目排查、方案变更与台账 | v4.4.55 |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -3804,3 +3807,37 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **第十次排查（同日，收口上面几条的过期状态）**：用户口径「检查项目看有没有不对照和残留」。这次专门核对**上几轮写下的状态描述本身**是否还成立（历史叙述里的数字与提交号是快照，不算残留；说的是状态、现在已变，才算）。① 本段 3795「**没修，要另一个会话或用户处理**」的五项——归错轮次、R27 悬空、README 日志顺序、台账缺版本号、DEVELOPMENT 指针——已在该条后的收口行里全部完成，该条自身的「没修」只反映当时；② 本段 3796「**留作建议**」的四项实际状态：`HANDOFF.md` 两行旧话**仍保留**（它自标历史快照，按设计不改）；设计稿 D160 群号**已脱敏**；`upstream` 的 push 地址**仍在**（`git remote -v` 显示 fetch 与 push 同 URL，未设 `pushurl` 禁用——纪律靠自觉，未落成机制）；两处夹具的 `4.4.0-whale.48` **仍在**（`scripts/bench_proactive_inbox.py:180`、`pet-suite/test/proactive-api.test.mjs:109` 与断言 117 行，是「同一串被原样回传」的自证样例，不读真实版本）；11 个 `.pytest_tmp_*` **已删**、`.tmp-full-r24` **已从历史消失**，两侧 `.gitignore` 实测生效（建同名探针目录后 `git status` 不显示）；③ 本轮实时核对通过：台账 `--check` 26 轮 / 188 段；版本号 `pet/__init__.py` = `4.4.53` 与 AGENTS / DEVELOPMENT / UPSTREAM 三处口径一致；两侧工作区干净、`main` 与 `origin/main` 同步（`e99452a` / `924e491`）；109 条相对链接死链 0。**未发现需要改的新问题**——以上都是把过期状态说清，不动任何代码。
 
 - **`upstream` 改成只 fetch（同日）**：上一轮 3796 把「桌宠仓库 `upstream` 的 push 地址还在，可以改成禁推」列为建议，本轮落地——`git remote set-url --push upstream DISABLED_never_push_upstream`，实测 `git push upstream main` 被 git 直接拒（`does not appear to be a git repository`），fetch 不受影响。**这是 `.git/config` 里的本地设置，不入库、不随 clone 传播**（新 clone 或 GitHub Desktop 缓存的那份仍需自己设一次）；纪律层面原本就是「只推 main、永不 push upstream」，这一改只是把纪律落成机制，防止手滑。- **两仓库强推完成（同日）**：桌宠 `PangBai-x/dsh-pet-indesktop` `cab837b...924e491 (forced update)`；工作区 `PangBai-x/dsh-pet-suite` `deeaa97...bbe07e3 (forced update)`——后者是脱敏改写后的历史首次强推，此前远端一直是含原值的旧历史。**远端复查**：工作区 `FETCH_HEAD` 上群号与用户名各 0 命中；桌宠远端 `--tags` 为 0 条（没把本地 20 个上游标签推上去，符合推送纪律）。**本机其他 clone 需重新 clone 或 `git fetch --force origin && git reset --hard origin/main`**。
+
+---
+
+**R23 / 2026-12-15 追加：插件 README 单测基线同步 577→644**。用户口径「整体检查，看有没有不对照和残留」。
+
+- **发现**：`pet-suite/package/README.md` 的 live 组件段仍写「插件单测 577/577（D183）」，而 AGENTS / DEVELOPMENT 快照与实测均为 644/644（R24 追加）；归档卷 R23 的「第九次补齐」段已记 644，README 漏改。
+- **改动**：README 该处改为「644/644（R24 追加实测）」；只动一处状态描述，不改代码与测试。
+- **验证**：插件全量 644/644、`tsc --noEmit` 净、`node --check client/voice.mjs` 净；`ledger_index.py --check` 通过。桌宠全量按 `scripts/run_full_suite.py` 实跑 7150 passed / 15 skipped / 1 failed——失败为已知负载敏感用例 `test_slot0_migration_under_real_concurrency`（`lock-unavailable`），单跑 1/1、整文件 98/98 绿，非回归，基线 7151/15 不变。未提交 git。
+
+**R23 / 2026-12-15 追加：素材包合并成一个整包，下载页显示压缩包名（4.4.54）**。用户口径：「现在桌宠里的素材包是从上游下载，还是咱们仓库。素材包是extra1-6、core。能不能把这几个直接合成一个压缩包，压缩包我已经下载下来了，放在了桌面上。桌宠里可下载素材包名字直接显示拉取到的压缩包的名字，不用分一键下载全部和逐个下载了」。
+
+- **来源先答**：改前 `packs-index.json` 与 `DEFAULT_REGISTRY_URLS` 都指上游 `MerZlin/dsh-pet-indesktop`——素材包是**从上游**下的，不是咱们仓库。桌面上的实际情况是**七个分件 zip**（core 144MB + extra1..6 共约 1.49GB），不是已合并的一个包。
+- **合并可行性实测**：七个分件的 `schema/id/name/canvas/fps/pipeline/format` 逐字段一致；106 段 clip 名字与目录全局唯一（无重名、无大小写折叠冲突）——合并是安全的。
+- **新增 `scripts/merge_pack_archives.py`**：把 core + extra1..N 合并成一个 `<id>-<ver>-<variant>-<WxH>.full.zip`，**每段 clip 的 part 归属原样保留**（core 仍 core、extra3 仍 extra3）。这不是随手选的：① 激活闸门 `core_gaps` 按 `part == "core"` 找交互闭包，core 段必须还是 core；② 已装过旧分件的目录要能**原地重装**合并包——同名 clip 的 part 与 content_sha 都没变即幂等重装，若把 extra1..6 一律压成 `extra`，`_check_release_identity` 会判「分件归属冲突」直接拒装，用户只能删目录重下 1.4GB。发布门照旧：把合并包真装进临时目录，过 core 闭包 + 运行时采纳闸门（admissible）。
+- **可复现发布（实测抓到的坑）**：`zipfile.writestr` 默认把**当前时间**写进条目时间戳，同一批分件隔几秒合并两次 sha256 就变了——发布页写的摘要和用户下到的包对不上，校验必然失败。改为条目时间戳沿用源分件、顶层 `part.json` 沿用源分件的 `part.json` 时间戳；实测两次合并 sha256 完全一致（`c9a3697b…`）。
+- **真机合并结果**：七个分件 → `shenshen-2.0.0-base-640x360.full.zip`，**1419.5 MB / 106 段 / sha256 `c9a3697be63857e845cdb0f257c7f8cda02e3f818b05d218de075f441d362489`**，发布门（真实安装 + core 闭包 + 采纳闸门）全过，耗时约 28 秒。
+- **产品侧三处**：① `pd.Part` 新增 `file` / `clips` 字段与 `archive_name()`（清单 `file` 优先，没给就按 `<name>.zip` 推，已带后缀的不重复拼；清单带路径一律拒——不可信输入不许决定落盘位置）；`download_part` 的落盘名与安装凭证都改用压缩包名。② 下载页改成**一包一卡、标题即压缩包名、一个「下载（N MB）」按钮**，「一键下载全部」（`_BatchDownloader`）与逐分件的「分件明细」折叠块整块删除；离线/空清单文案同步改成「素材包」。③ 「已安装」判定改看安装凭证的 `archive_sha256`：整包形态下清单分件名是 `full`、而 `character.json` 的 parts 是 `core/extra1…`，按分件名比会判成未安装、把用户引导去重下 1.4GB；老分件形态仍按分件名判断（向后兼容）。
+- **清单地址改本仓库**：`DEFAULT_REGISTRY_URLS` 从上游改指 `PangBai-x/dsh-pet-indesktop`（jsdelivr 三镜像 + Release 兜底）；`packs-index.json` 换成单整包条目，带 `file`/`clips`，URL 指向本仓库 `assets-v1` Release（含 ghproxy 两条镜像）。
+- **测试先行**：新增 `tests/test_merge_pack_archives.py` 11 条（part 归属保留、真装可激活、身份不一致拒、重名拒、大小写折叠目录冲突拒、缺 part.json 拒、可复现、时间戳不混入合并时刻、命名过 `_parse_part_filename`、注册表条目带 file/clips、**合并包可原地覆盖已装旧分件**）；`tests/test_pack_download.py` +3（file/clips 解析、file 带路径拒、archive_name 兜底）；`tests/test_character_packs_page.py` +5（清单指本仓库、环境变量覆盖仍生效、整包判已安装、老分件形态仍按名判、下载页形态=压缩包名+单按钮+无分件明细）。改产品代码前全红，改后绿。
+- **验证**：ruff 净；受影响切片 142 + 94 + 19 passed；真实渲染读数——卡片标题 `shenshen-2.0.0-base-640x360.full.zip`、信息行「共 1419 MB · 106 段动作 · 640×360」、按钮「下载（1419 MB）」、无「一键下载全部」、无「分件明细」；`scripts/merge_pack_archives.py` 真机跑两遍 sha256 一致；全量 `scripts/run_full_suite.py` **7169 passed / 15 skipped / 0 failed**（805.38s，退出码 0，收集 7184）。
+- **发布待办（需用户手动）**：把 `dist-packs/shenshen-2.0.0-base-640x360.full.zip` 传到自己仓库的 `assets-v1` Release，再把 `packs-index.json` 推到 main；jsdelivr 有小时级缓存，急用可 purge。版本 4.4.53 → 4.4.54。未提交 git。
+
+**R23 / 2026-12-16 追加：素材包可随意改名（含中文），空清单不再说成网络故障（4.4.55）**。用户口径：「为什么不能试中文，我想做成，桌宠-角色与素材里可下载的角色包名字是 shenshen-2.0.0-base-640x360.full，如果改成鲸鱼娘女仆标清2.0.zip，那可下载里应该也是这个名字，而不是标清角色包2.0。而且现在咱们还没有发布这个包，可下载里应该没有这个包才对啊，为什么现在会有」。
+
+- **先答「为什么现在有」**：桌宠拉的是已提交的 4.4.53，那份代码里 `DEFAULT_REGISTRY_URLS` 用 `REPO = MerZlin/dsh-pet-indesktop`（**上游**），而上游清单里的 shenshen 2.0.0 是真实存在的七个分件（文件就在上游 Release 里，能下）。我们仓库里的 `packs-index.json` 本身也是从上游抄来的旧条目。R23 改的那份（单整包条目 + 指本仓库）只在工作区，没提交也没推——所以用户看到的是**上游的包**，不是我们发布的。且旧代码走多分件分支，标题回落到「标清角色包 · 2.0.0」。
+- **中文名卡在两处**：① 「从本地文件安装」用 `_parse_part_filename` 正则解析文件名，中文直接不匹配；② 清单 `file` 过 `updater._safe_filename`（给 `.exe` 用的 ASCII 白名单），中文全被换成 `_`。
+- **正解 = 身份搬进包内**：`part.json` 现在自带 `version`/`variant`（`build_character_pack.write_part` 与 `merge_pack_archives.merge_parts` 都写）。安装端 `archive_identity()` 先读包内、读不到才退回文件名解析（老包兼容；文件名与包内 id/canvas 打架时返回 `None`，不猜）。`registry_entry()` 同样优先读包内。文件名从此只是**显示名**。
+- **压缩包名保留 Unicode**：新增 `pd.pack_archive_name()` 替掉 `_safe_filename`——只清路径分隔符（只取最后一段）、Windows 非法字符 `< > : " / \ | ? *` 与控制字符、首尾点/空格（Windows 静默吞掉，`a.zip.` 与 `a.zip` 撞名）、Windows 保留设备名（`CON`/`NUL`… 前缀 `_`）。下载页标题、落盘名、安装凭证三处同一字符串。
+- **空清单是合法状态**：`parse_registry` 原把 `packs: []` 当错误抛（「packs 必须是非空数组」），页面于是显示「暂时拉不到素材清单 / 网络不通或清单还没发布」——把「我们还没上架」说成「你网络坏了」，用户会去查网络。现在返回空元组（缺 `packs` 字段仍是错），页面「可下载」里**只剩一行「从本地安装」**（不显示任何包卡片，也不显示提示行——用户口径「这里应该什么都没有才对，只有一个从本地安装才对」）。
+- **为什么重启后还看得到「标清角色包」**：桌宠跑的是工作区新代码（清单地址 4.4.54 已指本仓库 `PangBai-x/dsh-pet-indesktop`），但**本仓库 `main` 上的 `packs-index.json` 还是 fork 时从上游抄来的七分件旧条目**（下载地址指 `MerZlin` 的 Release，文件真实可下）——工作区把它置空后没提交没推，远端还照旧供着。已把空清单推到本仓库 `main` 并 purge jsdelivr 缓存；之后清单为空 → 页面只有本地安装。
+- **URL 编码**：中文名进下载地址必须 `urllib.parse.quote`，否则 HTTP 请求行非法、Release 也 404。合并工具与打包脚本都已加。
+- **测试先行**：`tests/test_pack_download.py` +9（空 packs 合法/缺字段仍错、中文与空格名保留、6 条清洗参数化、下载落盘中文名）；`tests/test_character_packs_page.py` +5（按包内身份认包、老包退回文件名、认不出即拒 + id 带路径拒 + 身份打架拒、空清单只留「从本地安装」无包卡片无提示行、标题逐字等于中文包名）；`tests/test_merge_pack_archives.py` +2（`part.json` 带 version/variant、改名后重建清单版本不丢）。改产品代码前全红，改后绿。
+- **真机实测**：合并包重建后 `part.json` 含 `version=2.0.0 / variant=base`（sha256 由 `c9a3697b…` 变为 `263b58e4…`——包内容多了一段身份字段，旧 sha 自然失效）；把包改名成 `鲸鱼娘女仆标清2.0.zip` 后：`archive_identity` 认出 `('shenshen','2.0.0','base',(640,360))`、真装 **106 段**成功、目录仍是 `shenshen/2.0.0-base-640x360`、凭证记录中文包名；清单条目 `file=鲸鱼娘女仆标清2.0.zip`、`clips=106`、下载页标题逐字显示该名，URL 百分号编码正确。
+- **验证**：ruff 净；切片 `test_pack_download + test_character_packs_page + test_merge_pack_archives + test_pack_e2e` **105 passed**；全量 `scripts/run_full_suite.py` **7184 passed / 15 skipped / 0 failed**（改后最终树复跑 811.91s，退出码 0，收集 7199）。本地安装行提示同步改成「文件名随意，按包内的版本信息定向」（原文「文件名需与发布页一致」已不成立）。版本 4.4.54 → 4.4.55。未提交 git。
