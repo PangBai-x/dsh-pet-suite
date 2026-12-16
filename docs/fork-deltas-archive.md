@@ -3623,7 +3623,7 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **GitHub Release**：新增 `.github/workflows/release-plugin.yml`——push `v*` tag 或 workflow_dispatch 触发；Node 24 + `npm ci`；校验 tag 与 package.json version 完全一致；`npm pack`（prepack 自动 build + 全量测试）→ 校验 tarball 含 `dist/core.js` / `client/voice.mjs` / `cordis.patch.yml` → 生成 `.sha256` → 不存在则 `gh release create --generate-notes`，再 `gh release upload --clobber` 上传 `.tgz` 与 `.sha256`。
 - **README**：顶部新增「安装与更新」——npm 安装 `dsh-pet-suite` / `dsh plugin --profile web add dsh-pet-suite`；GitHub Release 资产可离线安装；本地 link 源码安装；发版前 `npm run release -- --dry-run`、推 `v<version>` tag 触发 Release。
 - **验证**：`npm pack --dry-run` 通过（81 files，package 365.5 kB / unpacked 1.2 MB）；实际 tarball 含 `package/dist/core.js`、`client/voice.mjs`、`cordis.patch.yml`；临时 consumer 目录 `npm install` tarball（45 packages）后 `import('dsh-pet-suite')` 成功导出 `Config/apply/inject/name`（证明 schemastery 等运行依赖随包安装）；`node --check scripts/publish.mjs` 净、插件全量 **644/644**、`tsc` 净。**未执行 npm publish、未推 tag/未创建真实 Release**（需要 npm 登录与 git 推送权限）。
-- **边界**：npm 包首次发布前需 `npm login --registry https://registry.npmjs.org/`；发布后 DSH 里输入 `dsh-pet-suite` 安装，后续递增 version 发布即可被插件管理检查到更新。GitHub 仓库为私有，Actions/Release 需仓库权限；tag 必须 `v<package.json version>`（当前 `v0.1.0`）。未提交 git。
+- **边界**：npm 包首次发布前需 `npm login --registry https://registry.npmjs.org/`（2026-12-16 实测 npm 已关闭 legacy 建号，`npm adduser --auth-type=legacy` 报 403；且 `www.npmjs.com/signup` 被 Cloudflare 403 拦截，注册暂不可行，npm 发布暂缓）；发布后 DSH 里输入 `dsh-pet-suite` 安装，后续递增 version 发布即可被插件管理检查到更新。GitHub 仓库为公开仓库（匿名可访问，R25 原先写的「私有」已更正）；tag 必须 `v<package.json version>`（当前 `v0.1.0`）。2026-12-16 已推 main + `v0.1.0` tag，Release 已生成：`dsh-pet-suite-0.1.0.tgz`（365,339 字节）与 `.sha256` 均可匿名下载，下载后实算 sha256 `ebb24eca…` 与资产一致。未提交 git。
 
 ---
 
