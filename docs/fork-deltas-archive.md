@@ -7,7 +7,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 193 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 203 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -205,6 +205,16 @@
 | R24 / 12-16 · 宿主升级 DSH 0.3.0-rc.2（插件兼容复查，同时保留 rc.1 / 0.2.2-rc.5） | 2026-12-16 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
 | R25 / 12-16 · 插件改成可发布 npm 包 + GitHub Release 流水线（对照 PC2005-cloud/dsh-pet） | 2026-12-16 | R25 部署教程与环境 | — |
 | R23 / 12-16 · 素材包可随意改名（含中文），空清单不再说成网络故障（4.4.55） | 2026-12-16 | R23 全项目排查、方案变更与台账 | v4.4.55 |
+| R24 / 12-17 · 宿主升级 DSH 0.3.0-rc.3（插件兼容复查，同时保留 rc.2 / rc.1 / 0.2.2-rc.5） | 2026-12-17 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R23 / 12-17 · 两仓库整体排查——3 处现行口径滞后，实测基线全绿 | 2026-12-17 | R23 全项目排查、方案变更与台账 | — |
+| R23 / 12-17 · 全新安装默认无桌宠，托盘右键生成并起名后才出现（4.4.56） | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.56 |
+| R23 / 12-17 · 退出恢复主宠 + 起名只问一次（v4.4.57） | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.57 |
+| R23 / 12-17 · AI 对话 DSH 同步不卡界面 + 会话按 DSH 地址隔离（4.4.58） | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.58 |
+| R23 / 12-17 · 两仓库整体排查（二次）——README 更新日志补齐 4.4.56–4.58 + 基线快照更新为 7202/15 | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.56 |
+| R27 / 12-17 · 桌宠全量并行执行器（单进程 15:41 → 2:39）+ 原最慢 30s 用例修复 | 2026-12-17 | R27 本地并行全量套件与测试提速 | — |
+| R28 / 12-17 · 三个全量脚本子进程强制 `CODEBUDDY_SAFE_DELETE_ENABLED=0` + 清掉 Temp 残留 472.4MB | 2026-12-17 | R28 测试脚本关闭 safe-delete 回收站改写 + 清理 pytest 临时残留 | — |
+| R28 / 12-17 · 两仓整体排查（又一轮）——文档与 R27/R28 现状对齐、零残留 | 2026-12-17 | R28 测试脚本关闭 safe-delete 回收站改写 + 清理 pytest 临时残留 | — |
+| R28 / 12-17 · 两仓整体排查（第三轮）——工作区再出现的本机用户名 3 处已脱敏 | 2026-12-17 | R28 测试脚本关闭 safe-delete 回收站改写 + 清理 pytest 临时残留 | — |
 <!-- ledger:timeline:end -->
 
 ## ▌桌宠侧（vendor 为主）
@@ -2686,6 +2696,13 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 - **验证（隔离 HOME + 真机 web profile 副本，link 插件）**：rc.2（3025）/ rc.1（3026）/ 0.2.2-rc.5（3027）三版同跑：`/pet/v1/health` 均 200，`/pet/v1/admin/overview` 带启动 token / 无 token / 错 token 均 200（localToken 为空语义），四个组件全部 `enabled:true`；rc.2 另起带 `localToken: probe-token-123` 的 profile（3028）：health 200 / overview 无凭据 401 / 正确插件 token 200 / 错 token 401，浏览器 `/?token=` 换真 cookie → overview 200、伪造 cookie → 401。rc.2 上 `dsh-pet-suite/client.js` 组合资源 200（含设置页标记）、`/pet/v1/admin/cards` create 写路径 200、`--dump-config` 列出四条 pet-suite 行；插件 `npx tsc -p .` 重编 dist 净、全量 **644/644**。测试宿主均已停止。
 - **边界**：本次不改插件源码/测试（无破坏性变更需适配），只切宿主钉点并做双版本回归；真机仍需重启 DSH Web 到 rc.2 让新钉点生效。未提交 git。
 
+**R24 / 2026-12-17 追加：宿主升级 DSH 0.3.0-rc.3（插件兼容复查，同时保留 rc.2 / rc.1 / 0.2.2-rc.5）**。用户口径「dsh已有新版本0.3.0-rc.3，请更新插件适配此版本，同时兼容旧版本」。
+
+- **rc.3 变更核查（rc.2 → rc.3 实包比对）**：CLI 包依赖全部 `0.3.0-rc.2` → `0.3.0-rc.3`；`@deepseek-ai/cordis` 维持 `~4.2.1`，engines 仍 `^24.22.3 || >=26.13.1`。与插件可能有交集的只有：新增 3 条升级指南——`chat-tools`（内置 chat 预设只留 `web_search`/`web_fetch`、省略 `Current working directory` 提示）、`computer-use-skill`（`offerSkill` 默认 true）、`cua-default-enabled`（`ui-cua.enabled` 默认 true）；`user-questions` 新增阻塞超时（`timeoutMs`/`watchTimeout`/`holdTimeout`）；`capability-seams` 新增 `ctx.appCastOverlays` seam；`config-catalog` 新增 `dsh-tool-registry-native` / `dsh-working-directory-context`。**插件均未涉及**（源码 grep 零命中 cua / computer-use / appCastOverlays / user-questions / working-directory；`agentPreset` 默认空不走 chat 预设；工具面仅 `ctx.tools.restrict` 白名单）——**插件源码不需要改**，`engines.dsh: ">=0.2.0-0"` 保留。
+- **改动**：`pet-suite/package/package.json` 的 `dsh.compatibility.dshReleases` 增 `"0.3.0-rc.3": "compatible"`（rc.2 / rc.1 / 0.2.2-rc.5 保留，矩阵 4 项）；版本钉 `0.3.0-rc.2` → `0.3.0-rc.3`（`scripts/start-whale.cmd` / `start-whale.sh`、`docs/Linux部署教程.txt`、`docs/WindowsServer部署教程.md`、`docs/DEVELOPMENT.md` §3/§4、`AGENTS.md` 当前宿主行）；`.cmd` 保持 ASCII + CRLF。
+- **验证（隔离 HOME + 真机 web profile 副本，link 插件 + 真机已升级的 dshmarket 1.88.2 / dsh-session-delete 0.17.0）**：rc.3 `dsh web` 启动无 failed to import / 无 skipping；`/pet/v1/health` 200（coreReady true）、`/pet/v1/admin/overview` 200（4 组件 enabled:true；错 token 也 200，local-open 语义）、`/pet/v1/client/{wav,speech-text,webtts}.mjs` 200、合并 client bundle `plugins/??dsh-pet-suite/client.js` 200（26 万字节，含设置页标记）、`POST /pet/v1/admin/cards` create 200、`--dump-config` 4 条 pet-suite 行。旧版同口径冒烟：0.2.2-rc.5（3092）与 0.3.0-rc.1（3093）均 health/overview 200、4 组件 enabled、无 skipping/failed import（rc.2 上轮已实测过、本次未重跑；插件源码未变）。插件 `tsc -p . --noEmit` 净、全量 **644/644**。测试宿主均已停止。
+- **边界**：不改插件源码/测试，只切宿主钉点 + 兼容矩阵并做 rc.3 回归；真机需重启 DSH Web 到 rc.3 让新钉点生效。未提交 git。
+
 ---
 
 ## ▌档、入口与记忆
@@ -3863,3 +3880,92 @@ data-URL→上传→引用→SSE→模型准确回复附件名（`**image.png**`
 - **测试先行**：`tests/test_pack_download.py` +9（空 packs 合法/缺字段仍错、中文与空格名保留、6 条清洗参数化、下载落盘中文名）；`tests/test_character_packs_page.py` +5（按包内身份认包、老包退回文件名、认不出即拒 + id 带路径拒 + 身份打架拒、空清单只留「从本地安装」无包卡片无提示行、标题逐字等于中文包名）；`tests/test_merge_pack_archives.py` +2（`part.json` 带 version/variant、改名后重建清单版本不丢）。改产品代码前全红，改后绿。
 - **真机实测**：合并包重建后 `part.json` 含 `version=2.0.0 / variant=base`（sha256 由 `c9a3697b…` 变为 `263b58e4…`——包内容多了一段身份字段，旧 sha 自然失效）；把包改名成 `鲸鱼娘女仆标清2.0.zip` 后：`archive_identity` 认出 `('shenshen','2.0.0','base',(640,360))`、真装 **106 段**成功、目录仍是 `shenshen/2.0.0-base-640x360`、凭证记录中文包名；清单条目 `file=鲸鱼娘女仆标清2.0.zip`、`clips=106`、下载页标题逐字显示该名，URL 百分号编码正确。
 - **验证**：ruff 净；切片 `test_pack_download + test_character_packs_page + test_merge_pack_archives + test_pack_e2e` **105 passed**；全量 `scripts/run_full_suite.py` **7184 passed / 15 skipped / 0 failed**（最终树复跑 841.44s，退出码 0，收集 7199）。本地安装行提示同步改成「文件名随意，按包内的版本信息定向」（原文「文件名需与发布页一致」已不成立）。版本 4.4.54 → 4.4.55。未提交 git。
+
+---
+
+**R23 / 2026-12-17 追加：两仓库整体排查——3 处现行口径滞后，实测基线全绿**。用户口径「整体检查两个项目，看有没有不对照和残留」。
+
+- **修的 3 处**：① `UPSTREAM.md` 仍写「我们自己的私有仓库」（2026-12-16 两仓库已公开）→ 改为「2026-12-16 起已公开」；② `docs/DEVELOPMENT.md` §2 文件树仍写 `main = v4.4.53 + 33 笔 fork 提交`，实际 `v4.4.55 + 35 笔`（含 12-16 的 `d39ee00` 素材包整包 / `b408950` 发布 zip）→ 同步；③ `AGENTS.md` 当前状态日期 12-15 → 12-17。
+- **未改**：`vendor/dsh-pet-indesktop/README.md` v4.4.52 历史段里的「本仓库目前是私有的」是带日期的历史记录，按纪律不回写；`pet-suite/package/package.json` 的 `dshReleases` 同时列 rc.2 / rc.1 / 0.2.2-rc.5 为 compatible，是有意的兼容矩阵；`0.2.2-rc.5` 的其余命中都是桌面侧/历史实证。
+- **验证**：主仓库与 vendor 工作树原本干净；台账 `ledger_index.py --check` 通过（26 轮 / 193 段），时间线重名 0；两仓库 Markdown 死链均为 0；插件 **644/644**、`tsc --noEmit` 净、`node --check client/voice.mjs` 净；桌宠全量 `scripts/run_full_suite.py` **7184 passed / 15 skipped / 0 failed**（15:41），与快照基线一致。未提交 git。
+
+---
+
+**R23 / 2026-12-17 追加：全新安装默认无桌宠，托盘右键生成并起名后才出现（4.4.56）**。用户口径：「桌宠要改成安装后打开只有系统托盘，桌面没有桌宠，需要托盘右键生成，起名桌面上再出现。现在默认打开就有桌宠 shenshen」。
+
+- **默认值**：`pet/pet_profiles.py` 的 `load_active_set` 在 `overlay-active-pets.json` 缺失时由 `(0,)` 改为 `()`（reason 改为「全新安装默认无桌宠」）——全新安装首启零活跃宠，只剩系统托盘；老用户已有活跃集合文件者不变。零活跃宠本就是合法状态（`overlay_shell` 已有空宠托盘 + `_restore_slot0`、legacy 已有 `_build_empty_pet_tray` + `spawn_pet`），只改首次默认。
+- **起名**：复用现有 `character_aliases`（`Config.set_character_alias`，`SlotRoutedConfig` 转发主配置，上限 24 字，留空沿用当前显示名），不新增配置键、不动红线 8 设置面。overlay 新增 `_ask_pet_name()`（`QInputDialog.getText`），`_restore_slot0` 生成前先起名，取消即返回不写盘、不上屏；生成成功后走原 `_spawn_slot(0)` + `_persist_active_slots()`。legacy `AppShell` 同样新增 `_ask_pet_name()`，`spawn_pet` 在 slot0 档案不可用拒绝分支之后、建窗之前起名并写别名。拆成方法是为了 headless 测试打桩（模态框不阻塞）。
+- **零宠文案**：`overlay_shell._no_pets_reason` 空清单原因改为「尚未生成桌宠（托盘右键「生成 / 恢复 slot0」起名后出现）」，日志/tooltip 模板不变（`test_no_pet_startup_notice` 仍过）。
+- **测试**：新增 `tests/test_first_run_generate.py` 4 条（overlay 新装只有托盘；起名确认→上屏+别名+活跃集合 `(0,)`；取消→不上屏不写盘；legacy 起名全链）。`tests/test_pet_profiles.py`、`tests/test_overlay_spawn_state.py` 缺失默认断言改为空；10 个既有测试夹具因默认值变更显式补种 slot0 活跃（`test_overlay_spawn._make_persistent_shell`、`CapConfig` 等），并给两处托盘生成触发加起名打桩。
+- **验证**：ruff 净；新增 4 passed；受影响切片 `test_pet_profiles + test_slot0_lifecycle + test_single_pet_close_entry + test_no_pet_startup_notice + test_overlay_spawn` 154 passed；`test_overlay_*`/托盘/菜单等批次 150 passed、55 passed、221 passed、825 passed、14 passed 等全绿。全量 `scripts/run_full_suite.py` 两次在既有 Windows 原生崩溃点中断（`frameseq_clip._on_worker_retired` / `test_requested_regressions` 设置窗——已知 Windows 单进程堆腐蚀，见 `scripts/ci_shards.py`），未得干净汇总；改用 `scripts/ci_shards.py` 分片定位到 3 条真实失败（`test_overlay_spawn_state` 1 条、`test_library_shared_media` 2 条，均为旧默认断言/夹具）并全部修复复跑绿；其余分片进度无 `F` 标记。PR 报告 `vendor/dsh-pet-indesktop/docs/PR-REPORT-FIRST-RUN-TRAY-GENERATE-2026-12-17.md` 已写并登记 INDEX。版本 4.4.55 → 4.4.56；未提交 git。
+
+---
+
+**R23 / 2026-12-17 追加：退出恢复主宠 + 起名只问一次（v4.4.57）**。用户真机反馈：「退出后，每次打开都需要设置名字，而且设置名字时显示的是给 shenshen 起个名字，应该是给桌宠起个名字」。
+
+- **根因（退出后重开零桌宠）**：legacy 单窗右键「退出」→ `PetWindow._request_quit` → `on_exit_window` → `PetInstance._request_exit_window` → `AppShell._on_window_exit_requested` 的 slot0 分支，把 0 从 `_active_pet_slots` 摘掉并落盘 `[]`（等于「退出这只」），进程还留在托盘；下次启动读空集合 → 零桌宠 → 再点托盘生成又弹起名框。真机日志 `pet-24852.log` 三次 `hideEvent spontaneous=False` → `legacy: slot0 未活跃（活跃集合=[]）` 吻合；`config.json` 里 `character_aliases: {"shenshen": "海沫"}` 说明名字一直存着。
+- **修**：`PetInstance._request_exit_window` 在单窗（`len(shell.instances) <= 1`）时改走 `shell.request_app_quit()`（退出应用），**保留活跃集合**，下次启动自动复活主宠；多窗时仍只收口本窗。托盘逐只「退出这只」路径不变（明确关宠、支持恢复）。
+- **起名只问一次**：overlay `_restore_slot0` 与 legacy `spawn_pet` 生成前先读 `character_alias(cid)`——已有别名直接沿用、不再弹框；从未起名才弹框并写 `character_aliases`（取消仍不生成、不写盘）。
+- **文案**：起名对话框（overlay/app 两处）`给 {cid} 起个名字：` → `给桌宠起个名字：`；右键「重命名角色」（window.py / sprite_menu_facade.py）同步改为 `给桌宠起个名字（留空恢复默认）：`。
+- **测试**：`tests/test_first_run_generate.py` 4 → 8 条（新增对话框文案不含 shenshen、overlay 已有别名不再询问、legacy 已有别名不再询问、legacy 单窗退出走退出应用且保留活跃集合）；`test_first_run_generate + test_slot0_lifecycle + test_single_pet_close_entry + test_no_pet_startup_notice + test_overlay_spawn + test_single_process_spawn` **97 passed**；overlay/菜单/会话回归 10 文件 **447 passed / 1 skipped**；ruff 净。PR 报告补「七、后续修正（4.4.57）」并更新 INDEX 登记。版本 4.4.56 → 4.4.57；未提交 git。
+
+---
+
+**R23 / 2026-12-17 追加：AI 对话 DSH 同步不卡界面 + 会话按 DSH 地址隔离（4.4.58）**。用户口径：「1、即便 DSH 地址是错的，也不该出现卡死现象。DSH 地址如果填错的，打开 AI 对话应该里面是空的，没有对话才对。2、DSH 地址不是填错了，而是我没启动 DSH。AI 对话里之前是 127.0.0.1:3001 的对话内容。如果我 DSH 地址换成其他的有效地址，里面应该是 127.0.0.1:3001 的对话消失，变成新地址里的对话。是这样吗」。
+
+- **卡死根因（先答第 1 点）**：不是「地址错」本身，而是旧 `ChatWindow.__init__` 在 GUI 线程同步调 `_sync_from_dsh()`（`list_sessions` → `resolve_session` → `fetch_history`，`REQUEST_TIMEOUT=30s`）；Windows 回环拒绝连接每次约 2s，真机日志 `pet-24852.log` 03:36:29→31→33→35 两组连续失败（构造一次 + 首次激活一次）窗口十几秒无响应；窗口激活/发送前换档探测（`resolve_session(force=True)`）同样在 GUI 线程阻塞。**打开对话窗必须立即返回，网络只能在后台线程。**
+- **异步方案**：新增 `pet/chat/dsh_sync.py`——`DshPrefetch` 在后台线程按原调用顺序预取（`prefetch_sync`：list_sessions → resolve(force=False) → 对应 history，绑定会话不在存活集合/解析失败时补 resolve(force=True)+history；`prefetch_slot_check`：resolve(force=True)，换档才补 resolve(False)+history+list_sessions）；`PrefetchedDshProvider` 在 GUI 线程回放预取结果（未预取的调用显式抛 `DshBackendError`，绝不补发网络）。`widgets.py` 把 `_sync_from_dsh` / `_check_slot_change` 拆成调度器（真实 `DshProvider` 带 `uses_network=True` → 后台线程 + `_dsh_prefetch_done` 信号回 GUI；测试/本地替身无该标记仍同步）与 `_now` 原逻辑；原分支/落盘/日志一行未改。`send_message` 在换档探测未完成时挂起（`_slot_check_send_pending`），完成后自动 `_send_message_now()` 续发。
+- **地址隔离（答第 2 点）**：**是**——换成另一个有效地址后，`_sync_sessions_from_dsh` 按新地址映射刷新 `_dsh_live_ids`，`_refresh_sessions` 只列 live id + 当前 `dsh_base_url` 的缓存行；`_bind_chat_session` 把当前会话切到新地址的绑定档并拉其历史；旧地址缓存文件留在磁盘但不出现在侧栏/当前会话。但改前有两个漏洞：① 本地会话缓存不带地址归属，离线/连不上时 `_refresh_sessions` 用 `_dedupe_local_copies` 把**所有**本地缓存（含旧地址 3001）全列出来；② 换地址连接期间旧投影仍挂着。现在 `ChatSession` 新增持久化字段 `dsh_base_url`（仅非空落盘，旧本地文件格式不变）；`_sync_sessions_from_dsh` / `_session_for_dsh` 给命中行补标当前地址；`_get_session` / `_refresh_sessions` / `_load` / `_apply_session_controls` 在 DSH 降级期只认当前地址缓存（`_dsh_scoped_cached`：同 `dsh_base_url` 且非空占位，经 `_dedupe_local_copies`），当前地址没有缓存 → 显式空态「DSH 未连接，暂时没有对话 + 失败原因」，不再拿旧地址缓存充数；`refresh_settings` 比较 DSH 连接指纹（enabled/base_url/token/entry），变了立即作废旧投影/在飞同步并 `self.session = self._get_session()`，连接中不会把旧地址对话留在屏上；同地址连不上则离线展示该地址上次对话（红线 7 离线降级保留）。磁盘缓存一律不删（红线 6）。
+- **升级迁移注意**：4.4.58 之前的旧缓存没有 `dsh_base_url`，升级后需成功连接一次当前地址由同步补标（live 行会补），之后同地址离线才显示该地址缓存；未补标前离线显示空态。经典聊天窗（`chat_ui_style=classic`）与快速对话气泡不参与投影，未改。
+- **测试先行**：新增 `tests/test_chat_dsh_async_sync.py` 5 条——阻塞假 provider 下构造聊天窗 <1s 返回且空态「正在连接 DSH…」、失败后空态「DSH 未连接」且旧缓存文件仍在；换有效地址旧对话立即收起并切到新地址会话、换连不上地址为空；真实 provider `uses_network` 标记；同地址离线显示该地址缓存、从未连过的新地址为空；异步换档探测完成后自动续发到新档会话。改产品代码前全红，改后绿。
+- **验证**：ruff 净；聊天/DSH 切片 `test_chat_* test_dsh_* test_file_interpret test_screen_capture_ask_dialog test_proactive test_requested_regressions` **655 passed / 2 skipped**；`test_chat_subsystem + test_chat_voice_buttons + test_chat_timeline_scroll + test_chat_themes` **177 passed / 1 skipped**；`test_chat_session_cache_compat + test_chat_dsh_backend + test_chat_service + test_config_instance + test_chat_window_lifecycle` **89 passed**；设置/快速对话相关 **54 passed**。PR 报告 `vendor/dsh-pet-indesktop/docs/PR-REPORT-CHAT-DSH-ASYNC-ADDRESS-SCOPE-2026-12-17.md` 已写并登记 INDEX。版本 4.4.57 → 4.4.58；未提交 git。
+
+- **分片全量（4.4.58 修复后）**：`scripts/ci_shards.py` 首轮 shard1 **1827 passed / 4 skipped**、shard2 **1349 passed / 6 skipped**、shard3 **2 failed / 2088 passed / 3 skipped**（`tests/test_pet_profiles.py` 两条真并发用例在 Windows 偶发 `lock-unavailable`：多进程并发首次 `O_CREAT` 同一锁文件时 `os.open` 瞬时 EACCES，被 `_open_lock_fd` 当作无锁原语直接上报）、shard4 **1867 passed / 2 skipped**；修 `pet/config_write_lock.py` `_open_lock_fd` 对 Windows 首次创建锁文件的 EACCES 重试 3 次（5ms）并新增 `test_lock_file_create_race_permission_error_is_retried`，`test_config_write_lock.py` 21 passed、`test_pet_profiles.py` 98 passed（两条并发用例连续 6 轮通过），重跑 shard3 **2090 passed / 3 skipped**（exit 0）；合计 **7134 passed / 15 skipped / 0 failed**。PR 报告已补锁修复与分片结果。
+
+---
+
+**R23 / 2026-12-17 追加：两仓库整体排查（二次）——README 更新日志补齐 4.4.56–4.58 + 基线快照更新为 7202/15**。用户口径「整体检查两个项目，看有没有不对照和残留」。
+
+- **修 ① `vendor/dsh-pet-indesktop/README.md` 更新日志缺三档**：日志从 `v4.4.55` 直接跳到 `v4.4.53`，4.4.56 / 4.4.57 / 4.4.58 三条未写——按本卷同日的三条原文补写并插在 `v4.4.55` 之前保持降序（全新安装默认无桌宠+托盘生成起名 4.4.56；退出恢复主宠+起名只问一次 4.4.57；AI 对话连 DSH 不卡界面+会话按地址隔离 4.4.58）。
+- **修 ② 快照基线滞后**：AGENTS / DEVELOPMENT §0 仍写「7184 passed / 15 skipped（R23 / 2026-12-16 追加树，收集 7199）」，4.4.56–58 新增测试后实测收集 **7217**。本次单进程全量经 `scripts/run_full_suite.py` 跑到 58% 撞已知 Windows 原生崩溃点（`0xC0000005` access violation，`tests/test_quick_chat.py::test_switch_character_ignores_empty_and_same_character`）被看门狗正常收尾；改用 `scripts/ci_shards.py` 四分片——shard1 **1828 passed / 4 skipped**、shard2 **1349 / 6**、shard3 首轮崩在 `tests/test_second_batch.py::test_quick_chat_bubble_instantiates`（同类原生崩溃，非测试失败），按崩溃点拆两半重跑 **1717/2 + 373/1 = 2090/3**、shard4 **1867 / 2**——再单独补跑其忽略的 4 个文件（`test_webm_reader_lifecycle` / `test_webm_clip_lifecycle` / `test_webm_first_frame_lock` / `test_low_priority_warm_interaction_yield`）**68 passed**；合计 **7202 passed / 15 skipped / 0 failed**，与收集 7217 吻合。两处快照同步为 7202/15、收集 7217，写明实测路径（分片 + 补跑；单进程仍走 `run_full_suite.py` 带看门狗），并把「当前构建（4.4.49 及以上）」改为「（v4.4.58）」。
+- **核对一致 / 假阳性**：`DEVELOPMENT.md` §2 的「main = v4.4.55 + 35 笔 fork 提交；`d39ee00`→`b408950`」是**已提交**状态（vendor HEAD b408950；4.4.56–58 为在途未提交），不用动；`0.3.0-rc.2` / `0.2.2-rc.5` 命中是切换历史与桌面侧说明，现行宿主在脚本 / package.json dshReleases / 部署教程 / AGENTS / DEVELOPMENT 全为 `0.3.0-rc.3`；插件 README 644/644 与快照一致；台账索引生成器同步（26 轮、198 段）；主仓 `git diff --check` 净、文档相对链接无死链；三笔 4.4.56–58 无决策面变化，设计稿无需新增行。
+- **未改（可容忍）**：工作区根 `.tmp-fix/`（已 `.gitignore` 忽略的历史诊断脚本/备份）不在两个仓库跟踪面内，未删；上一条分片记录「合计 7134」与所列四片旧数字相加差 1 —— 历史条目不回写。
+
+---
+
+### ▌R27 · 本地并行全量套件与测试提速
+
+---
+
+**R27 / 2026-12-17 追加：桌宠全量并行执行器（单进程 15:41 → 2:39）+ 原最慢 30s 用例修复**。用户口径：「桌宠全量测试大概 13 分钟左右，能否优化进一步缩短时间，尽量缩短一半以上甚至更短」。
+
+- **瓶颈定位**：全量 7200+ 条用例单进程 941.7s，Top20 慢用例合计仅 ~127s（最慢 10s 级）；4 并发画像显示时间均匀摊在 360 个文件上——是「海量用例 × 逐条固定开销」，不是少数慢用例。单文件 pytest 启动约 1–1.5s（`test_quick_chat.py` 9 条热启 4.9s）。
+- **新增 `vendor/dsh-pet-indesktop/scripts/run_parallel_suite.py`（本地提速入口）**：`pytest --collect-only` 按文件权重切成约 350 条/任务 → 动态队列派给 N 个并发 worker（默认 `min(8, CPU 数)` 且 ≥2）→ 每任务新起 `pytest -v -p no:cacheprovider` 子进程、独立 APPDATA 临时子目录（整轮结束统一删）、清代理 + offscreen；`rc==1`（断言失败）只记账不重试；崩溃（非 0/1 退出或 `Windows fatal exception`/`Fatal Python error`）先按 `-v` 已完成结果剔除已出结果的用例，再把剩余选择器对半拆（多文件→减半；单文件→展开 nodeid 减半；单用例最多重试 1 次仍崩则记「崩溃」并保留日志）；单任务 `--timeout` 1800s、总时长 `--limit` 2700s，超时 `taskkill /T` 收树。CI 不用它（仍 `ci_shards.py` 四分片），`run_full_suite.py` 单进程带堆转储仍是兜底。新增 `tests/test_run_parallel_suite.py` 15 条（切分/拆分/剔已完成/摘要解析/is_crash/环境/调度器假 run_task 三情形 + 真子进程端到端）。
+- **修复 `tests/test_low_priority_warm_interaction_yield.py::test_high_priority_warm_aborts_mid_batch_when_paused` 30.05s**：`resume_warm()` 后的第二批里排队 clip 再入 `BlockableClip.warm_meta` 等 30s 防挂死超时（无人放行）→ 恢复前把全部 clip 的 `meta_release` 置位；整文件 34s→3.47s，断言未改。
+- **实测**（同机 16 逻辑核、沙箱 `CODEBUDDY_SAFE_DELETE_ENABLED=0`、无代理；7232 条 = 基线 7217 + 新增 15）：默认 8 并发 **158.6s（2:39），7217 passed / 15 skipped / 0 failed**（相对同机单进程 941.68s 5.94x，约 −83%）；`--jobs 12 --chunk-weight 250` 120.4s（7.8x）；`--jobs 16` 109–111s 但出现 1 条负载敏感聊天流式用例偶发超时（`test_chat_subsystem::test_close_while_streaming_still_cancels_the_request`），故默认保守 8。开发中另抓并修了两个并行器自身 bug：pytest 9 对 rootdir 外绝对文件参数把 nodeid 打成 `::test_x`（`nodeids_of_file` 改为在文件目录下按名收集再还原绝对路径）、APPDATA 每任务 mkdtemp 随删导致的收集期竞态（改为整轮独立根目录+固定子目录、跑完统一清理）。
+- **测试/文档**：ruff 净；`test_run_parallel_suite.py` 15 passed；`test_low_priority_warm_interaction_yield.py` 27 passed；全量并行 7232 条全绿。`vendor/AGENTS.md` 与主仓 `AGENTS.md` / `docs/DEVELOPMENT.md` §0+标准跑法登记并行入口与实测数字；`vendor/docs/PR-REPORT-PARALLEL-SUITE-2026-12-17.md` 已写并登记 `docs/INDEX.md`；快照基线 **7202→7217 passed / 15 skipped（收集 7232）**。版本不变（v4.4.58，产品代码零改动）；未提交 git。
+
+---
+
+### ▌R28 · 测试脚本关闭 safe-delete 回收站改写 + 清理 pytest 临时残留
+
+---
+
+**R28 / 2026-12-17 追加：三个全量脚本子进程强制 `CODEBUDDY_SAFE_DELETE_ENABLED=0` + 清掉 Temp 残留 472.4MB**。用户问「任务时回收站总会有大量垃圾，是哪个环节产生的」，查明后要求固化防护并清理残留。
+
+- **根因（外部机制，非项目代码）**：WorkBuddy 5.13.1 沙箱的 safe-delete 钩子（`CODEBUDDY_SAFE_DELETE_ENABLED=1` / `SANDBOX=1`；`sandbox-center-runtime-kit/shim` 的 `safe-bin/rm|rmdir|unlink`、`sitecustomize.py` 的 `os.remove`/`os.rmdir`/`shutil.rmtree`、`node-safe-delete-shim.cjs`）把会话内删除改写成「移入 Windows 回收站」（`genie-trash` / `SendToRecycleBin`）。回收站垃圾主要来自 pytest 每会话清理 `tmp_path`（实测单会话 8082 个目录/57MB）与我们的临时目录清理；批量删除超 `CODEBUDDY_SAFE_DELETE_BULK_THRESHOLD=50` 需审批（`codebuddy-safe-delete-bulk` 记录：一次请求 5867 条、一次获批 20111 条），被拒/中断则留下 `Temp/pytest-of-<用户名>/garbage-*` 残堆。`CODEBUDDY_SAFE_DELETE_ENABLED=0` 仅对 Python/Node shim 有效，bash `rm` shim 不读该变量。
+- **改动**：`scripts/run_full_suite.py` 与 `scripts/run_parallel_suite.py` 的 `suite_env()` 无条件置 `env["CODEBUDDY_SAFE_DELETE_ENABLED"]="0"`（`setdefault` 会被沙箱注入的 `=1` 压住，必须覆盖）；`scripts/ci_shards.py` 新增 `child_env()` 并传给 `_collect_files` 与各分片子进程。仅影响测试子进程删除改写，CI/无钩子环境无副作用；产品代码零改动。测试：`tests/test_run_full_suite.py`、`tests/test_run_parallel_suite.py` 断言覆盖 `=1` 场景；`tests/test_ci_workflows.py` 新增 `test_shard_script_forces_safe_delete_off_for_child_processes`。
+- **清理**：以 `CODEBUDDY_SAFE_DELETE_ENABLED=0` 的 Python 进程 `shutil.rmtree` 清掉 `%TEMP%\pytest-of-<用户名>` 下 46 个会话目录（36 个 `garbage-*` + 10 个 `pytest-*`，472.4MB；已确认回收站未新增条目）。注意 Python 3.11 无 `os.path.isjunction`，且 pytest 的 `*current` 是联接，删除时勿顺联接进入。
+- **验证**：相关测试 92 passed（`test_run_full_suite.py` + `test_run_parallel_suite.py` + `test_ci_workflows.py`）；ruff 净。**全量并行复测（不带前缀，验证脚本内置覆盖生效）**：7235 条 = **7220 passed / 15 skipped / 0 failed**，164.4s（2.7 分钟）；快照基线 7217→**7220 passed / 15 skipped**（收集 7232→7235，含 R28 新增 1 条）；`docs/DEVELOPMENT.md` §0/标准跑法段同步（三个脚本已内置开关）；`scripts/run_parallel_suite.py` 用法 docstring 同步（不再写「须手加前缀」）；台账目录重建校验（28 轮 / 201 段）。
+
+**R28 / 2026-12-17 追加：两仓整体排查（又一轮）——文档与 R27/R28 现状对齐、零残留**。用户口径「整体检查两个项目，看有没有不对照和残留」（部署教程不管）。
+
+- **修正的漂移**：① `DEVELOPMENT.md` §0 仍写「沙箱里跑全量须加 `CODEBUDDY_SAFE_DELETE_ENABLED=0`」，与 R28 三个脚本内置强制不对照 → 改为「裸跑全量 pytest 须加（R28 起三个全量脚本已内置，无需手加）」，并补全「改写回收站条目/可能吞汇总行」说明；② 文档多处写死「默认 8 并发」与 `default_jobs() = max(2, min(8, cpu))` 不一致 → §0、§10 标准跑法段、主仓 `AGENTS.md` 两处、vendor `AGENTS.md` 英文说明统一为「并发随 CPU 核数（上限 8、下限 2）」，本机 8 并发实测改记 R28 的 **164.4s（7235 条）**；R27 历史段保留 158.6s / 7217 的原始实测不改写。
+- **核对通过**：台账 `ledger_index.py --check` 一致（28 轮 / 201 段）；`docs/INDEX.md` 132 份 `PR-REPORT-*.md` 全部已登记（含 3 份 12-17 新报告）；主仓 `AGENTS.md` / `README.md` / `docs/DEVELOPMENT.md` 相对链接 0 失效；收集数复核 7235 与快照一致（新增 3 条 = R28 `test_ci_workflows` 1 条 + 工作区 `test_config_write_lock` / `test_pet_profiles` 各 1 条）；两仓 `git status` 无意外临时产物（仅预期改动与 5 个在途新文件）；`git diff --check` 干净。本轮无产品/测试代码改动（仅 R28 脚本 docstring 同步已记上一条）。
+
+**R28 / 2026-12-17 追加：两仓整体排查（第三轮）——工作区再出现的本机用户名 3 处已脱敏**
+
+- 用户口径「整体检查两个项目，看有没有不对照和残留」。
+- **本机用户名残留（已修）**：12-17 新增条目把 `pytest-of-<数字>` 写回了文档（`docs/DEVELOPMENT.md` 1 处、`docs/fork-deltas-archive.md` 2 处，都是 Temp 清理路径），全部只在**工作区未提交改动**里（HEAD / origin/main 没有，`git log -S` 全历史为空）；已按 12-14 脱敏同一写法换回 `<用户名>`。
+- **核对一致**：台账 `--check` 28 轮 / 202 段；`pet/__init__.py` = `4.4.58`（工作区）与 AGENTS / DEVELOPMENT §0 / README 更新日志一致（已提交 vendor main = `b408950` 即 `4.4.55`、ahead upstream 35，DEVELOPMENT 地图的「main = v4.4.55 + 35 笔」是已提交口径，无误）；DSH 宿主 `0.3.0-rc.3` 在 start-whale 两脚本 / package.json `dshReleases` / 部署教程 / AGENTS / DEVELOPMENT 一致（`rc.2` / `rc.1` 仅切换史与兼容表）；插件单测实测 644/644；§9 实证表 71 条；`docs/INDEX.md` 132 份 PR 报告与实际文件一一对应；两仓库匿名访问均 HTTP 200（公开）；本地 20 个上游标签未推、远端 `--tags` 0 条。
+- **未改（历史叙述）**：归档卷里 4 个 filter-repo 改写前的旧哈希（`8ae6b83` / `c911204` / `c4ceae3` / `a7e8e93`）已无法解析——改写当天已写明「所有 commit hash 已变」，属历史引文不改；工作区 `logs/` 里的用户名属已忽略目录（`logs/`（`*.log`）在 `.gitignore`），不入库。`AGENTS.md` 的「277 份上游编年文档」已随本轮更新为「约 280 份」（现 281 份已跟踪 / 284 个文件）。

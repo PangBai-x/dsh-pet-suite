@@ -33,12 +33,12 @@ NotRainMeow 与 DSH 同机 再加 1G
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --trusted-host 域名 --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host 域名 --no-open"
   }
 }
-ip命令：npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --host 公网ip --no-open
-域名命令：npx -y @deepseek-ai/dsh@0.3.0-rc.2 web  --trusted-host 域名 --no-open
-NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --host 内网ip  --trusted-host 公网ip --no-open
+ip命令：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 公网ip --no-open
+域名命令：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web  --trusted-host 域名 --no-open
+NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 内网ip  --trusted-host 公网ip --no-open
 
 5、建 Node 项目：/www/wwwroot/dsh-host/package.json：
 {
@@ -46,7 +46,7 @@ NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --host 内网ip  --trusted
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --trusted-host 域名 --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host 域名 --no-open"
   }
 }
 
@@ -87,7 +87,7 @@ WantedBy=multi-user.target
 
 start-dsh.sh 内容：
 #!/bin/sh
-exec npx -y @deepseek-ai/dsh@0.3.0-rc.2 web --no-open
+exec npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --no-open
 
 sudo systemctl daemon-reload && sudo systemctl enable --now whale-dsh
 sudo journalctl -u whale-dsh -f    # 启动时打印带 token 的完整 URL，记下 token

@@ -7,7 +7,7 @@
 
 ```
 upstream  = https://github.com/MerZlin/dsh-pet-indesktop   ← 只 fetch 做对比，永不 merge、永不 push
-origin    = https://github.com/PangBai-x/dsh-pet-indesktop  ← 我们自己的私有仓库；只往这里推，只推 main、不推标签
+origin    = https://github.com/PangBai-x/dsh-pet-indesktop  ← 我们自己的仓库（2026-12-16 起已公开）；只往这里推，只推 main、不推标签
 ```
 
 - 基座：`v4.4.0` 标签（`59c8bda3`）+ 上游 1 个 update.json 元数据提交（`34d810b1`，即 `upstream/main`）；此后的提交都是 fork 自己的，逐笔记在工作区 `docs/fork-deltas-archive.md`（归档卷）。
