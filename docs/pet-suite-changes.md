@@ -31,3 +31,5 @@
 **2026-12-17 · 插件发版 0.2.0（tag `v0.2.0` → GitHub Release）**：`package.json` 0.1.0 → 0.2.0（含 0.3.0 兼容、状态卡 openid 绑定等）；`tsc` 净、`node --test` 644/644、`npm pack` 产出 `dsh-pet-suite-0.2.0.tgz`；Release 资产与 digest 一致。
 
 **2026-12-17 · 文档分仓（R29）**：桌宠台账（归档卷 / 目录 / 生成器 `scripts/ledger_index.py`）、`UPSTREAM.md`、桌宠版本与 pytest 基线快照、全量测试标准跑法整体迁入桌宠仓；本仓删掉对应文件，新建本记录，`AGENTS.md` / `DEVELOPMENT.md` / `README.md` / 设计稿的引用改指桌宠仓。此后改桌宠只提交桌宠仓、改插件只提交本仓。同日整体排查：`AGENTS.md` 的 vendor `docs/` 计数校准为实测（约 289 份 / 17MB），删掉空的 `tools/__pycache__`；详见桌宠仓台账 R29 追加。
+
+**2026-12-18 · 打包口径改为三端只出 Chat 变体**：桌宠仓删除无 Chat 变体（`webm` / `gif`）与 `packaging/pet_entry_no_chat.py`，三端构建脚本与工作流只构建 `webm-chat`（`gif-chat` 仅本地调试），Release `v4.4.61` 的 4 个非 chat 资产已删除；本仓 `AGENTS.md` 打包条同步为 `scripts/build_onedir.ps1 -Variant webm-chat`。详见桌宠仓台账 `R30 / 2026-12-18` 追加。
