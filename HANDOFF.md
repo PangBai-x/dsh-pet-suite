@@ -10,6 +10,8 @@
 > 下方「当前状态」写的是 2026-11-21 的现场（"没有一行产品代码""插件尚未创建"）——**该描述已全部作废**：M0 探针、M1 core、M2 桌宠后端、M3 附件+语音三端均已完成。**任何状态判断只以 [docs/DEVELOPMENT.md §0](docs/DEVELOPMENT.md) 为准**；本文仅作历史快照，读前先假定其中"当前状态""下一步"章节均已过期。
 >
 > 2026-11-25 起：鲸鱼娘已切**独立 DSH_HOME**（`%USERPROFILE%\.dsh-whale`）+ `web` profile + `scripts/start-whale.cmd/.sh`；本文所有 `~/.dsh` / `--profile desktop` / pet-probe 宿主命令均已失效（`pet-probe` 仅留桌面侧）。
+>
+> 2026-12-17 起文档分仓：`UPSTREAM.md`、`docs/fork-deltas*.md`、台账生成器已迁入桌宠仓 `vendor/dsh-pet-indesktop/`（本文中这些路径均为历史引用）；本仓插件 / 文档侧变更记 [docs/pet-suite-changes.md](docs/pet-suite-changes.md)。
 
 ## 一、这个项目要做什么
 

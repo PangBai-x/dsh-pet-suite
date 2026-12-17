@@ -1,0 +1,33 @@
+# pet-suite-changes · 插件 / 主仓变更记录
+
+> 本仓（[`PangBai-x/dsh-pet-suite`](https://github.com/PangBai-x/dsh-pet-suite)）的改动记录：组合包 `pet-suite/`、`pet-probe/`、`mimo-pkg/`、`scripts/`、`tools/`，以及本仓文档（设计稿 / [DEVELOPMENT.md](DEVELOPMENT.md) / 部署教程 / 角色卡等）。**轻量**：按日期追加，不设编号、不设生成器。
+>
+> **桌宠侧（`vendor/dsh-pet-indesktop/`，独立仓库 [`PangBai-x/dsh-pet-indesktop`](https://github.com/PangBai-x/dsh-pet-indesktop)）的改动不记这里**：见桌宠仓的 [`docs/fork-deltas.md`](https://github.com/PangBai-x/dsh-pet-indesktop/blob/main/docs/fork-deltas.md)（目录）/ [`docs/fork-deltas-archive.md`](https://github.com/PangBai-x/dsh-pet-indesktop/blob/main/docs/fork-deltas-archive.md)（归档卷，只追加）、`UPSTREAM.md` 与 `AGENTS.md`。**2026-12-17 文档分仓前的旧台账整本留在桌宠仓**——它同帐记录了 2026-12-17 前的插件 / 文档侧改动（如 D 编号段、R7/R9/R12–R25 等），可按 D/R 编号去那边搜，不拆不回写。
+>
+> **分仓约定（2026-12-17 起）**：**改桌宠只提交桌宠仓；改插件 / 本仓文档只提交本仓。** 跨两仓的改动，两边各记自己那部分。
+
+## 怎么记
+
+- 在下方「记录」末尾按日期追加一段：`**YYYY-MM-DD · 一句话标题**`。正文写清「改了什么 + 为什么 + 验证结果」，一两段即可；同日多笔就多段。
+- 改了插件版本号 / 宿主兼容矩阵 / 部署命令的，把版本写进同一段。
+- 设计稿决策表的新行：D 编号冻结在 D190，新行用「日期 · 标题」或 `R<n> / 日期`（`R<n>` 指桌宠仓台账的轮次；本仓改动直接写日期或标题，不再领新 R 轮次）。
+
+## 记录
+
+**2026-12-13 · 插件侧「所有出声按所属档的 TTS 链」**：`POST /pet/v1/tts` 认 `entry`（按入口当前绑定档，`session_id` 优先）；档关闭语音生成 / 额度用完回 `403 tts-disabled`；缓存键改跟实际出声的那一环、逐环先查缓存再合成、失败环冷却 60s、缓存键进版本位。插件单测 642/642、`tsc` 净。桌宠侧配套（带档朗读、缓存键跟档跟音色、插件拒绝后不退本地引擎）与完整叙事见桌宠仓台账 `R24 / 2026-12-13`。
+
+**2026-12-14 · 插件兼容 DSH 0.3.0-rc.1**：`msedge-tts` 顶层静态 import 触发 0.3.0 加载器崩溃（`createRequire.resolve.paths`）→ 改 `import type` + 缓存动态 `import()`（`loadMsEdge`），双版本兼容；新增源码护栏。插件 643/643。
+
+**2026-12-14 · 宿主版本钉切到 0.3.0-rc.1**：`scripts/start-whale.sh/.cmd`、DEVELOPMENT §3/§4、两份部署教程、AGENTS 同步；`.sh` 加 Node 基线提示。真机 profile 需同步升级 `dshmarket@1.88.1` / `@xrn1997/dsh-session-delete@0.17.0`（否则 0.3.0 跳过这两个插件）。
+
+**2026-12-14 · 0.3.0 的 `/pet/v1` 全线 401 修复（兼容复查）**：0.3.0 `webServer.register` 的 `auth` 缺省改成 `required`，桌宠 Bearer 在 handler 之前被挡；`api.ts` 注册 `/pet/v1` 时声明 `auth: authPolicyFor` 选择器（`/pet/v1/health` 恒 anonymous；带 `Authorization` 头交回插件 token 门；只带 cookie 走宿主 `required`），handler 收 `peer`；0.2.2 不破。插件 644/644。
+
+**2026-12-16 · 宿主升级 DSH 0.3.0-rc.2（保留 rc.1 / 0.2.2-rc.5 兼容）**：逐包核查无破坏性变更，插件源码不改；版本钉与兼容范围同步，三版（rc.2 / rc.1 / 0.2.2-rc.5）隔离 HOME 实测通过。插件 644/644。
+
+**2026-12-16 · 插件改成可发布 npm 包 + GitHub Release 流水线**：`pet-suite/package` 可 `npm pack`（prepack = build + test，`scripts/publish.mjs`）；`.github/workflows/release-plugin.yml` 由 tag `v*` 触发打 tgz + sha256 挂 GitHub Release。详见桌宠仓台账 `R25 / 2026-12-16`。
+
+**2026-12-17 · 宿主升级 DSH 0.3.0-rc.3（保留 rc.2 / rc.1 / 0.2.2-rc.5）**：`dsh.compatibility.dshReleases` 增 `0.3.0-rc.3: compatible`（矩阵 4 项）；版本钉切 rc.3（start-whale 脚本 / 部署教程 / DEVELOPMENT / AGENTS）。rc.3 联网实测（health / overview / client bundle / cards / dump-config）通过，插件 644/644。
+
+**2026-12-17 · 插件发版 0.2.0（tag `v0.2.0` → GitHub Release）**：`package.json` 0.1.0 → 0.2.0（含 0.3.0 兼容、状态卡 openid 绑定等）；`tsc` 净、`node --test` 644/644、`npm pack` 产出 `dsh-pet-suite-0.2.0.tgz`；Release 资产与 digest 一致。
+
+**2026-12-17 · 文档分仓（R29）**：桌宠台账（归档卷 / 目录 / 生成器 `scripts/ledger_index.py`）、`UPSTREAM.md`、桌宠版本与 pytest 基线快照、全量测试标准跑法整体迁入桌宠仓；本仓删掉对应文件，新建本记录，`AGENTS.md` / `DEVELOPMENT.md` / `README.md` / 设计稿的引用改指桌宠仓。此后改桌宠只提交桌宠仓、改插件只提交本仓。同日整体排查：`AGENTS.md` 的 vendor `docs/` 计数校准为实测（约 289 份 / 17MB），删掉空的 `tools/__pycache__`；详见桌宠仓台账 R29 追加。
