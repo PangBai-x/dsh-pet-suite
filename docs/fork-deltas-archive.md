@@ -7,7 +7,7 @@
 <!-- ledger:timeline:start -->
 ## 按编号时间线
 
-共 203 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
+共 204 段，按日期排。「版本」只认标题里写了的：旧标题里的 `whale.N`（2026-12-14 起的写法是 `v4.4.N`，对照 `whale.N` = `v4.4.N`）；标题里没写的（插件 / 文档侧改动，或追加时没把版本写进标题）记 —。
 「所属轮次」= 这一段在归档卷里所在的 `### ▌R<n>` 条目。首段只用编号；「补记」「追加」的行在名字后面带这一段的标题（标题行里的原文，可以照着搜），名字全表唯一。
 
 | 编号 | 日期 | 所属轮次 | 版本 |
@@ -206,6 +206,7 @@
 | R25 / 12-16 · 插件改成可发布 npm 包 + GitHub Release 流水线（对照 PC2005-cloud/dsh-pet） | 2026-12-16 | R25 部署教程与环境 | — |
 | R23 / 12-16 · 素材包可随意改名（含中文），空清单不再说成网络故障（4.4.55） | 2026-12-16 | R23 全项目排查、方案变更与台账 | v4.4.55 |
 | R24 / 12-17 · 宿主升级 DSH 0.3.0-rc.3（插件兼容复查，同时保留 rc.2 / rc.1 / 0.2.2-rc.5） | 2026-12-17 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
+| R24 / 12-17 · 插件发版 0.2.0（tag `v0.2.0` 触发 GitHub Release） | 2026-12-17 | R24 TTS 音色、试听、档卡绑定与兜底 | — |
 | R23 / 12-17 · 两仓库整体排查——3 处现行口径滞后，实测基线全绿 | 2026-12-17 | R23 全项目排查、方案变更与台账 | — |
 | R23 / 12-17 · 全新安装默认无桌宠，托盘右键生成并起名后才出现（4.4.56） | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.56 |
 | R23 / 12-17 · 退出恢复主宠 + 起名只问一次（v4.4.57） | 2026-12-17 | R23 全项目排查、方案变更与台账 | v4.4.57 |
@@ -2702,6 +2703,13 @@ D74 把 tts 归并 core、live 改名 bilibili 之后，插件页每个组件行
 - **改动**：`pet-suite/package/package.json` 的 `dsh.compatibility.dshReleases` 增 `"0.3.0-rc.3": "compatible"`（rc.2 / rc.1 / 0.2.2-rc.5 保留，矩阵 4 项）；版本钉 `0.3.0-rc.2` → `0.3.0-rc.3`（`scripts/start-whale.cmd` / `start-whale.sh`、`docs/Linux部署教程.txt`、`docs/WindowsServer部署教程.md`、`docs/DEVELOPMENT.md` §3/§4、`AGENTS.md` 当前宿主行）；`.cmd` 保持 ASCII + CRLF。
 - **验证（隔离 HOME + 真机 web profile 副本，link 插件 + 真机已升级的 dshmarket 1.88.2 / dsh-session-delete 0.17.0）**：rc.3 `dsh web` 启动无 failed to import / 无 skipping；`/pet/v1/health` 200（coreReady true）、`/pet/v1/admin/overview` 200（4 组件 enabled:true；错 token 也 200，local-open 语义）、`/pet/v1/client/{wav,speech-text,webtts}.mjs` 200、合并 client bundle `plugins/??dsh-pet-suite/client.js` 200（26 万字节，含设置页标记）、`POST /pet/v1/admin/cards` create 200、`--dump-config` 4 条 pet-suite 行。旧版同口径冒烟：0.2.2-rc.5（3092）与 0.3.0-rc.1（3093）均 health/overview 200、4 组件 enabled、无 skipping/failed import（rc.2 上轮已实测过、本次未重跑；插件源码未变）。插件 `tsc -p . --noEmit` 净、全量 **644/644**。测试宿主均已停止。
 - **边界**：不改插件源码/测试，只切宿主钉点 + 兼容矩阵并做 rc.3 回归；真机需重启 DSH Web 到 rc.3 让新钉点生效。未提交 git。
+
+**R24 / 2026-12-17 追加：插件发版 0.2.0（tag `v0.2.0` 触发 GitHub Release）**。用户口径「提交打包发Releases把」。
+
+- **版本与内容**：`pet-suite/package/package.json`（含 `package-lock.json` 两处）`0.1.0` → `0.2.0`——本版覆盖 D167/D168/D169（状态卡最近 openid 进绑定下拉 + 手输、两块各显示已绑档入口数、overview 补下发卡库原文）与 R24 的 0.3.0 兼容（含 `msedge-tts` 延迟动态加载）、宿主钉 `0.3.0-rc.3` 兼容矩阵；README 的 Release 直链示例同步为 `v0.2.0/dsh-pet-suite-0.2.0.tgz`。
+- **本地验证**：系统 Node v26.15.0 / npm 11.21.3 下 `tsc -p . --noEmit` 净、`node --test ../test/*.test.mjs` **644/644**、`npm pack` 产出 `dsh-pet-suite-0.2.0.tgz`（366.1 kB / 81 files；prepack 自动 build+test）；台账 `ledger_index.py --check` 一致（28 轮 / 203 段）。
+- **提交与发布**：主仓 `d8c2260`（R24/R23/R27/R28 台账 + 文档基线 + 脚本 + 版本号 0.2.0）与 vendor `384ed6b`（4.4.56–4.58 + R27 并行器 + R28 防护）各自推 `main`（只推 main，不推 vendor 标签）；主仓打 `v0.2.0` 推 tag 触发 `.github/workflows/release-plugin.yml`（run 49992052170，success）。Release `v0.2.0` 已发布（非 draft / 非 prerelease）：匿名下载 `dsh-pet-suite-0.2.0.tgz` 365,481 字节，实算 sha256 `cd6da0ca24345fcf050e35c2dc9ba58a749f0629a07fb64f9f870adae99332f1`，与 Release 资产 digest 一致；包内 `package/package.json` 为 `dsh-pet-suite@0.2.0`、兼容矩阵 4 项齐全，四个必备文件（`dist/core.js` / `client/voice.mjs` / `cordis.patch.yml` / `package.json`）均在。
+- **顺带环境事实**：本机系统 Node 已由用户从 26.13.0 升到 26.15.0（npm 11.21.3），满足 0.3.0 engines `^24.22.3 || >=26.13.1`，不再有 EBADENGINE 警告；npx 缓存里 3 份验证遗留的 Node 26.14.0 副本（约 1.9 GB）已清（第 4 份此前已被 npm 自动清理），保留当前 rc.3 与 0.2.2-rc.5 回退缓存。
 
 ---
 
