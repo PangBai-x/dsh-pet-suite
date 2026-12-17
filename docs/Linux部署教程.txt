@@ -1,11 +1,11 @@
 Linux 部署教程（鲸鱼娘 × DSH 多通道）
-状态：v2.0（2026-12-08：跨机改为 Nginx 反代 127.0.0.1:3080 + 域名 + SSL；彻底移除 Tailscale）
+状态：v2.0（2026-12-08：跨机改为 Nginx 反代 127.0.0.1:3080 + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步）
 权威来源：设计稿 D14 + D177（推翻 D176 的 Tailscale 直连）。冲突时以设计稿为准。
 Windows 部署见 WindowsServer部署教程.md，共用索引见 服务器部署教程.md。
 
 操作系统
 20.04+ / Debian10+（推荐 Ubuntu 22.04/24.04、Debian 12）
-硬下限依据：Node 24.9+（当前锁 26 LTS，26.14.0）
+硬下限依据：DSH 0.3.0-rc.3 engines = ^24.22.3 || >=26.13.1（当前锁 26 LTS，26.15.1）
 
 硬件要求
 最低2C 2G 20SSD 上行1Mbps 下行2Mbps
@@ -23,7 +23,7 @@ NotRainMeow 与 DSH 同机 再加 1G
 
 2、宝塔-软件商店安装 Nginx、Node.js 版本管理器
 
-3、Node 版本管理器装 Node 26 LTS（node -v = v26.14.0+）
+3、Node 版本管理器装 Node 26 LTS（node -v = v26.15.1+）
 
 4、建站点：域名解析到服务器，宝塔申请合法 SSL 证书（Let's Encrypt，自动续期）
 
@@ -51,7 +51,7 @@ NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 内网ip  --trusted
 }
 
    宝塔-网站-Node项目-添加：项目目录 /www/wwwroot/dsh-host，启动选项 start，
-   Node 版本 v26.14.0，包管理器 npm/pnpm 均可，项目端口 3080，
+   Node 版本 v26.15.1，包管理器 npm/pnpm 均可，项目端口 3080，
    勾"不安装 node_module"（走 npx 无需本地依赖），运行用户按实际（root 亦可，权衡见 §6）。
 6、装插件：dsh plugin --profile web add dsh-pet-suite + 用户插件集；
    凭据写 <home>/.credentials.yaml（refs 段）；

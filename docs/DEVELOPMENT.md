@@ -90,8 +90,8 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | 组件 | 版本 | 位置 | 用于 |
 |---|---|---|---|
 | git | 2.56.0.windows.2 | PATH | fork 管理 |
-| Node.js | v26.13.0 | `D:\environment\nodejs` | 插件开发 |
-| npm / pnpm | 11.20.0 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
+| Node.js | v26.15.1 | `D:\environment\nodejs` | 插件开发 |
+| npm / pnpm | 11.21.3 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
 | **DSH Host（桌面侧）** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，个人使用（2026-11-24 起**不纳入本项目**，D41） | 仅桌面版个人数据 |
 | 鲸鱼娘宿主 | **0.3.0-rc.3**（start-whale 脚本钉死；2026-12-17 由 0.3.0-rc.2 切换，pet-suite 已兼容，见归档卷 R24 追加） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
 | 桌宠安装 | E:\Program Files\dsh-pet-standalone-webm-chat | PyInstaller onedir | M2 联调 |

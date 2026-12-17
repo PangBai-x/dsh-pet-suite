@@ -31,7 +31,40 @@ env:
   TAG: ${{ github.event.inputs.tag || github.ref_name }}
 
 jobs:
+  # 先在 Node 24（回退线）与 Node 26（推荐 LTS 线）上跑构建 + 全量单测，再进入打包发布。
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
+    defaults:
+      run:
+        working-directory: pet-suite/package
+
+    steps:
+      - name: 检出目标 tag 的代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: 安装 Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: pet-suite/package/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建 + 全量测试
+        run: npm run build && npm test
+
   release:
+    needs: test
     runs-on: ubuntu-latest
     timeout-minutes: 15
     defaults:

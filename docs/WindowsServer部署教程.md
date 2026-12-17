@@ -1,6 +1,6 @@
 # Windows Server 部署教程（鲸鱼娘 × DSH 多通道）
 
-> 状态：**v2.0（2026-12-08：跨机改为 Nginx 反代 `127.0.0.1:3080` + 域名 + SSL；彻底移除 Tailscale）**。
+> 状态：**v2.0（2026-12-08：跨机改为 Nginx 反代 `127.0.0.1:3080` + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步）**。
 > 权威来源：部署决策 = [设计稿 D14](./DSH原生人格与多通道-设计稿-v1.0.md)（D177 推翻 D176 的 Tailscale 直连）；部署待验证 = 设计稿 §17-19；host 形态实证 = 设计稿 §17-17/§17-18。本文与它们冲突时以设计稿为准。
 > Linux 部署见 [Linux部署教程](./Linux部署教程.txt)。两平台共用的索引页 = [服务器部署教程](./服务器部署教程.md)。
 
@@ -25,9 +25,9 @@
 
 ### 1.2 Node.js
 
-- `@deepseek-ai/dsh` engines = **`>= 24.9.0`**（npm view 实查 2026-11-22）——最低要求，`>=` 语义，任何 ≥ 24.9.0 都满足。
-- 推荐锁 **Node 26 LTS 线**（Active LTS，当前 26.14.0，官方支持至 2029-04）；Node 24 LTS 仍可作为已验证的回退线。不要用非 LTS 奇数版本（25.x / 27.x）做生产常驻。
-- 安装建议：宝塔 Node.js 版本管理器或 nvm-windows，装完确认 `node -v` = `v26.14.0`（或同线更高版本）。
+- `@deepseek-ai/dsh@0.3.0-rc.3` engines = **`^24.22.3 || >=26.13.1`**（npm view 实查 2026-12-18）——Node 24 线需 ≥ 24.22.3，Node 26 线需 ≥ 26.13.1。
+- 推荐锁 **Node 26 LTS 线**（Active LTS，当前 26.15.1，官方支持至 2029-04）；Node 24 LTS（≥ 24.22.3）仍可作为已验证的回退线。不要用非 LTS 奇数版本（25.x / 27.x）做生产常驻。
+- 安装建议：宝塔 Node.js 版本管理器或 nvm-windows，装完确认 `node -v` = `v26.15.1`（或同线更高版本）。
 
 ### 1.3 硬件预算（本地 STT 已移出服务器）
 
@@ -112,7 +112,7 @@
 }
 ```
 
-宝塔 → 网站 → Node 项目 → 添加：项目目录填 `/www/wwwroot/dsh-host`、启动选项选 `start`、Node 版本 `v26.14.0`、包管理器 npm 或 pnpm 均可（走 npx，不安装依赖时勾"不安装 node_module"）、项目端口 `3080`、运行用户按实际（root 亦可，权衡见 §6）。
+宝塔 → 网站 → Node 项目 → 添加：项目目录填 `/www/wwwroot/dsh-host`、启动选项选 `start`、Node 版本 `v26.15.1`、包管理器 npm 或 pnpm 均可（走 npx，不安装依赖时勾"不安装 node_module"）、项目端口 `3080`、运行用户按实际（root 亦可，权衡见 §6）。
 
 **方式 B：NSSM 服务化（Windows 原生）**
 
@@ -175,7 +175,7 @@ server {
 
 ## 5. 安装步骤（骨架，实机命令待部署期补齐）
 
-- [ ] 5.1 装 Node 26 LTS（宝塔 Node 版本管理器或 nvm-windows，`node -v` = v26.14.0+）
+- [ ] 5.1 装 Node 26 LTS（宝塔 Node 版本管理器或 nvm-windows，`node -v` = v26.15.1+）
 - [ ] 5.2 DSH 服务化（宝塔 Node 项目 / NSSM）+ pet-suite 装进 web profile；启动命令 = `npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host <你的域名> --no-open`，绑 `127.0.0.1:3080`
 - [ ] 5.3 装机组清单：`dsh plugin --profile web add` pet-suite + 用户插件集；凭据写 `<home>\.credentials.yaml`（refs 段）；`cordis.patch.yml` 填 workspacePath / chatChain / sttChain（参考本机 `profiles/web/cordis.patch.yml`）
 - [ ] 5.4 域名解析到服务器 + Nginx 反代 `127.0.0.1:3080` + 申请合法 SSL 证书（§3.4）
