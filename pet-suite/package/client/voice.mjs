@@ -1328,6 +1328,9 @@ window.__ModuleLoader__.load({
         const [status, setStatus] = useState('')
         const [saving, setSaving] = useState(false)
         const [showOpenidPicker, setShowOpenidPicker] = useState(false)
+        // 2026-12-18 官方 Bot 扫码连接：当前扫码会话（服务端单例，含二维码 data URL 与结果凭证）。
+        const [qrSession, setQrSession] = useState(null)
+        const [qrError, setQrError] = useState('')
         const [qqStatusData, setQqStatusData] = useState(null)
         const [qqStatusError, setQqStatusError] = useState(null)
         // 状态轮询上提到表单层（D73）：状态卡与「添加 openid」面板共用同一份数据，不双轮询。
@@ -1353,6 +1356,70 @@ window.__ModuleLoader__.load({
           const timer = setInterval(load, QQ_STATUS_POLL_MS)
           return () => { alive = false; clearInterval(timer) }
         }, [view])
+        useEffect(() => {
+          const sid = qrSession?.id
+          if (!sid) return undefined
+          let alive = true
+          let timer = null
+          const pollOnce = async () => {
+            try {
+              const res = await fetch(`/pet/v1/admin/qq/qr/status?id=${encodeURIComponent(sid)}`, { credentials: 'same-origin', cache: 'no-store' })
+              const body = await res.json().catch(() => null)
+              if (!alive) return false
+              if (!res.ok || !body?.ok) {
+                setQrError((body && body.error && body.error.message) || `HTTP ${res.status}`)
+                return false
+              }
+              const s = body.session
+              if (!s || s.id !== sid) {
+                setQrSession(null)
+                setQrError('扫码会话已结束，请重新生成二维码')
+                return false
+              }
+              setQrSession(s)
+              if (s.state === 'success') {
+                const fallback = normalizeQqDraft(snapshot?.value)
+                setDraft((prev) => {
+                  const cur = prev ?? {
+                    ...fallback,
+                    adminQqsText: fallback.adminQqs.join(', '),
+                    ownerOpenidsText: fallback.official.ownerOpenids.join(', '),
+                  }
+                  return {
+                    ...cur,
+                    official: {
+                      ...cur.official,
+                      appId: s.appId || cur.official.appId,
+                      appSecret: s.appSecret || cur.official.appSecret,
+                      enabled: true,
+                    },
+                  }
+                })
+                setQrError('')
+                setStatus(`扫码成功：已填入 AppID ${s.appId}（AppSecret 一并填入）并勾选启用，点「保存」后生效`)
+                return false
+              }
+              if (s.state === 'failed' || s.state === 'timeout') {
+                setQrError(s.error || (s.state === 'timeout' ? '等待扫码超时，请重新生成二维码' : '扫码连接失败'))
+                return false
+              }
+              if (s.state === 'canceled') {
+                setQrSession(null)
+                return false
+              }
+              return true
+            } catch (error) {
+              if (alive) setQrError(error?.message || '网络错误')
+              return false
+            }
+          }
+          const loop = async () => {
+            const keep = await pollOnce()
+            if (alive && keep) timer = setTimeout(loop, 1500)
+          }
+          loop()
+          return () => { alive = false; if (timer) clearTimeout(timer) }
+        }, [qrSession?.id])
         if (view === 'summary') {
           return h('span', null, 'QQ 双传输（官方 Bot + OneBot 11，可并存）：文本 + 语音（silk）闭环 + D23 群闸门；未绑档静默丢弃（D22）')
         }
@@ -1363,6 +1430,36 @@ window.__ModuleLoader__.load({
         const patch = (next) => { setStatus(''); setDraft({ ...base, ...next }) }
         const patchOnebot = (next) => patch({ onebot: { ...base.onebot, ...next } })
         const patchOfficial = (next) => patch({ official: { ...base.official, ...next } })
+        // 2026-12-18 官方 Bot 扫码连接：生成二维码 → 1.5s 轮询 → 成功自动填 AppID/AppSecret。
+        // 服务端会话是单例；二维码过期由服务端/SDK 自动换新码（每次轮询带回最新 qr）。
+        const startQrConnect = async () => {
+          if (!writable) return
+          setQrError('')
+          setQrSession(null)
+          try {
+            const res = await fetch('/pet/v1/admin/qq/qr/start', {
+              method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' }, body: '{}',
+            })
+            const body = await res.json().catch(() => null)
+            if (!res.ok || !body?.ok) throw new Error((body && body.error && body.error.message) || `HTTP ${res.status}`)
+            if (body.session) setQrSession(body.session)
+          } catch (error) {
+            setQrError(error?.message || '网络错误')
+          }
+        }
+        const cancelQrConnect = async () => {
+          const sid = qrSession?.id
+          setQrSession(null)
+          setQrError('')
+          try {
+            await fetch('/pet/v1/admin/qq/qr/cancel', {
+              method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+              body: JSON.stringify(sid ? { id: sid } : {}),
+            })
+          } catch {
+            /* 取消失败不阻断：服务端会话 5 分钟自动超时 */
+          }
+        }
         // D73：「添加 openid」面板数据源 = 状态轮询的 official.lastOpenids（新者在前，≤10）。
         const seenOpenids = (qqStatusData?.official?.lastOpenids || []).slice(0, 10)
         const currentOwners = String(base.ownerOpenidsText || '')
@@ -1446,6 +1543,48 @@ window.__ModuleLoader__.load({
             disabled: !writable, onChange: (e) => onChange(e.currentTarget.value),
           }))
         const titles = { general: 'QQ · 通用配置', onebot: 'QQ · OneBot 11', official: 'QQ · 官方 Bot' }
+        // 2026-12-18 官方 Bot 扫码连接区（QQ 开放平台第三方 Agent 扫码 SDK）：
+        // 手机 QQ 扫码授权后自动填 AppID / AppSecret，用户点底部「保存」生效。
+        const qrPanel = h('div', {
+          style: {
+            border: '1px solid var(--border, rgba(127,127,127,.35))', borderRadius: 8, padding: 10,
+            display: 'flex', flexDirection: 'column', gap: 8,
+          },
+        },
+        h('strong', { style: { fontSize: 12.5 } }, '扫码连接（手机 QQ 扫二维码自动获取 AppID / AppSecret）'),
+        h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7, lineHeight: 1.6 } },
+          '点「生成二维码」后用手机 QQ 扫码，在手机上选择要连接的 QQ 机器人并确认；成功后自动填入下方 AppID 与 AppSecret 并勾选启用（仍需点底部「保存」生效）。'
+          + '二维码 5 分钟内有效，过期会自动换新码；AppSecret 只在内存里保留到本轮扫码会话结束。'),
+        h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+          h('button', {
+            type: 'button',
+            style: { ...buttonStyle, fontWeight: 600 },
+            disabled: !writable || qrSession?.state === 'pending',
+            onClick: startQrConnect,
+          }, qrSession?.state === 'pending' ? '等待手机扫码…' : '生成二维码（扫码连接）'),
+          qrSession?.state === 'pending'
+            ? h('button', { type: 'button', style: { ...buttonStyle }, disabled: !qrSession?.id, onClick: cancelQrConnect }, '取消扫码')
+            : null),
+        qrSession?.state === 'pending' && qrSession?.qr
+          ? h('div', { style: { display: 'flex', gap: 12, alignItems: 'center', flexWrap: 'wrap' } },
+            h('img', {
+              src: qrSession.qr,
+              alt: 'QQ 机器人扫码连接二维码',
+              width: 180,
+              height: 180,
+              style: { width: 180, height: 180, borderRadius: 6, background: '#fff', padding: 4, boxSizing: 'border-box' },
+            }),
+            h('div', { style: { fontSize: 11.5, opacity: 0.75, lineHeight: 1.8 } },
+              '打开手机 QQ → 扫一扫', h('br'), '选择要连接的 QQ 机器人并确认',
+              qrSession?.refreshes
+                ? h('div', { style: { opacity: 0.8 } }, `二维码已自动刷新 ${qrSession.refreshes} 次`)
+                : null))
+          : qrSession?.state === 'pending'
+            ? h('p', { style: { margin: 0, fontSize: 11.5, opacity: 0.7 } }, '正在向 QQ 开放平台申请二维码…')
+            : null,
+        qrError
+          ? h('div', { style: { fontSize: 11.5, color: 'var(--destructive, #d9534f)', wordBreak: 'break-all' } }, `扫码连接失败：${qrError}`)
+          : null)
         const intros = {
           general: '群内默认仅 @ 触发；「获取群内全部消息」开关在这里，OneBot 与官方 Bot 共用（开启后非 @ 群消息只记日志、不回复）。主人不受群闸门抑制。未绑档的入口消息静默丢弃、不自动建档（D22）。任何语音失败都会自动降级补发文本（红线 7）。搜索 / 推理按通道配置；回复字数上限按档设置，档与入口里每个档卡单独填。',
           onebot: '插件作为 ws 客户端主动连协议端（NotRainMeow 等，同机 127.0.0.1 或公网域名 + HTTPS 反代，禁止裸 HTTP 公网）。管理员 QQ 号在这里配，两种传输可并存。',
@@ -1518,6 +1657,7 @@ window.__ModuleLoader__.load({
               textInput(base.adminQqsText, (v) => patch({ adminQqsText: v }), { placeholder: '如 10000, 12345', disabled: !writable }))
           ) : null,
           tab === 'official' ? h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+            qrPanel,
             h('div', { style: { display: 'flex', flexDirection: 'column', gap: 10 } },
               h('strong', { style: { fontSize: 13 } }, '官方 Bot（QQ 开放平台，D70）'),
               h('label', { style: { display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5 } },

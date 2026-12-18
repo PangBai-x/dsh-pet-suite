@@ -59,6 +59,7 @@ import { DEFAULT_PROACTIVE_PROMPT, filterProactiveEvents, type ProactiveService 
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
 import { getLiveService } from './live.js'
 import { getQqService } from './qq.js'
+import { QqQrManager } from './qq-qr.js'
 import { normalizeOwnerTitle, normalizeReplyCharLimit, PET_ENTRIES } from './model.js'
 
 export const API_VERSION = '0.1.0'
@@ -83,6 +84,8 @@ export interface ApiDeps {
   log?(message: string): void
   /** R26 主动唤醒：overview 的对话清单、管理 op、桌宠取件。 */
   proactive?: ProactiveService
+  /** 2026-12-18 官方 Bot 扫码连接会话管理器（测试注入；缺省 registerApi 自建）。 */
+  qqQr?: QqQrManager
 }
 
 /** D44 档与入口只读总览（设置 → 鲸鱼娘）：档、绑定、档内对话、组件状态。 */
@@ -431,6 +434,12 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     return () => {}
   }
 
+  // 2026-12-18 官方 Bot 扫码连接：一个 registerApi 实例一轮会话（插件卸载即中止轮询并丢凭据）。
+  const qrManager = deps.qqQr ?? new QqQrManager({
+    source: 'dsh-pet-suite',
+    log: (message) => deps.log?.(message),
+  })
+
   const dispatch = async (
     req: import('node:http').IncomingMessage,
     res: import('node:http').ServerResponse,
@@ -756,6 +765,23 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       const qq = getQqService()
       if (!qq) return sendError(res, 404, 'qq-component-disabled', 'QQ 组件未启用（插件页「包含的组件」里开启 qq）')
       return sendJson(res, 200, { ok: true, ...qq.status() }, echo)
+    }
+
+    // ── 2026-12-18 官方 Bot「扫码连接」（QQ 开放平台第三方 Agent 扫码 SDK）──────
+    // 设置页点「生成二维码」→ start 起一轮扫码会话（手机 QQ 扫码授权）→ 客户端轮询
+    // status 拿二维码图片与结果（成功 = AppID/AppSecret，由设置页填进草稿再保存）。
+    // 走管理面鉴权（admin token / 宿主 cookie），与其它 /pet/v1/admin/* 同门。
+    if (normalized === '/pet/v1/admin/qq/qr/start' && req.method === 'POST') {
+      const session = await qrManager.start()
+      return sendJson(res, 200, { ok: true, session, time: Date.now() }, echo)
+    }
+    if (req.method === 'GET' && normalized === '/pet/v1/admin/qq/qr/status') {
+      const session = qrManager.status(query.get('id') || undefined)
+      return sendJson(res, 200, { ok: true, session, time: Date.now() }, echo)
+    }
+    if (normalized === '/pet/v1/admin/qq/qr/cancel' && req.method === 'POST') {
+      const session = qrManager.cancel()
+      return sendJson(res, 200, { ok: true, session, time: Date.now() }, echo)
     }
 
     // GET /pet/v1/live/status —— 直播组件运行状态（M6 前置/D66）：B 站连接/在线门/
@@ -1194,7 +1220,10 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       },
     })
     ctx.logger?.info?.('[pet-suite] /pet/v1 API 已注册（core row M1）')
-    return dispose
+    return () => {
+      qrManager.dispose()
+      dispose()
+    }
   }, 'dsh-pet-suite: /pet/v1 API')
 }
 

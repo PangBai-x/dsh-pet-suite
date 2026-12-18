@@ -75,7 +75,9 @@
   },
   "dependencies": {
     "@deepseek-ai/schemastery": "^3.19.0",
+    "@tencent-connect/qqbot-connector": "^1.2.0",
     "msedge-tts": "^2.1.1",
+    "qrcode-generator": "^2.0.4",
     "sherpa-onnx-node": "^1.13.8",
     "silk-wasm": "^3.7.1"
   }
