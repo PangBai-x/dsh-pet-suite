@@ -347,3 +347,23 @@ test('合成路由：全链失败仍是 502 tts-failed（逐环原因原样带�
   assert.match(failed.body.error.message, /全部合成供应商失败/)
   assert.match(failed.body.error.message, /main down/)
 })
+
+test('TTS 缓存按「最终生效环 + 音色 + 文本」共用：同档同文只合成一次', async (t) => {
+  const api = makeRouteApi()
+  t.after(api.cleanup)
+  const synth = async (body) => {
+    const response = await api.call('POST', '/pet/v1/tts', { body, headers: { 'x-pet-client-id': 'pet' } })
+    assert.equal(response.status, 200, JSON.stringify(response.body))
+    return response.body
+  }
+  api.state.calls.length = 0
+  const first = await synth({ text: '同一句回复。', session_id: 'sess-pet' })
+  assert.equal(first.cached, false)
+  const second = await synth({ text: '同一句回复。', session_id: 'sess-pet' })
+  assert.equal(second.cached, true, '桌宠回复朗读与 Web 朗读同会话同文本 → 直接命中同一份缓存')
+  assert.equal(second.key, first.key)
+  const byEntry = await synth({ text: '同一句回复。', entry: 'pet-ai' })
+  assert.equal(byEntry.cached, true, '只知道入口但落到同一档 → 同一个键')
+  assert.equal(byEntry.key, first.key)
+  assert.equal(api.state.calls.length, 1, '同一段文本只合成了一次')
+})

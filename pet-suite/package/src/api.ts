@@ -951,6 +951,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     // POST /pet/v1/sessions/{id}/voice —— 语音输入（M3.3，D17）：STT → 转写作为
     // 用户消息（可选截图同条进视觉路由）→ SSE 同 messages；STT 失败显式报错不入
     // 会话（红线 7）；D22 频次闸门按入口所属档计（stt capability）。
+    // 2026-12-19：没录到语音的「截图并发送」只发截图——audio 可省，只要 screenshot 非空
+    // （跳过 STT 与档的 STT 闸门/计次，按图提问走视觉模型）。
     const voiceId = matchVoicePath(normalized)
     if (req.method === 'POST' && voiceId) {
       let body: { audio?: unknown; screenshot?: unknown; client_msg_id?: unknown }
@@ -959,44 +961,52 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       } catch {
         return sendError(res, 400, 'bad-request', '请求体不是合法 JSON')
       }
-      if (typeof body.audio !== 'string' || !body.audio) {
-        return sendError(res, 400, 'invalid-audio', 'audio 必须是非空 base64 WAV')
+      const hasAudio = typeof body.audio === 'string' && body.audio.length > 0
+      const hasScreenshot = typeof body.screenshot === 'string' && body.screenshot.length > 0
+      if (!hasAudio && !hasScreenshot) {
+        return sendError(res, 400, 'invalid-audio', 'audio 必须是非空 base64 WAV（或提供 screenshot 只发截图）')
       }
-      const decoded = Buffer.from(body.audio, 'base64')
-      if (decoded.length === 0 || decoded.length > MAX_STT_BYTES) {
-        return sendError(res, 413, 'audio-too-large', `音频超过上限 ${MAX_STT_BYTES} 字节`)
-      }
-      const info = parseWavHeader(new Uint8Array(decoded))
-      if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
-      if (cfg.sttChain.length === 0) {
-        return sendError(res, 503, 'stt-unavailable', `STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
+      let decoded: Buffer | null = null
+      let info: ReturnType<typeof parseWavHeader> = null
+      if (hasAudio) {
+        decoded = Buffer.from(body.audio as string, 'base64')
+        if (decoded.length === 0 || decoded.length > MAX_STT_BYTES) {
+          return sendError(res, 413, 'audio-too-large', `音频超过上限 ${MAX_STT_BYTES} 字节`)
+        }
+        info = parseWavHeader(new Uint8Array(decoded))
+        if (!info) return sendError(res, 400, 'invalid-audio', 'audio 不是合法 WAV（桌宠录音直进 16k 单声道）')
+        if (cfg.sttChain.length === 0) {
+          return sendError(res, 503, 'stt-unavailable', `STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
+        }
       }
 
       const entry = entryOfSessionFromStore(voiceId, deps.store)
       if (!entry) return sendError(res, 404, 'session-not-found', `会话不在 pet 映射中：${voiceId}`)
       const resolved = resolveEntry(entry, deps.store.get())
       if (!resolved.ok) return sendError(res, 409, resolved.code, resolved.message)
-      if (deps.sttGate) {
+      if (hasAudio && deps.sttGate) {
         const gate = deps.sttGate(resolved.slot.id)
         if (!gate.allowed) return sendError(res, 403, 'stt-disabled', gate.reason ?? '当前档未开放语音识别（D22）')
       }
 
-      const chain = new SttChain(cfg.sttChain)
-      let transcript: string
-      try {
-        const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
-        transcript = result.text
-      } catch (error) {
-        return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
-      }
-      if (!transcript.trim()) {
-        return sendError(res, 422, 'stt-empty', '未识别到语音内容，请再试一次')
+      let transcript = ''
+      if (hasAudio && decoded && info) {
+        const chain = new SttChain(cfg.sttChain)
+        try {
+          const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
+          transcript = result.text
+        } catch (error) {
+          return sendError(res, 502, 'stt-failed', error instanceof Error ? error.message : String(error))
+        }
+        if (!transcript.trim()) {
+          return sendError(res, 422, 'stt-empty', '未识别到语音内容，请再试一次')
+        }
       }
 
       // 可选截图：同条消息进视觉路由（D17「截图并发送」；M3.1 附件协议复用）
       const refBlocks: AttachmentRefBlock[] = []
-      if (typeof body.screenshot === 'string' && body.screenshot) {
-        const shotBuffer = Buffer.from(body.screenshot, 'base64')
+      if (hasScreenshot) {
+        const shotBuffer = Buffer.from(body.screenshot as string, 'base64')
         const mediaType = sniffImageMediaType(new Uint8Array(shotBuffer))
         if (!mediaType) return sendError(res, 400, 'unsupported-image-type', 'screenshot 仅支持 png/jpeg/webp/gif')
         const store = getService(ctx, 'attachments') as AttachmentsServiceLike | undefined
@@ -1053,13 +1063,14 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
           requestId,
           sessionId: voiceId,
           mode: 'queue',
-          content: buildPromptContent(transcript, refBlocks),
+          // 纯截图（无语音）给一句中性占位文本：模型需要可回应的文本块（同 QQ 纯图消息口径）。
+          content: buildPromptContent(transcript.trim() ? transcript : '请看这张截图。', refBlocks),
         }, AbortSignal.timeout(QUERY_TIMEOUT_MS)), 'prompt')
       } catch (error) {
         sub.dispose()
         return sendError(res, 500, 'prompt-failed', error instanceof Error ? error.message : String(error))
       }
-      deps.sttCommit?.(resolved.slot.id)
+      if (hasAudio) deps.sttCommit?.(resolved.slot.id)
       sub.attach(res) // SSE 头 + attach 前缓冲冲刷；done/error/客户端断开均显式收尾
       return
     }
