@@ -75,6 +75,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 宿主（2026-11-25 双 home 收尾）：**鲸鱼娘 = 独立 home `%USERPROFILE%\.dsh-whale` 的 `web` profile**
 （`profiles/web`：bundles=[dsh-base, dsh-web-app, dsh-pet-suite]，插件配置在 `cordis.patch.yml`）；
 启动 = `scripts/start-whale.cmd`（Windows）/ `scripts/start-whale.sh`（Linux），端口 **3001**（D78：本机开发默认，也是桌宠默认 base_url 与探活候选，双方零配置互通；服务器部署走 **3080**（D177，Nginx 反代到 127.0.0.1:3080，不对公网开放））。
+Windows 脚本自 2026-12-19 起为**局域网模式**：默认绑本机内网 IP（`192.168.1.166`，DHCP 可能变，用 `set WHALE_HOST=<新 IP>` 覆盖），加 `--trusted-host`；另一台桌宠须把 `base_url` 显式设为 `http://<该 IP>:3001`（默认 loopback 不可用），且 Windows 防火墙要入站放行 TCP 3001。Linux 脚本仍只绑 loopback、走 Nginx 反代（D177）。
 **`pet-probe` 留在桌面侧 `~/.dsh`**（用户裁定「给桌面版的 pet-probe」），只作桌面侧协议验证/M0 历史证据，不再承载鲸鱼娘验收。
 provider key 在 `<DSH_HOME>/.credentials.yaml`（whale home 与桌面侧**各一份、不共享**——双 home 的代价，事实 44），宿主启动自行加载，**不需要 shell 传环境变量**（事实 41）。
 STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（未存，§17-30 待 key 活测）——均已写入 whale home 凭据副本（双 home 前从 `~/.dsh` 拷贝）。
