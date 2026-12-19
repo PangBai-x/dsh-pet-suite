@@ -1,11 +1,11 @@
 Linux 部署教程（鲸鱼娘 × DSH 多通道）
-状态：v2.0（2026-12-08：跨机改为 Nginx 反代 127.0.0.1:3080 + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步）
+状态：v2.0（2026-12-08：跨机改为 Nginx 反代 127.0.0.1:3080 + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步；2026-12-19：DSH 钉 0.3.0-rc.4）
 权威来源：设计稿 D14 + D177（推翻 D176 的 Tailscale 直连）。冲突时以设计稿为准。
 Windows 部署见 WindowsServer部署教程.md，共用索引见 服务器部署教程.md。
 
 操作系统
 20.04+ / Debian10+（推荐 Ubuntu 22.04/24.04、Debian 12）
-硬下限依据：DSH 0.3.0-rc.3 engines = ^24.22.3 || >=26.13.1（当前锁 26 LTS，26.15.1）
+硬下限依据：DSH 0.3.0-rc.4 engines = ^24.22.3 || >=26.13.1（当前锁 26 LTS，26.15.1）
 
 硬件要求
 最低2C 2G 20SSD 上行1Mbps 下行2Mbps
@@ -33,12 +33,12 @@ NotRainMeow 与 DSH 同机 再加 1G
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host 域名 --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --trusted-host 域名 --no-open"
   }
 }
-ip命令：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 公网ip --no-open
-域名命令：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web  --trusted-host 域名 --no-open
-NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 内网ip  --trusted-host 公网ip --no-open
+ip命令：npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --host 公网ip --no-open
+域名命令：npx -y @deepseek-ai/dsh@0.3.0-rc.4 web  --trusted-host 域名 --no-open
+NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --host 内网ip  --trusted-host 公网ip --no-open
 
 5、建 Node 项目：/www/wwwroot/dsh-host/package.json：
 {
@@ -46,7 +46,7 @@ NAT服务器：npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --host 内网ip  --trusted
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host 域名 --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --trusted-host 域名 --no-open"
   }
 }
 
@@ -87,7 +87,7 @@ WantedBy=multi-user.target
 
 start-dsh.sh 内容：
 #!/bin/sh
-exec npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --no-open
+exec npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --no-open
 
 sudo systemctl daemon-reload && sudo systemctl enable --now whale-dsh
 sudo journalctl -u whale-dsh -f    # 启动时打印带 token 的完整 URL，记下 token

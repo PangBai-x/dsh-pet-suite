@@ -1,6 +1,6 @@
 # Windows Server 部署教程（鲸鱼娘 × DSH 多通道）
 
-> 状态：**v2.0（2026-12-08：跨机改为 Nginx 反代 `127.0.0.1:3080` + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步）**。
+> 状态：**v2.0（2026-12-08：跨机改为 Nginx 反代 `127.0.0.1:3080` + 域名 + SSL；彻底移除 Tailscale；2026-12-18：Node 26.15.1 / DSH 0.3.0-rc.3 engines 口径同步；2026-12-19：DSH 钉 0.3.0-rc.4）**。
 > 权威来源：部署决策 = [设计稿 D14](./DSH原生人格与多通道-设计稿-v1.0.md)（D177 推翻 D176 的 Tailscale 直连）；部署待验证 = 设计稿 §17-19；host 形态实证 = 设计稿 §17-17/§17-18。本文与它们冲突时以设计稿为准。
 > Linux 部署见 [Linux部署教程](./Linux部署教程.txt)。两平台共用的索引页 = [服务器部署教程](./服务器部署教程.md)。
 
@@ -25,7 +25,7 @@
 
 ### 1.2 Node.js
 
-- `@deepseek-ai/dsh@0.3.0-rc.3` engines = **`^24.22.3 || >=26.13.1`**（npm view 实查 2026-12-18）——Node 24 线需 ≥ 24.22.3，Node 26 线需 ≥ 26.13.1。
+- `@deepseek-ai/dsh@0.3.0-rc.4` engines = **`^24.22.3 || >=26.13.1`**（npm view 实查 2026-12-19）——Node 24 线需 ≥ 24.22.3，Node 26 线需 ≥ 26.13.1。
 - 推荐锁 **Node 26 LTS 线**（Active LTS，当前 26.15.1，官方支持至 2029-04）；Node 24 LTS（≥ 24.22.3）仍可作为已验证的回退线。不要用非 LTS 奇数版本（25.x / 27.x）做生产常驻。
 - 安装建议：宝塔 Node.js 版本管理器或 nvm-windows，装完确认 `node -v` = `v26.15.1`（或同线更高版本）。
 
@@ -107,7 +107,7 @@
   "version": "1.0.0",
   "private": true,
   "scripts": {
-    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host <你的域名> --no-open"
+    "start": "npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --trusted-host <你的域名> --no-open"
   }
 }
 ```
@@ -122,7 +122,7 @@ nssm set whale-dsh AppRestartDelay 5000
 nssm start whale-dsh
 ```
 
-把 `npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host <你的域名> --no-open` 写成独立 cmd 再注册服务。启动时打印的带 token URL 记下 token。
+把 `npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --trusted-host <你的域名> --no-open` 写成独立 cmd 再注册服务。启动时打印的带 token URL 记下 token。
 
 ### 3.4 Nginx 反代配置
 
@@ -176,7 +176,7 @@ server {
 ## 5. 安装步骤（骨架，实机命令待部署期补齐）
 
 - [ ] 5.1 装 Node 26 LTS（宝塔 Node 版本管理器或 nvm-windows，`node -v` = v26.15.1+）
-- [ ] 5.2 DSH 服务化（宝塔 Node 项目 / NSSM）+ pet-suite 装进 web profile；启动命令 = `npx -y @deepseek-ai/dsh@0.3.0-rc.3 web --trusted-host <你的域名> --no-open`，绑 `127.0.0.1:3080`
+- [ ] 5.2 DSH 服务化（宝塔 Node 项目 / NSSM）+ pet-suite 装进 web profile；启动命令 = `npx -y @deepseek-ai/dsh@0.3.0-rc.4 web --trusted-host <你的域名> --no-open`，绑 `127.0.0.1:3080`
 - [ ] 5.3 装机组清单：`dsh plugin --profile web add` pet-suite + 用户插件集；凭据写 `<home>\.credentials.yaml`（refs 段）；`cordis.patch.yml` 填 workspacePath / chatChain / sttChain（参考本机 `profiles/web/cordis.patch.yml`）
 - [ ] 5.4 域名解析到服务器 + Nginx 反代 `127.0.0.1:3080` + 申请合法 SSL 证书（§3.4）
 - [ ] 5.5 防火墙/安全组落地（§2.2：只开 TCP 443，可选 80；**3080 与所有 UDP 不开放**）
