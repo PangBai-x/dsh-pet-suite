@@ -117,6 +117,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | ffmpeg 不在 PATH | 桌宠开发用 `imageio-ffmpeg` wheel 即可自足（安装版内嵌 0.6.0 实证）；TTS silk 转码才需要系统 ffmpeg | 可 `winget install Gyan.FFmpeg`（M4/M5 前补） |
 | `dsh` CLI 不在 PATH | 插件安装/管理命令 | 用 `npx -y @deepseek-ai/dsh <cmd>` 或 `pnpm dlx @deepseek-ai/dsh <cmd>` |
 | ~~profile 是 `desktop` 不是设计稿示例的 `web`~~ | **已作废（D41）** | 历史：本机曾一律 `--profile desktop`。**现行**：鲸鱼娘 = `DSH_HOME=%USERPROFILE%\.dsh-whale` + `scripts/start-whale.*`（`web` profile）；桌宠默认连 `127.0.0.1:3001`（D78），脚本端口同为 3001 |
+| GitHub **写**操作经系统代理握手失败（2026-12-19 实测两次：`git push` → `schannel: failed to receive handshake, SSL/TLS connection failed`；Release 资产上传 → `SSLEOFError`） | 推 main / 传资产直接失败（fetch、jsdelivr 读操作多半正常，容易误判成网络断了） | 只对单条命令直连，**不改全局代理**：git 用 `git -c http.proxy= push --no-follow-tags origin main:main`；GitHub API / 资产上传用 `curl --noproxy '*'`。推送纪律不变：**只推 `main`，绝不推标签**（桌宠仓本地带着上游 `v*` 标签，推上去触发三端构建） |
 
 ---
 
