@@ -74,9 +74,18 @@ export const TTS_CACHE_MAX_FILES = 400
 /** R24 追加：缓存键的版本位。缓存键改成跟**实际出声的那一环**之后，旧缓存里「兜底音频挂在
  *  链首键下」的文件不能再被当成链首命中（那会让一句话永远离开档里配的音色），整批作废。 */
 const TTS_CACHE_SALT = 'per-ring'
-/** R24 追加：一个环失败后的冷却时长。冷却期内后续请求直接跳过它、用下一环（含下一环
- *  已有的缓存），不必每句都先去撞一次它的超时；冷却到期再试一次，恢复了就回到它。 */
+/** R24 追加：一个环**慢失败**（撞满超时那一类）后的冷却时长。冷却期内后续请求直接跳过
+ *  它、用下一环（含下一环已有的缓存），不必每句都先去撞一次它的超时；冷却到期再试一次，
+ *  恢复了就回到它。 */
 export const TTS_RING_RETRY_MS = 60_000
+/** 2026-12-19：**快失败**（限流 / 5xx / 连接被重置，`TTS_SLOW_FAIL_MS` 内就回错）只冷却
+ *  这么久。此前不分快慢一律 60 秒：主环抖一下，接下来一分钟每句都是备环甚至 Edge 的
+ *  音色（用户反馈「偶现音色与设定不一致」）。快失败重试一次只付一次往返，值得早点回问。 */
+export const TTS_RING_RETRY_FAST_MS = 10_000
+/** 一次失败耗时达到这个数算「慢失败」。 */
+export const TTS_SLOW_FAIL_MS = 5_000
+/** 观测面保留的最近合成记录条数（`GET /pet/v1/debug/tts-trace`）。 */
+export const TTS_TRACE_MAX = 60
 /** D157：试听「无声」的常见根因是 200 空响应/JSON 错误体被当成音频返回。 */
 const MIN_AUDIO_BYTES = 256
 
@@ -130,6 +139,28 @@ export interface TtsResult {
   ms: number
   /** 实际使用的环 id（诊断/回退可见，红线 7）。 */
   ring: string
+  /** 实际出声的环在设置里的名字（自定义名 > 渠道 id > 协议 id；Edge 兜底 = `edge-tts`）。 */
+  ringName: string
+}
+
+/** 2026-12-19：一次合成的留痕——「这句是谁念的、为什么不是链首」。 */
+export interface TtsTraceEvent {
+  /** 时刻（ms，取注入的时钟）。 */
+  at: number
+  /** 文本开头（最多 30 字，够对上是哪一句）。 */
+  text: string
+  /** 归属说明（会话 / 入口 → 档）；请求没带归属 = 空串。 */
+  scope: string
+  /** 实际出声的环 id；全部失败 = 空串。 */
+  ring: string
+  ringName: string
+  voice: string
+  cached: boolean
+  ms: number
+  /** 这一句为什么不是链首出的声：被跳过 / 失败的环及原因，按尝试顺序。 */
+  notes: string[]
+  /** 全部失败时的错误（与抛出的一致）。 */
+  error?: string
 }
 
 export type TtsFetchLike = (
@@ -765,11 +796,13 @@ function ringName(ring: TtsRingConfig): string {
 /** TTS 服务面（D74 起随 core 常驻，不再是独立组件；/pet/v1/tts 路由转发到这里）。 */
 export interface TtsService {
   /** 合成（命中缓存直接回）。`slotId` 给了就走档级闸门与频次计数（D22）；闸门拒绝抛
-   *  TtsGateError。 */
-  synthesize(req: TtsRequest & { slotId?: string }): Promise<TtsResult>
+   *  TtsGateError。`scope` 只进留痕（这句的归属怎么落到档的），不影响合成。 */
+  synthesize(req: TtsRequest & { slotId?: string; scope?: string }): Promise<TtsResult>
   /** 缓存音频；键非法或不存在返回 undefined。 */
   cached(key: string): Uint8Array | undefined
   status(): { rings: number; cacheDir: string; cacheFiles: number }
+  /** 最近 `TTS_TRACE_MAX` 条合成留痕（新的在后）。 */
+  trace(): TtsTraceEvent[]
   /** 合成渠道列表（D64：档级绑定下拉数据源；id = 渠道 id 或协议 id）。 */
   channels(): Array<{ id: string; name: string; voice: string }>
   revision(): number
@@ -791,8 +824,11 @@ export interface TtsServiceDeps {
 
 class TtsServiceImpl implements TtsService {
   private rev = 0
-  /** R24 追加：最近一次合成失败的环 → 失败时刻（按环的身份记，与文本无关）。 */
-  private readonly failedAt = new Map<string, number>()
+  /** R24 追加：最近一次合成失败的环 → 失败时刻（按环的身份记，与文本无关）。
+   *  2026-12-19 起连带记「是不是慢失败」：慢失败冷却 `TTS_RING_RETRY_MS`，快失败只冷却
+   *  `TTS_RING_RETRY_FAST_MS`。 */
+  private readonly failedAt = new Map<string, { at: number; slow: boolean }>()
+  private readonly traceLog: TtsTraceEvent[] = []
 
   constructor(
     private readonly deps: TtsServiceDeps,
@@ -809,6 +845,10 @@ class TtsServiceImpl implements TtsService {
 
   bump(): void {
     this.rev += 1
+  }
+
+  trace(): TtsTraceEvent[] {
+    return this.traceLog.slice()
   }
 
   channels(): Array<{ id: string; name: string; voice: string }> {
@@ -855,7 +895,7 @@ class TtsServiceImpl implements TtsService {
     }
   }
 
-  async synthesize(req: TtsRequest & { slotId?: string }): Promise<TtsResult> {
+  async synthesize(req: TtsRequest & { slotId?: string; scope?: string }): Promise<TtsResult> {
     const started = Date.now()
     const text = cleanTtsText(req.text)
     if (!text) throw new Error('合成文本为空')
@@ -892,28 +932,57 @@ class TtsServiceImpl implements TtsService {
     // 键；刚失败过的环在冷却期内跳过（不必每句都先撞一次它的超时），冷却到期再问一次。
     const now = () => (this.deps.now ?? Date.now)()
     const errors: string[] = []
+    // 2026-12-19：留痕（这句是谁念的、为什么不是链首）——「音色与设定不一致」时据此对账。
+    const notes: string[] = []
+    const trace: TtsTraceEvent = {
+      at: now(), text: text.slice(0, 30), scope: String(req.scope ?? ''),
+      ring: '', ringName: '', voice: '', cached: false, ms: 0, notes,
+    }
     for (const ring of order) {
       const key = ttsCacheKey(ring, effective)
-      const hit = this.cached(key)
-      if (hit) return { bytes: hit, key, cached: true, ms: Date.now() - started, ring: ring.id || 'tts' }
-      const identity = ttsCacheKey(ring, { text: '' })
-      const failedAt = this.failedAt.get(identity)
-      if (failedAt !== undefined && now() - failedAt < TTS_RING_RETRY_MS) {
-        errors.push(`${ringName(ring)}：刚失败过，${Math.ceil((TTS_RING_RETRY_MS - (now() - failedAt)) / 1000)} 秒后再试`)
-        continue
+      const name = ringName(ring)
+      const settle = (bytes: Uint8Array, cached: boolean): TtsResult => {
+        const ms = Date.now() - started
+        this.pushTrace({ ...trace, ring: ring.id || 'tts', ringName: name, voice: String(ring.voice || ''), cached, ms })
+        return { bytes, key, cached, ms, ring: ring.id || 'tts', ringName: name }
       }
+      const hit = this.cached(key)
+      if (hit) return settle(hit, true)
+      const identity = ttsCacheKey(ring, { text: '' })
+      const last = this.failedAt.get(identity)
+      if (last) {
+        const cooldown = last.slow ? TTS_RING_RETRY_MS : TTS_RING_RETRY_FAST_MS
+        const since = now() - last.at
+        if (since < cooldown) {
+          const wait = Math.ceil((cooldown - since) / 1000)
+          errors.push(`${name}：刚失败过，${wait} 秒后再试`)
+          notes.push(`跳过「${name}」：${last.slow ? '上次超时' : '上次回错'}，${wait} 秒后再试`)
+          continue
+        }
+      }
+      const attemptStarted = now()
       try {
         const bytes = await this.ringSynth(ring, effective)
         this.failedAt.delete(identity)
         this.store(key, bytes)
         if (req.slotId) this.deps.commit?.(req.slotId)
-        return { bytes, key, cached: false, ms: Date.now() - started, ring: ring.id || 'tts' }
+        return settle(bytes, false)
       } catch (error) {
-        this.failedAt.set(identity, now())
-        errors.push(`${ringName(ring)}：${error instanceof Error ? error.message : String(error)}`)
+        const reason = error instanceof Error ? error.message : String(error)
+        const slow = now() - attemptStarted >= TTS_SLOW_FAIL_MS
+        this.failedAt.set(identity, { at: now(), slow })
+        errors.push(`${name}：${reason}`)
+        notes.push(`「${name}」${slow ? '超时' : '失败'}：${reason}`)
       }
     }
-    throw new Error(`全部合成供应商失败 → ${errors.join('；')}`)
+    const message = `全部合成供应商失败 → ${errors.join('；')}`
+    this.pushTrace({ ...trace, error: message })
+    throw new Error(message)
+  }
+
+  private pushTrace(event: TtsTraceEvent): void {
+    this.traceLog.push(event)
+    if (this.traceLog.length > TTS_TRACE_MAX) this.traceLog.splice(0, this.traceLog.length - TTS_TRACE_MAX)
   }
 }
 

@@ -53,7 +53,7 @@ import type { ChatHub } from './chat.js'
 import { getService } from './hostservices.js'
 import type { AttachmentsServiceLike, ConnectionLike, HostContext, LlmServiceLike, WebAuthPolicy, WebServerLike } from './hostservices.js'
 import { getPetSurface } from './coreregistry.js'
-import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, TtsGateError, ttsVoicesForRing } from './tts.js'
+import { getTtsService, normalizeTtsPreviewRing, synthesizeRing, TTS_RING_RETRY_FAST_MS, TTS_RING_RETRY_MS, TTS_SLOW_FAIL_MS, TtsGateError, ttsVoicesForRing } from './tts.js'
 import { handleAdminSlots, handleAdminCards, handleAdminBindings, handleAdminProactive } from './admin.js'
 import { DEFAULT_PROACTIVE_PROMPT, filterProactiveEvents, type ProactiveService } from './proactive.js'
 import { issueConfirmCode, takeConfirmCode } from './confirm.js'
@@ -425,6 +425,39 @@ export function authPolicyFor(request: { readonly headers: unknown; readonly url
   if (headerOf(request.headers, 'authorization').trim() !== '') return 'anonymous'
   if (headerOf(request.headers, 'cookie').trim() !== '') return 'required'
   return 'anonymous'
+}
+
+/** 语音归属 → 入口（STT / TTS 共用；2026-12-19「偶现音色与设定不一致」）。
+ *
+ * 会话优先；会话**不在映射里**时退到请求里给的入口，按这个入口当前绑定的档办。此前
+ * 映射不到就悄悄按「未绑档」走——未绑档 = 全局链各环自己的音色，不是档里配的那把；
+ * 另一台桌宠新建过会话、本机缓存的会话 id 就过期了，正好踩这条路。`note` 进留痕。 */
+function speechScopeOf(
+  body: { session_id?: unknown; entry?: unknown },
+  store: PetStore,
+): { entry?: EntryId; note: string } {
+  const sessionId = typeof body.session_id === 'string' ? body.session_id.trim() : ''
+  const entryName = typeof body.entry === 'string' ? body.entry.trim() : ''
+  if (!sessionId && !entryName) return { note: '未给归属：按未绑档口径' }
+  if (sessionId) {
+    const entry = entryOfSessionFromStore(sessionId, store)
+    if (entry) return { entry, note: `会话 ${sessionId} → ${entry}` }
+    if (entryName) return { entry: entryName as EntryId, note: `会话 ${sessionId} 不在映射里 → 入口 ${entryName}` }
+    return { note: `会话 ${sessionId} 不在映射里且未给入口：按未绑档口径` }
+  }
+  return { entry: entryName as EntryId, note: `入口 ${entryName}` }
+}
+
+/** `speechScopeOf` + 档解析 → 闸门要用的档 id（落不到档 = undefined，说明留在 note 里）。 */
+function speechSlotOf(
+  body: { session_id?: unknown; entry?: unknown },
+  deps: ApiDeps,
+): { slotId?: string; note: string } {
+  const scope = speechScopeOf(body, deps.store)
+  if (!scope.entry) return { note: scope.note }
+  const resolved = resolveEntry(scope.entry, deps.store.get())
+  if (resolved.ok) return { slotId: resolved.slot.id, note: `${scope.note} → 档 ${resolved.slot.id}` }
+  return { note: `${scope.note}；${resolved.message}` }
 }
 
 export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
@@ -826,7 +859,7 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
     // session_id 给了且映射到档时按该档的 D22 stt 闸门计（D25「按钮所在会话属哪个
     // 档，即按该档开关/频次计」）；没给 = 纯调试调用，不占档频次。
     if (req.method === 'POST' && normalized === '/pet/v1/stt') {
-      let body: { audio?: unknown; session_id?: unknown }
+      let body: { audio?: unknown; session_id?: unknown; entry?: unknown }
       try {
         body = JSON.parse((await readBody(req, MAX_STT_BYTES * 2)) || '{}')
       } catch {
@@ -845,22 +878,19 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         // 未配置 = 用户可修复的配置态，与供应商失败（502）分开报（红线 7）
         return sendError(res, 503, 'stt-unavailable', `STT 未配置：设置页里配置至少一个识别供应商（${STT_FORM_HINT}）`)
       }
-      // D25：会话所属档的 D22 闸门（给了 session_id 且能映射到档时才判）
+      // D25：会话所属档的 D22 闸门（给了归属且能映射到档时才判；会话不在映射里时
+      // 退到请求给的入口，与 /pet/v1/tts 同一口径——speechScopeOf）
       let gatedSlot: string | null = null
-      if (typeof body.session_id === 'string' && body.session_id) {
-        const entry = entryOfSessionFromStore(body.session_id, deps.store)
-        if (entry) {
-          const resolved = resolveEntry(entry, deps.store.get())
-          if (resolved.ok) {
-            if (deps.sttGate) {
-              const gate = deps.sttGate(resolved.slot.id)
-              if (!gate.allowed) return sendError(res, 403, 'stt-disabled', gate.reason ?? '当前档未开放语音识别（D22）')
-            }
-            gatedSlot = resolved.slot.id
-          }
+      const sttScope = speechSlotOf(body, deps)
+      if (sttScope.slotId) {
+        const slotId = sttScope.slotId
+        if (deps.sttGate) {
+          const gate = deps.sttGate(slotId)
+          if (!gate.allowed) return sendError(res, 403, 'stt-disabled', gate.reason ?? '当前档未开放语音识别（D22）')
         }
-        // 映射不到（历史会话/未绑定入口）= 不加闸门也不报错：纯转写本身不写记忆
+        gatedSlot = slotId
       }
+      // 映射不到（历史会话/未绑定入口）= 不加闸门也不报错：纯转写本身不写记忆
       const chain = new SttChain(cfg.sttChain)
       try {
         const result = await withTimeout(chain.transcribe({ bytes: new Uint8Array(decoded), format: 'wav', sampleRate: info.sampleRate }), 'stt')
@@ -890,25 +920,16 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
       if (!text.trim()) return sendError(res, 400, 'invalid-text', 'text 必须是非空字符串')
       // 归属 → 档（R24 追加：只要发声都按所属档的 TTS 链）。有对话的带 session_id；没有
       // 会话的（报时 / 提醒 / 只知道入口的回复）带 entry = 按这个入口**当前绑定的档**，
-      // 入口没聊过也一样。两个都给时会话优先；都映射不到档 = 未绑档口径（合成链 +
-      // Edge 兜底），不报错。
-      let slotId: string | undefined
-      let scopeEntry: EntryId | undefined
-      if (typeof body.session_id === 'string' && body.session_id) {
-        scopeEntry = entryOfSessionFromStore(body.session_id, deps.store)
-      } else if (typeof body.entry === 'string' && body.entry.trim()) {
-        scopeEntry = body.entry.trim() as EntryId
-      }
-      if (scopeEntry) {
-        const resolved = resolveEntry(scopeEntry, deps.store.get())
-        if (resolved.ok) slotId = resolved.slot.id
-      }
+      // 入口没聊过也一样。两个都给时会话优先，会话不在映射里退到入口（speechScopeOf）；
+      // 都映射不到档 = 未绑档口径（合成链 + Edge 兜底），不报错、留痕里写明。
+      const scope = speechSlotOf(body, deps)
       try {
         const result = await tts.synthesize({
           text,
           ...(typeof body.voice === 'string' && body.voice ? { voice: body.voice } : {}),
           ...(typeof body.speed === 'number' ? { speed: body.speed } : {}),
-          ...(slotId ? { slotId } : {}),
+          ...(scope.slotId ? { slotId: scope.slotId } : {}),
+          scope: scope.note,
         })
         return sendJson(res, 200, {
           ok: true,
@@ -917,6 +938,8 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
           cached: result.cached,
           ms: result.ms,
           ring: result.ring,
+          // 实际出声的环在设置里的名字：桌宠据此记「这句是谁念的」（音色对账）。
+          ringName: result.ringName,
         }, echo)
       } catch (error) {
         // 档关了语音生成 / 额度用完：是用户自己的设置，不是合成失败——403 与 STT 同口径，
@@ -1177,6 +1200,22 @@ export function registerApi(ctx: HostContext, deps: ApiDeps): () => void {
         }
       })
       return sendJson(res, 200, { ok: true, count: rows.length, sessions: rows }, echo)
+    }
+
+    // GET /pet/v1/debug/tts-trace —— 诊断（2026-12-19「偶现音色与设定不一致」）：最近
+    // 60 次合成「这句是谁念的、为什么不是链首」。ctx.logger 对 boot.log 不可见
+    // （DEVELOPMENT §8 M1-6），环回退 / 冷却跳过只能从这里看。
+    if (req.method === 'GET' && normalized === '/pet/v1/debug/tts-trace') {
+      const tts = getTtsService()
+      return sendJson(res, 200, {
+        ok: true,
+        trace: tts?.trace() ?? [],
+        cooldown: {
+          slowFailureMs: TTS_RING_RETRY_MS,
+          fastFailureMs: TTS_RING_RETRY_FAST_MS,
+          slowFailureThresholdMs: TTS_SLOW_FAIL_MS,
+        },
+      }, echo)
     }
 
     // GET /pet/v1/debug/bindings —— 诊断：per-agent 绑定状态（M1 验收观测面；

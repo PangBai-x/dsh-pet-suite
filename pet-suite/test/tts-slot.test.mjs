@@ -12,6 +12,11 @@
  *  3. 合成路由认 `entry`：没有会话的出声（报时 / 提醒 / 只知道入口的回复）按这个入口
  *     当前绑定的档走，不再一律按「未绑档」。
  *
+ * 2026-12-19 追加（用户反馈「偶现音色与设定不一致，不知道是插件还是桌宠的 TTS」）：
+ *  4. 会话不在映射里时退到请求给的入口；响应带 `ringName`、`/pet/v1/debug/tts-trace`
+ *     留痕「这句是谁念的、为什么不是链首」。
+ *  5. 冷却分快慢失败：限流 / 5xx 这类秒回的错只冷却 10 秒，撞满超时才 60 秒。
+ *
  * 不出网：合成接缝注入假实现，缓存目录指向临时目录（DSH_HOME）。
  */
 import test from 'node:test'
@@ -26,6 +31,7 @@ import { MemoryStore } from '../package/dist/memory.js'
 import { SlotManager } from '../package/dist/slots.js'
 import { PetStore } from '../package/dist/store.js'
 import {
+  TTS_RING_RETRY_FAST_MS,
   TTS_RING_RETRY_MS,
   TtsGateError,
   createTtsService,
@@ -366,4 +372,107 @@ test('TTS 缓存按「最终生效环 + 音色 + 文本」共用：同档同文�
   assert.equal(byEntry.cached, true, '只知道入口但落到同一档 → 同一个键')
   assert.equal(byEntry.key, first.key)
   assert.equal(api.state.calls.length, 1, '同一段文本只合成了一次')
+})
+
+// ---------------------------------------------------------------- 2026-12-19：音色对账
+
+test('会话不在映射里时退到请求给的入口：按入口当前绑定的档，不悄悄按未绑档走（留痕写明）', async (t) => {
+  const api = makeRouteApi()
+  t.after(api.cleanup)
+
+  // 另一台桌宠新建过会话 → 本机缓存的会话 id 已不在映射里；桌宠同时带着入口名
+  const stale = await api.call('POST', '/pet/v1/tts', {
+    body: { text: '过期的会话。', session_id: 'sess-stale', entry: 'pet-shot' }, headers: { 'x-pet-client-id': 'pet' },
+  })
+  assert.equal(stale.status, 200, JSON.stringify(stale.body))
+  assert.equal(api.gated.at(-1), 'work', '会话认不出 → 入口 pet-shot 当前绑定的档（旧版悄悄按未绑档：全局链的音色）')
+
+  // 真的什么都不带才是未绑档口径
+  const gatesBefore = api.gated.length
+  const orphan = await api.call('POST', '/pet/v1/tts', {
+    body: { text: '没人认的会话。', session_id: 'sess-stale' }, headers: { 'x-pet-client-id': 'pet' },
+  })
+  assert.equal(orphan.status, 200)
+  assert.equal(api.gated.length, gatesBefore, '不进任何档的闸门')
+
+  const trace = await api.call('GET', '/pet/v1/debug/tts-trace')
+  assert.equal(trace.status, 200)
+  const byText = (text) => trace.body.trace.find((event) => event.text === text)
+  assert.match(byText('过期的会话。').scope, /sess-stale 不在映射里 → 入口 pet-shot → 档 work/)
+  assert.match(byText('没人认的会话。').scope, /不在映射里且未给入口：按未绑档口径/)
+  assert.equal(trace.body.cooldown.fastFailureMs, TTS_RING_RETRY_FAST_MS)
+  assert.equal(trace.body.cooldown.slowFailureMs, TTS_RING_RETRY_MS)
+})
+
+test('响应带 ringName、留痕记原因：这句是谁念的、为什么不是链首，都查得到', async (t) => {
+  const api = makeRouteApi()
+  t.after(api.cleanup)
+  const synth = async (body) => {
+    const response = await api.call('POST', '/pet/v1/tts', { body, headers: { 'x-pet-client-id': 'pet' } })
+    assert.equal(response.status, 200, JSON.stringify(response.body))
+    return response.body
+  }
+  api.state.down.add('main')
+  const first = await synth({ text: '这句是谁念的。', session_id: 'sess-pet' })
+  assert.equal(first.ring, 'openai-speech')
+  assert.equal(first.ringName, 'backup', '不是链首出的声：响应里写明实际出声的环（桌宠据此记「语音来源」）')
+  const second = await synth({ text: '这句是谁念的。', session_id: 'sess-pet' })
+  assert.equal(second.ringName, 'backup')
+
+  const { body } = await api.call('GET', '/pet/v1/debug/tts-trace')
+  const events = body.trace.filter((event) => event.text === '这句是谁念的。')
+  assert.equal(events.length, 2)
+  assert.equal(events[0].ringName, 'backup')
+  assert.match(events[0].notes.join('；'), /「main」失败：main down/, '留痕：链首为什么没出声')
+  assert.match(events[0].scope, /会话 sess-pet → pet-ai/)
+  assert.equal(events[1].ringName, 'backup')
+  assert.equal(events[1].cached, true)
+  assert.match(events[1].notes.join('；'), /跳过「main」/, '留痕：这一句为什么没问链首')
+
+  api.state.down.delete('main')
+  api.state.now += TTS_RING_RETRY_FAST_MS + 1
+  const back = await synth({ text: '这句是谁念的。', session_id: 'sess-pet' })
+  assert.equal(back.ringName, 'main', '秒回的失败只冷却 10 秒：过了就回问链首，不再一分钟都是备环的音色')
+})
+
+test('慢失败（撞满超时）才冷却 60 秒：别让每一句先等 30 秒超时', async (t) => {
+  const world = makeWorld()
+  t.after(world.cleanup)
+  const { state } = world
+  const slow = createTtsService({
+    cfg: () => ({ ttsChain: [MAIN, BACKUP, EDGE], edgeTtsFallback: true }),
+    now: () => state.now,
+  }, async (ring, req) => {
+    const who = String(ring.id || '').trim() === 'edge-tts' ? 'edge-tts' : String(ring.channelId || ring.id)
+    state.calls.push({ who })
+    if (state.down.has(who)) {
+      state.now += 30_000            // 撞满单环超时才回错
+      throw new Error(`${who} timed out`)
+    }
+    return audio(`${ring.voice}:${req.text}`)
+  })
+  state.down.add('main')
+  await slow.synthesize({ text: '慢失败。' })
+  assert.match(slow.trace().at(-1).notes.join('；'), /「main」超时：main timed out/, '留痕区分超时与普通失败')
+
+  state.calls.length = 0
+  state.now += TTS_RING_RETRY_FAST_MS + 1
+  await slow.synthesize({ text: '慢失败。' })
+  assert.deepEqual(state.calls, [], '11 秒不够：慢失败继续跳过主环（吃备环缓存），不让每句先等 30 秒')
+
+  state.now += TTS_RING_RETRY_MS
+  await slow.synthesize({ text: '慢失败。' })
+  assert.deepEqual(state.calls.map((call) => call.who), ['main'], '60 秒冷却到期才回问')
+})
+
+test('全部失败也留痕：错误与抛出的一致，环为空', async (t) => {
+  const world = makeWorld({ edge: false })
+  t.after(world.cleanup)
+  world.state.down.add('main').add('backup')
+  await assert.rejects(world.service.synthesize({ text: '没人能合。', scope: '入口 pet-ai' }), /全部合成供应商失败/)
+  const last = world.service.trace().at(-1)
+  assert.equal(last.ring, '')
+  assert.equal(last.scope, '入口 pet-ai')
+  assert.match(last.error, /main down/)
+  assert.match(last.notes.join('；'), /「backup」失败：backup down/)
 })
