@@ -22,9 +22,11 @@ about/credits section. This attribution requirement does not restrict the
 rights granted by the AGPL beyond preserving notices and attributions.
 
 Third-party components:
-- vendor/dsh-pet-indesktop is a separate fork of
-  MerZlin/dsh-pet-indesktop (MIT) and retains its original MIT LICENSE and
-  copyright notices in its own repository.
+- vendor/dsh-pet-indesktop is a separate fork of MerZlin/dsh-pet-indesktop
+  (MIT); it is licensed under AGPL-3.0-or-later from v4.4.82 onward, same as
+  this repository, and retains the upstream MIT LICENSE and copyright notices
+  verbatim (see its NOTICE / THIRD_PARTY_NOTICES.md section 0). Character
+  animation assets and the xiaoke pack keep their own non-commercial terms.
 - Dependencies keep their respective licenses (e.g. @elysionjs/dylive-ws MIT,
   qrcode-generator MIT, ws MIT, sherpa-onnx-node Apache-2.0,
   @tencent-connect/qqbot-connector UNLICENSED). See package manifests.

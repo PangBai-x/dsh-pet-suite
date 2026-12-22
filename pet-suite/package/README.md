@@ -205,4 +205,4 @@ R26 增（主动唤醒）：`POST /pet/v1/proactive/claim`（桌宠取走待发�
 插件自研代码采用 **AGPL-3.0-or-later**（GNU Affero General Public License v3.0 或更高版本），全文见 [LICENSE](LICENSE)：
 允许二次开发与商用；修改或分发（包括通过网络提供服务）必须按 AGPL-3.0 公开对应源码；必须保留原版权声明，并署名 [PangBai-x/dsh-pet-suite](https://github.com/PangBai-x/dsh-pet-suite)，详见 [NOTICE](NOTICE)。
 
-第三方依赖各自遵循其许可；其中 `@tencent-connect/qqbot-connector`（官方 Bot 扫码连接）元数据为 `UNLICENSED`，对外分发前请自行确认授权。桌宠仓库（`vendor/dsh-pet-indesktop`）是独立仓库，按上游 MIT 许可保留原 `LICENSE`。
+第三方依赖各自遵循其许可；其中 `@tencent-connect/qqbot-connector`（官方 Bot 扫码连接）元数据为 `UNLICENSED`，对外分发前请自行确认授权。桌宠仓库（`vendor/dsh-pet-indesktop`）是独立仓库，自 v4.4.82 起同为 AGPL-3.0-or-later，并保留上游 MIT 版权与许可声明（见其 `NOTICE` / `THIRD_PARTY_NOTICES.md`）。
