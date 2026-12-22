@@ -1,6 +1,6 @@
 # 桌宠 C++ 重构 · 多 Agent 协作交接文档
 
-> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.94 / C++ 工程 0.9.1（M3c-2 已完成并推送；M3c 全部完成；下一里程碑 M4）**
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.95 / C++ 工程 0.10.0（M4-T7 平台层拆分已完成并推送；M3 全部完成；下一里程碑 M4-T8 配置迁移 / M4-T9 三端打包）**
 >
 > 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
 > 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
@@ -110,13 +110,15 @@
 |---|---|---|---|
 | **T5 OCR（M3c-2，已完成 4.4.94）** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++（NuGet 1.32.0 CPU-only，`F:/onnxruntime/1.32.0`）+ `resources/rapidocr_models`；「看看屏幕 / 截图提问」热键/右键/托盘链路 = 截主屏 → OCR → 附文本/图片发 DSH（`pet-screen` / `pet-shot`）。随包许可：`THIRD_PARTY_NOTICES.md` §10 + `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` | 旧 Python `pet/screen_capture/ocr.py`、`pet/vision.py`；第三方许可随包 | 单测假服务器端到端 + 真实整图 OCR 中文（已验）；真机截屏识别中文并发图提问待用户确认 |
 
-### M4（收口与三端）
+### M4（T7 已完成：4.4.95；余 T8 / T9）
+
+> **T7 平台层拆分已落地并推送**（2026-12-23，`docs/PR-REPORT-CPP-REWRITE-M4-T7-4.4.95-2026-12-23.md`）：公共头留 `platform/`（调用方 include 不变）、win 实现原样迁入 `platform/win/`（内容零改动）、`platform/linux|macos/` 显式失败桩、CMake `PET_PLATFORM_SOURCES` 按平台选源、截屏下沉 `ScreenCapture`（AppController 一行委托）。纯结构重构零行为变化：六套 Qt Test 全绿、自检 91 PASS、Python 全量 7493 passed。
 
 | 任务包 | 目标与边界 |
 |---|---|
-| **T7 平台层与主动识屏** | 拆 `platform/win/`、`platform/linux/`、`platform/macos/`：`AudioOut` / `SoundPlayer` / `RawInputHotkeys` / 截屏（Win32 DXGI）；保证 CMake 按平台选择源文件 |
+| ~~T7 平台层与主动识屏~~ | ✅ 已完成（4.4.95）。Linux/macOS 桩换真实实现（ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap）归入 T9 前置 |
 | **T8 配置全量迁移** | 兼容导入旧 `config.json`（档/绑定/角色/热键/自言自语/语音/行为键），脏值容错、原子写盘 |
-| **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**178 MB 中 FFmpeg 5 个 DLL 占 126 MB、ONNXRuntime 约 20.6 MB**，评估精简自编译或换 libvpx 直连；随包携带 `resources/rapidocr_models`（含 sha256 校验）、`FFmpeg-LICENSE.txt`、`ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
+| **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**179 MB 中 FFmpeg 5 个 DLL 占 126 MB、ONNXRuntime 约 20.6 MB**，评估精简自编译或换 libvpx 直连；随包携带 `resources/rapidocr_models`（含 sha256 校验）、`FFmpeg-LICENSE.txt`、`ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
 
 ---
 
