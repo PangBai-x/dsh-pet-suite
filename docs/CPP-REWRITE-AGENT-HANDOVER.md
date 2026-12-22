@@ -1,6 +1,6 @@
 # 桌宠 C++ 重构 · 多 Agent 协作交接文档
 
-> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.92 / C++ 工程 0.8.0（M3b 全部完成并推送；下一里程碑 M3c）**
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.93 / C++ 工程 0.9.0（M3c-1 已完成并推送；下一里程碑 M3c-2 OCR）**
 >
 > 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
 > 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
@@ -34,6 +34,7 @@
 | M3a（已完成） | DSH TTS 主链 + 音频解码播放 + 回复自动朗读 | 4.4.90 |
 | M3b-1（已完成） | 全局热键（Raw Input 主通道 + 旧通道回退）、语音输入（/pet/v1/stt + 截图并发送）、手动朗读/停止与朗读音量 | 4.4.91 |
 | **M3b-2（已完成）** | **本地 edge TTS 兜底（`EdgeTts`：Qt WebSockets 直连 + Sec-MS-GEC v2 + SSML + 重试/回落默认音色/缓存、`AppController` 注入 `VoiceChannel::setFallbackSynth`、设置页兜底音色/语速/音调）** | **4.4.92** |
+| **M3c-1（已完成）** | **主动播报与唤醒：`Chime` 报时 / `Festival` + `FestivalCalendar` 节日提醒 / `Divination` 每日一签 / `ProactiveScheduler` 调度 / `DshClient::claimProactive` 主动唤醒取件、配置旧平铺键 + 设置页「主动播报」分组 + 右键/托盘手动入口** | **4.4.93** |
 
 ### 1.2 M3a 已落地内容（代码/测试/部署均已完成）
 
@@ -56,12 +57,22 @@
 ### 1.4 M3a 收尾待办（已完成并提交推送）
 
 > 两仓已提交推送；桌宠仓 M3a 修改（版本 `4.4.90`、C++ `0.6.0`、报告、台账、INDEX、README、AGENTS）与主仓文档同步均已完成。
-> 下一里程碑见 §2 的 M3c（M3b-1 / M3b-2 均已完成，见 §1.5）。
+> 下一里程碑见 §2 的 M3c-2（M3b-1 / M3b-2 见 §1.5，M3c-1 见 §1.6）。
 
 - [x] **T0-1 补齐 PR 报告纪律**：`docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md` 现有「一、结论 / 二、改动清单 / 三、验证记录 / 四、性能分析 / 五、已知限制与下一步」，缺必备章节 **`修改文件说明`** 与 **`实机运行记录`**。`tests/test_pr_report_discipline.py` 当前 **1 failed / 306 passed**，按 `docs/PR-REPORT-TEMPLATE.md` 补齐（判定标准见 DEV-HANDOVER §8.3）后复跑至全绿。
 - [x] **T0-2 真机听一次（自动部分已验）**：真实 DSH `192.168.1.170:3001` 合成+解码通过，`PET_CPP_DSH_PLAY=1` 门控探针经真实 winmm `waveOut` 播完整段（日志「真实设备播放完成：2208ms」，9 passed / 4292 ms）；**人耳听感与设置页开关→对话→朗读的桌面点击链路仍待用户确认**。
 - [x] **T0-3 修已知偶发抖动**：根因是 `QTRY_VERIFY(pos() != before)` 可能仅 y 变、x 尚未跨过取整边界；改为等 `pos().x() != before.x()` 再量 `dx`，连跑 6 次通过。
 - [x] **T0-4 提交并推送两仓**：按 §5 纪律，桌宠仓 `git add -A && git commit`、主仓同步 `AGENTS.md` / `docs/DEVELOPMENT.md` / `docs/pet-suite-changes.md` 提交；`git push origin main`（代理 7897 若 SSL 握手失败，用 `env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u all_proxy git -c http.proxy= -c https.proxy= push` 直连）。
+
+### 1.6 M3c-1 已落地内容（4.4.93，2026-12-23 提交并推送）
+
+- `cpp/src/core/Chime.*`：语音报时——六种节奏（`hourly`/`every_30`/`every_15`/`every_5`/`every_minute`/`custom`）、`isChimeMinute`/`nextChimeInSeconds`/`chimeSlot`/`chimeIndexInDay`、中文口播与气泡文本、台词库 120 中/96 英（`zh` 前缀选库、自定义替换）、64 位 LCG + Fisher–Yates 日期确定性洗牌。
+- `cpp/src/core/Festival.*` + `FestivalCalendar.*` + `FestivalTables.h`：46 项节日/节气/西方节日（清明双类别）；`lunar-python` 生成的 1900–2100 农历/节气查表（运行期零依赖）；提醒时间 1..6 次均分 09:00–21:00 或自定义；文案池 + 自定义追加；槽位与启动补提醒。
+- `cpp/src/core/Divination.*`：48 支签、档位权重 4/18/56/22、`splitmix64` 日种子、同一天同一支、一轮 48 天不重复；状态清洗落盘；等待→揭签（2.8s 静默）；点击提示一天一次。
+- `cpp/src/core/ProactiveScheduler.*`：20s tick 槽位去重、节日语音让位报时、启动补提醒不双播、通道忙只留最新待播每 500ms 重试、手动入口；`DshClient::claimProactive`（`POST /pet/v1/proactive/claim`，5s/60s 轮询，失败退避 ×2 封顶 ×20）。
+- 配置/设置页/菜单：`Config` 旧 Python 同名平铺键 `voice_chime_*`/`festival_reminder_*`/`festival_custom_quotes_*`/`divination_*`；设置页「主动播报（报时 / 节日 / 抽签）」分组；`PetWindow` 右键与托盘三项手动入口。
+- 测试与部署：新 `pet_cpp_m3c1_tests` 13 passed；其余四套 Qt Test 35/8/12/11 passed（各 1 skipped）；`--self-test` **86 PASS**（源码离屏 + `build/deploy` 真实平台 0.9.0）；**部署目录口径变更：直接更新 `cpp/build/deploy`，不再建 `deploy-m3bN`；`deploy-m3b1`/`deploy-m3b2` 已删除**。
+- 待真机确认：报时/节日/抽签/主动唤醒的桌面听感与气泡、右键/托盘手动入口、真实插件主动唤醒取件。
 
 ### 1.5 M3b-2 已落地内容（4.4.92，2026-12-23 提交并推送）
 
@@ -81,12 +92,14 @@
 
 > T1–T4 均已落地并推送（详见 §1.1 / §1.5 与桌宠仓 `docs/fork-deltas-archive.md` R32 追加块、`cpp/README.md`）。M3b-2 实际实现走 `QWebSocket::open(QNetworkRequest)` 带自定义原始头（无需自写握手）+ `NoProxy` 直连，协议细节与测试见 `docs/PR-REPORT-CPP-REWRITE-M3B-2-4.4.92-2026-12-23.md`。
 
-### M3c（**下一步从这里开始**：T5 / T6 均未开工）
+### M3c（M3c-1 已完成 4.4.93；**下一步从这里开始：M3c-2（T5 OCR）**）
+
+> T6（报时 / 节日 / 每日一签 / 主动唤醒）已按 M3c-1 落地并推送（详见 §1.6 与 `docs/PR-REPORT-CPP-REWRITE-M3C-1-4.4.93-2026-12-23.md`）；下列 T5 OCR 待做。
+
 
 | 任务包 | 目标与边界 | 关键依据 | 验收标准 |
 |---|---|---|---|
-| **T5 OCR** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++ + `resources/rapidocr_models`；截图提问热键链路 = 截图 → OCR → 附文本/图片发 DSH | 旧 Python `pet/` 的 OCR 实现与模型目录；注意第三方许可随包 | 真机截屏识别中文并通过 `/pet/v1/sessions/{id}/attachments` 发图提问 |
-| **T6 报时 / 节日 / 每日一签 / 主动唤醒** | 新增 `cpp/src/core/ProactiveScheduler.*`；独立播报接 `VoiceChannel` 与气泡 `hold/release`，**不套用对话窗 `chat_reply_voice_enabled` 开关**（沿用旧 Python 版核对结论） | 旧 Python `pet/window_alerts.py` / `pet/app.py` 与 `pet/festival/`、`pet/divination/`、`pet/proactive/` | 到点播报 + 气泡不早收；关掉自动朗读不影响这几类独立播报 |
+| **T5 OCR（M3c-2，待做）** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++ + `resources/rapidocr_models`；截图提问热键链路 = 截图 → OCR → 附文本/图片发 DSH。**先决条件：本机只有 Python 版 `onnxruntime`（无 C++ 头文件/lib），需先解决 onnxruntime C++ 开发包来源与随包许可** | 旧 Python `pet/` 的 OCR 实现与模型目录；注意第三方许可随包 | 真机截屏识别中文并通过 `/pet/v1/sessions/{id}/attachments` 发图提问 |
 
 ### M4（收口与三端）
 
