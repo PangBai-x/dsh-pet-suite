@@ -1,6 +1,6 @@
 # 桌宠 C++ 重构 · 多 Agent 协作交接文档
 
-> 面向接手开发的其他 Agent｜最后核对：2026-12-23 03:35 GMT+8｜当前版本：**桌宠 4.4.91 / C++ 工程 0.7.0（M3b-1 已提交并推送；M3b-2 本地 edge TTS 兜底待做）**
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.92 / C++ 工程 0.8.0（M3b 全部完成并推送；下一里程碑 M3c）**
 >
 > 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
 > 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
@@ -32,14 +32,15 @@
 | M2b-1 | DSH 连接配置 `chat.dsh`、`DshProtocol`/`DshClient`（SSE 流式/历史/取消/错误显式）、`ChatWindow`、设置页 DSH 区 | 4.4.88 |
 | M2b-2 | 图片附件上传、文件解读（→ `pet-files`）、会话缺失自愈（两段式 `forget-session`）、真实插件 `slot` 补档名 | 4.4.89 |
 | M3a（已完成） | DSH TTS 主链 + 音频解码播放 + 回复自动朗读 | 4.4.90 |
-| **M3b-1（已完成）** | **全局热键（Raw Input 主通道 + 旧通道回退）、语音输入（/pet/v1/stt + 截图并发送）、手动朗读/停止与朗读音量** | **4.4.91** |
+| M3b-1（已完成） | 全局热键（Raw Input 主通道 + 旧通道回退）、语音输入（/pet/v1/stt + 截图并发送）、手动朗读/停止与朗读音量 | 4.4.91 |
+| **M3b-2（已完成）** | **本地 edge TTS 兜底（`EdgeTts`：Qt WebSockets 直连 + Sec-MS-GEC v2 + SSML + 重试/回落默认音色/缓存、`AppController` 注入 `VoiceChannel::setFallbackSynth`、设置页兜底音色/语速/音调）** | **4.4.92** |
 
 ### 1.2 M3a 已落地内容（代码/测试/部署均已完成）
 
 - `cpp/src/core/SpeechText.*`：移植旧 Python `chat_reply_voice.py` 的 `stripActions` / `cleanForSpeech` / `splitSentences` / `tailSentence` 口径（括号舞台指示逐层剥、行内代码不算、代码块→「代码略」、单句 ≤80 字软/硬切）。**与插件 `pet-suite/package/src/tts.ts` 的 `stripSpeechActions` 逐字同口径是红线**（DEVELOPMENT §9 #75），改任何一侧必须重跑 `node tools/probe-speech-actions-contract.mjs`。
 - `cpp/src/core/DshTts.*`：`POST /pet/v1/tts`（带 `x-pet-strips-actions: 1`）+ `GET` 音频下载 + `<dataDir>/tts-cache/dsh-<key>.mp3` 原子缓存 + 结论四分（`Audio` / `NothingToSpeak` 422 / `Refused` 403 `tts-disabled` / `Failed`）+ `fallbackCategory`。
 - `cpp/src/core/AudioClip.*`：FFmpeg 整段解码 mp3/wav → 16-bit PCM（上限 180 秒）；`cpp/src/platform/AudioOut.*`：winmm `waveOut` 独立设备播放 + 音量缩放 + 25ms 轮询。
-- `cpp/src/core/VoiceChannel.*`：进程内唯一朗读出口 `Idle → Synthesizing → Playing`，45s 合成看门狗 + 播放看门狗、`stop()` 取消在飞合成、`setFallbackSynth()` 兜底钩子（**M3b 本地 edge 的接入点**）。
+- `cpp/src/core/VoiceChannel.*`：进程内唯一朗读出口 `Idle → Synthesizing → Playing`，45s 合成看门狗 + 播放看门狗、`stop()` 取消在飞合成、`setFallbackSynth()` 兜底钩子（**M3b-2 起由 `AppController` 注入本地 edge 兜底**）。
 - `cpp/src/core/ReplySpeechReader.*`：回复拆句滴灌，同源替换未播队列、忙时 250ms 重试。
 - `Config` 新增 `chat_reply_voice_enabled`（默认 false）；设置页「语音（TTS）」区；`AppController` 在对话窗回复 `completed` 时 `feed()`；`PetWindow::setAudioDuck(bool)` 语音期间点击音效降到 30%；关闭开关时清队并停播。
 - `tests/test_voice.cpp`：新增独立 Qt Test 目标 `pet_cpp_voice_tests`（6 用例 + 1 个 `PET_CPP_DSH_URL` 门控真机用例）。
@@ -55,12 +56,20 @@
 ### 1.4 M3a 收尾待办（已完成并提交推送）
 
 > 两仓已提交推送；桌宠仓 M3a 修改（版本 `4.4.90`、C++ `0.6.0`、报告、台账、INDEX、README、AGENTS）与主仓文档同步均已完成。
-> 下一里程碑见 §2 的 M3b（并行任务包 T1–T4）。
+> 下一里程碑见 §2 的 M3c（M3b-1 / M3b-2 均已完成，见 §1.5）。
 
 - [x] **T0-1 补齐 PR 报告纪律**：`docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md` 现有「一、结论 / 二、改动清单 / 三、验证记录 / 四、性能分析 / 五、已知限制与下一步」，缺必备章节 **`修改文件说明`** 与 **`实机运行记录`**。`tests/test_pr_report_discipline.py` 当前 **1 failed / 306 passed**，按 `docs/PR-REPORT-TEMPLATE.md` 补齐（判定标准见 DEV-HANDOVER §8.3）后复跑至全绿。
 - [x] **T0-2 真机听一次（自动部分已验）**：真实 DSH `192.168.1.170:3001` 合成+解码通过，`PET_CPP_DSH_PLAY=1` 门控探针经真实 winmm `waveOut` 播完整段（日志「真实设备播放完成：2208ms」，9 passed / 4292 ms）；**人耳听感与设置页开关→对话→朗读的桌面点击链路仍待用户确认**。
 - [x] **T0-3 修已知偶发抖动**：根因是 `QTRY_VERIFY(pos() != before)` 可能仅 y 变、x 尚未跨过取整边界；改为等 `pos().x() != before.x()` 再量 `dx`，连跑 6 次通过。
 - [x] **T0-4 提交并推送两仓**：按 §5 纪律，桌宠仓 `git add -A && git commit`、主仓同步 `AGENTS.md` / `docs/DEVELOPMENT.md` / `docs/pet-suite-changes.md` 提交；`git push origin main`（代理 7897 若 SSL 握手失败，用 `env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u all_proxy git -c http.proxy= -c https.proxy= push` 直连）。
+
+### 1.5 M3b-2 已落地内容（4.4.92，2026-12-23 提交并推送）
+
+- `cpp/src/core/EdgeTts.*`：本地 edge TTS 兜底——`QWebSocket::open(QNetworkRequest)` 直连官方 WSS（可带自定义原始头，无需自写握手；`setProxy(QNetworkProxy::NoProxy)` 绕系统代理）；`Sec-MS-GEC` v2 令牌（300 秒时间桶 + 改造 SHA-256 + CS64，4 组 Python 向量对齐）；`speech.config` + `ssml` 两帧请求（XML 转义）；长文本按 4096 字节分片逐片合成；二进制帧 2 字节大端头长解头（`Path:audio` + `audio/mpeg`，空终止帧允许）；单次 12 秒看门狗、重试 2 次（1.5 秒间隔）后回落默认音色 `zh-CN-XiaoxiaoNeural`（最多 6 次尝试）；缓存 `edge-<sha256(voice|rate|pitch|text)>.mp3`（≥256 字节命中）。
+- 接线：`AppController` 注入 `VoiceChannel::setFallbackSynth()`（`finished` 经 `QTimer::singleShot(0)` 异步回传，避免在失败处理栈内重入播放；退出取消在飞合成；改设置热更新）；`VoiceChannel` 未改（403 Refused / 422 NothingToSpeak 不走兜底）。
+- 配置与设置页：`Config` 新增 `edgeTtsVoice` / `edgeTtsRate` / `edgeTtsPitch`（JSON 键 `voice_chime_voice` / `voice_chime_rate` / `voice_chime_pitch`，语速 -100..100、音调 -50..50 夹取）；设置页语音区「本地兜底音色」（36 项静态表）/「兜底语速」/「兜底音调」。
+- 测试与部署：新 `pet_cpp_m3b2_tests`（11 passed / 1 skipped 默认；`PET_CPP_EDGE_LIVE=1` 真实 edge 12 passed，日志「真实 edge TTS：音色=zh-CN-XiaoxiaoNeural 时长=2304ms 采样率=24000 尝试=1」）；`--self-test` **80 PASS**；部署副本 `cpp/build/deploy-m3b2`（158 MB / 0.8.0，新增 `Qt6WebSockets.dll`；`build/deploy` 旧 0.6.0 未替换，原运行实例已被用户退出）。其余三套 Qt Test 35/8/12 passed；ruff 净；Python 全量并行 7487 passed / 0 failed / 15 skipped / 0 errors（174.6 s）。
+- 待真机确认（非自动可验）：设置页兜底音色/语速/音调 → 关闭 DSH 后对话窗「朗读」兜底出声的人耳听感；真实物理热键/真实麦克风全链（M3b-1 遗留）。
 
 ---
 
@@ -68,16 +77,11 @@
 
 > 以下按 `cpp/README.md` 路线图拆成可并行的任务包。**热点文件（见 §3）由集成者串行合并**，各任务包只拥有自己的新文件 + 一份接线说明。
 
-### M3b（M3b-1 已完成；以下为 M3b-2 待做：T1 本地 edge TTS 兜底）
+### M3b（全部完成：M3b-1 4.4.91、M3b-2 4.4.92）
 
-| 任务包 | 目标与边界 | 关键依据 / 接口 | 验收标准 |
-|---|---|---|---|
-| **T1 本地 edge TTS 兜底** | 新增 `cpp/src/core/EdgeTts.*`；实现 `VoicePlayer` 之外的合成回调注入 `VoiceChannel::setFallbackSynth()`；仅在 DSH 未启用或返回 `Failed` 时触发，`NothingToSpeak` / `Refused` 不触发 | 旧 Python `pet/tts/edge.py` + `.venv/Lib/site-packages/edge_tts/`（7.3.1）协议常量：WebSocket Sec-MS-GEC/drM、SSML、`audio-24khz-48kbitrate-mono-mp3`；QtWebSockets 6.12 无自定义握手头 API，需 `QTcpSocket`/`QSslSocket` 自实现握手或评估替代方案。**历史坑**：本机系统代理导致 32 次 `route=system_proxy` 失败，兜底须支持直连绕开系统代理 | 单测假服务器覆盖 SSML/token/音频落盘/失败分类；DSH 关闭时真机念出一句中文；`tests/test_voice.cpp` 增例 |
-| **T2 全局热键（Raw Input 主通道 + 旧通道回退）** | 新增 `cpp/src/platform/RawInputHotkeys.*`、`cpp/src/core/HotkeySpec.*`，设置页「热键」页；热键动作先做分派接口（看看屏幕 / 截图提问 / 语音录音·发送·截图发送），具体能力随 T3/T4/T5 接线 | **必须沿用 4.4.81 / 4.4.84 修法**：Win32 窗口类 `lpfnWndProc` 注册后不变，进程级**唯一稳定回调 + 全局强引用保活**，按 `hwnd` 查 handler 派发；重装热键只摘/换 handler，绝不把短命回调绑到窗口类（旧 Python 版因此 UAF 原生闪退）。参考 `pet/hotkey_spec.py`、`pet/hotkeys.py`、`pet/platform_win.py` | 重装热键 100 次无崩溃；主通道失效自动回退旧通道；设置页可录/清热键并落盘 |
-| **T3 语音输入** | 新增 `cpp/src/core/VoiceInput.*`（录音 → `/pet/v1/stt` 或插件实际语音路由 → 发对话窗）；回答气泡与语音期间按 4.4.83 的 `holdAutoHide()` / `releaseAutoHide()` 暂停自动隐藏 | 先查 `pet-suite/package/src/api.ts` 的实际路由与 `pet/` 旧实现，不要凭猜测定协议；朗读期间点击门禁守音频通道；失败补文字显式提示 | 热键触发录音→识别→发消息→朗读回答，气泡不先于语音消失 |
-| **T4 手动朗读控制** | 对话窗加「朗读 / 停止朗读」按钮；语音音量设置项（当前固定 100%）；非对话窗入口（点击回应、主动消息）逐步接 `VoiceChannel` | `ReplySpeechReader` / `VoiceChannel` 现有信号 | 点按钮朗读最后一条 AI 回复，点停止立即静默且不误报错误 |
+> T1–T4 均已落地并推送（详见 §1.1 / §1.5 与桌宠仓 `docs/fork-deltas-archive.md` R32 追加块、`cpp/README.md`）。M3b-2 实际实现走 `QWebSocket::open(QNetworkRequest)` 带自定义原始头（无需自写握手）+ `NoProxy` 直连，协议细节与测试见 `docs/PR-REPORT-CPP-REWRITE-M3B-2-4.4.92-2026-12-23.md`。
 
-### M3c
+### M3c（**下一步从这里开始**：T5 / T6 均未开工）
 
 | 任务包 | 目标与边界 | 关键依据 | 验收标准 |
 |---|---|---|---|
