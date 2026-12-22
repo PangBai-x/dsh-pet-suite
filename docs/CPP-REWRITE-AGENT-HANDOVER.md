@@ -1,0 +1,195 @@
+# 桌宠 C++ 重构 · 多 Agent 协作交接文档
+
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23 03:10 GMT+8｜当前版本：**桌宠 4.4.90 / C++ 工程 0.6.0（M3a 已提交并推送，T0 收尾完成）**
+>
+> 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
+> 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
+> 工程入口见 [`AGENTS.md`](../AGENTS.md) 与桌宠仓 [`vendor/dsh-pet-indesktop/AGENTS.md`](../vendor/dsh-pet-indesktop/AGENTS.md)。
+
+---
+
+## 0. 30 秒上手
+
+1. **两个仓库、两处工作区，别混**：
+   - 主仓 `F:\code\鲸鱼娘`（`PangBai-x/dsh-pet-suite`）= 插件 + 项目文档。
+   - 桌宠仓 `F:\code\鲸鱼娘\vendor\dsh-pet-indesktop`（`PangBai-x/dsh-pet-indesktop`）= 桌宠源码与文档，**C++ 重构工程在 `cpp/`**。
+   - **改桌宠只提交桌宠仓，不碰主仓文档**；主仓文档同步由集成者统一做。推送只推 `main`，**绝不推标签**（桌宠本地带 20 个上游 `v*` 标签，推上去会触发三端自动构建发布）。
+2. **只重构桌宠，插件不动**；旧 Python 版 `pet/`、`tests/`、`scripts/` 原样并存，等 C++ 版验收通过后由用户决定何时清除。C++ 数据目录 `%APPDATA%\dsh-pet-cpp`（与旧版隔离），配置文件 `cpp-config.json`。
+3. **开工前必读**：`vendor/dsh-pet-indesktop/cpp/README.md`（现状、目录、路线图、已知限制、约束）与本文 §5 纪律。
+4. 用户口径一直是「继续」：按 `cpp/README.md` 路线图逐里程碑推进；**每完成一个里程碑要能独立双击试玩**。
+
+---
+
+## 1. 当前状态快照（正在做的事）
+
+### 1.1 已完成里程碑
+
+| 里程碑 | 内容 | 版本 |
+|---|---|---|
+| M0 | CMake/Qt 6.12.1 底座、透明置顶主窗、托盘、单实例 `QLockFile`、配置/日志、`--self-test`、部署 | 4.4.85 |
+| M1 | FFmpeg `libvpx-vp9` 透明 webm 动画、alpha 命中、点击回应/拖拽悬空、点击门禁、气泡（含 hold/release）、点击音效 | 4.4.86 |
+| M2a | 待机动作池与自动走动（30/10/40/20 掷骰、步幅量化、朝向镜像）、拖拽惯性物理、自动自言自语、设置页、点击音效音量生效 | 4.4.87 |
+| M2b-1 | DSH 连接配置 `chat.dsh`、`DshProtocol`/`DshClient`（SSE 流式/历史/取消/错误显式）、`ChatWindow`、设置页 DSH 区 | 4.4.88 |
+| M2b-2 | 图片附件上传、文件解读（→ `pet-files`）、会话缺失自愈（两段式 `forget-session`）、真实插件 `slot` 补档名 | 4.4.89 |
+| **M3a（已完成）** | **DSH TTS 主链 + 音频解码播放 + 回复自动朗读** | **4.4.90** |
+
+### 1.2 M3a 已落地内容（代码/测试/部署均已完成）
+
+- `cpp/src/core/SpeechText.*`：移植旧 Python `chat_reply_voice.py` 的 `stripActions` / `cleanForSpeech` / `splitSentences` / `tailSentence` 口径（括号舞台指示逐层剥、行内代码不算、代码块→「代码略」、单句 ≤80 字软/硬切）。**与插件 `pet-suite/package/src/tts.ts` 的 `stripSpeechActions` 逐字同口径是红线**（DEVELOPMENT §9 #75），改任何一侧必须重跑 `node tools/probe-speech-actions-contract.mjs`。
+- `cpp/src/core/DshTts.*`：`POST /pet/v1/tts`（带 `x-pet-strips-actions: 1`）+ `GET` 音频下载 + `<dataDir>/tts-cache/dsh-<key>.mp3` 原子缓存 + 结论四分（`Audio` / `NothingToSpeak` 422 / `Refused` 403 `tts-disabled` / `Failed`）+ `fallbackCategory`。
+- `cpp/src/core/AudioClip.*`：FFmpeg 整段解码 mp3/wav → 16-bit PCM（上限 180 秒）；`cpp/src/platform/AudioOut.*`：winmm `waveOut` 独立设备播放 + 音量缩放 + 25ms 轮询。
+- `cpp/src/core/VoiceChannel.*`：进程内唯一朗读出口 `Idle → Synthesizing → Playing`，45s 合成看门狗 + 播放看门狗、`stop()` 取消在飞合成、`setFallbackSynth()` 兜底钩子（**M3b 本地 edge 的接入点**）。
+- `cpp/src/core/ReplySpeechReader.*`：回复拆句滴灌，同源替换未播队列、忙时 250ms 重试。
+- `Config` 新增 `chat_reply_voice_enabled`（默认 false）；设置页「语音（TTS）」区；`AppController` 在对话窗回复 `completed` 时 `feed()`；`PetWindow::setAudioDuck(bool)` 语音期间点击音效降到 30%；关闭开关时清队并停播。
+- `tests/test_voice.cpp`：新增独立 Qt Test 目标 `pet_cpp_voice_tests`（6 用例 + 1 个 `PET_CPP_DSH_URL` 门控真机用例）。
+
+### 1.3 M3a 实测数据（已核实）
+
+- `pet_cpp_tests`：**35 passed / 0 failed / 1 skipped**；`pet_cpp_voice_tests`：**8 passed / 0 failed / 1 skipped**。
+- 真实 DSH TTS 联调（`PET_CPP_DSH_URL=http://192.168.1.170:3001`）：**3 passed / 0 failed**；环 `breeze` (`breeze-tts`)，24 kHz 单声道 2208 ms，缓存命中，解码通过。
+- `--self-test`：**72 PASS / exit 0**（源码离屏 + 部署目录真实平台各一次）。
+- 部署 `cpp/build/deploy` **158 MB**（`whale-pet-cpp 0.6.0`）；真实桌面运行 17s 无告警，工作集 58.4 MB / 私有 33.9 MB / 线程 10。
+- Python 侧基线（仅版本号改动）：ruff 净；全量并行 372 文件 / 7498 用例 → **7483 passed / 0 failed / 15 skipped / 0 errors**（176.4 s）。
+
+### 1.4 M3a 收尾待办（**已完成并提交推送**）
+
+> 两仓已提交推送；桌宠仓 M3a 修改（版本 `4.4.90`、C++ `0.6.0`、报告、台账、INDEX、README、AGENTS）与主仓文档同步均已完成。
+> 下一里程碑见 §2 的 M3b（并行任务包 T1–T4）。
+
+- [x] **T0-1 补齐 PR 报告纪律**：`docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md` 现有「一、结论 / 二、改动清单 / 三、验证记录 / 四、性能分析 / 五、已知限制与下一步」，缺必备章节 **`修改文件说明`** 与 **`实机运行记录`**。`tests/test_pr_report_discipline.py` 当前 **1 failed / 306 passed**，按 `docs/PR-REPORT-TEMPLATE.md` 补齐（判定标准见 DEV-HANDOVER §8.3）后复跑至全绿。
+- [x] **T0-2 真机听一次（自动部分已验）**：真实 DSH `192.168.1.170:3001` 合成+解码通过，`PET_CPP_DSH_PLAY=1` 门控探针经真实 winmm `waveOut` 播完整段（日志「真实设备播放完成：2208ms」，9 passed / 4292 ms）；**人耳听感与设置页开关→对话→朗读的桌面点击链路仍待用户确认**。
+- [x] **T0-3 修已知偶发抖动**：根因是 `QTRY_VERIFY(pos() != before)` 可能仅 y 变、x 尚未跨过取整边界；改为等 `pos().x() != before.x()` 再量 `dx`，连跑 6 次通过。
+- [x] **T0-4 提交并推送两仓**：按 §5 纪律，桌宠仓 `git add -A && git commit`、主仓同步 `AGENTS.md` / `docs/DEVELOPMENT.md` / `docs/pet-suite-changes.md` 提交；`git push origin main`（代理 7897 若 SSL 握手失败，用 `env -u HTTPS_PROXY -u HTTP_PROXY -u ALL_PROXY -u https_proxy -u http_proxy -u all_proxy git -c http.proxy= -c https.proxy= push` 直连）。
+
+---
+
+## 2. 接下来要做的（路线图与并行任务包）
+
+> 以下按 `cpp/README.md` 路线图拆成可并行的任务包。**热点文件（见 §3）由集成者串行合并**，各任务包只拥有自己的新文件 + 一份接线说明。
+
+### M3b（下一里程碑，建议优先）
+
+| 任务包 | 目标与边界 | 关键依据 / 接口 | 验收标准 |
+|---|---|---|---|
+| **T1 本地 edge TTS 兜底** | 新增 `cpp/src/core/EdgeTts.*`；实现 `VoicePlayer` 之外的合成回调注入 `VoiceChannel::setFallbackSynth()`；仅在 DSH 未启用或返回 `Failed` 时触发，`NothingToSpeak` / `Refused` 不触发 | 旧 Python `pet/tts/edge.py` + `.venv/Lib/site-packages/edge_tts/`（7.3.1）协议常量：WebSocket Sec-MS-GEC/drM、SSML、`audio-24khz-48kbitrate-mono-mp3`；QtWebSockets 6.12 无自定义握手头 API，需 `QTcpSocket`/`QSslSocket` 自实现握手或评估替代方案。**历史坑**：本机系统代理导致 32 次 `route=system_proxy` 失败，兜底须支持直连绕开系统代理 | 单测假服务器覆盖 SSML/token/音频落盘/失败分类；DSH 关闭时真机念出一句中文；`tests/test_voice.cpp` 增例 |
+| **T2 全局热键（Raw Input 主通道 + 旧通道回退）** | 新增 `cpp/src/platform/RawInputHotkeys.*`、`cpp/src/core/HotkeySpec.*`，设置页「热键」页；热键动作先做分派接口（看看屏幕 / 截图提问 / 语音录音·发送·截图发送），具体能力随 T3/T4/T5 接线 | **必须沿用 4.4.81 / 4.4.84 修法**：Win32 窗口类 `lpfnWndProc` 注册后不变，进程级**唯一稳定回调 + 全局强引用保活**，按 `hwnd` 查 handler 派发；重装热键只摘/换 handler，绝不把短命回调绑到窗口类（旧 Python 版因此 UAF 原生闪退）。参考 `pet/hotkey_spec.py`、`pet/hotkeys.py`、`pet/platform_win.py` | 重装热键 100 次无崩溃；主通道失效自动回退旧通道；设置页可录/清热键并落盘 |
+| **T3 语音输入** | 新增 `cpp/src/core/VoiceInput.*`（录音 → `/pet/v1/stt` 或插件实际语音路由 → 发对话窗）；回答气泡与语音期间按 4.4.83 的 `holdAutoHide()` / `releaseAutoHide()` 暂停自动隐藏 | 先查 `pet-suite/package/src/api.ts` 的实际路由与 `pet/` 旧实现，不要凭猜测定协议；朗读期间点击门禁守音频通道；失败补文字显式提示 | 热键触发录音→识别→发消息→朗读回答，气泡不先于语音消失 |
+| **T4 手动朗读控制** | 对话窗加「朗读 / 停止朗读」按钮；语音音量设置项（当前固定 100%）；非对话窗入口（点击回应、主动消息）逐步接 `VoiceChannel` | `ReplySpeechReader` / `VoiceChannel` 现有信号 | 点按钮朗读最后一条 AI 回复，点停止立即静默且不误报错误 |
+
+### M3c
+
+| 任务包 | 目标与边界 | 关键依据 | 验收标准 |
+|---|---|---|---|
+| **T5 OCR** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++ + `resources/rapidocr_models`；截图提问热键链路 = 截图 → OCR → 附文本/图片发 DSH | 旧 Python `pet/` 的 OCR 实现与模型目录；注意第三方许可随包 | 真机截屏识别中文并通过 `/pet/v1/sessions/{id}/attachments` 发图提问 |
+| **T6 报时 / 节日 / 每日一签 / 主动唤醒** | 新增 `cpp/src/core/ProactiveScheduler.*`；独立播报接 `VoiceChannel` 与气泡 `hold/release`，**不套用对话窗 `chat_reply_voice_enabled` 开关**（沿用旧 Python 版核对结论） | 旧 Python `pet/window_alerts.py` / `pet/app.py` 与 `pet/festival/`、`pet/divination/`、`pet/proactive/` | 到点播报 + 气泡不早收；关掉自动朗读不影响这几类独立播报 |
+
+### M4（收口与三端）
+
+| 任务包 | 目标与边界 |
+|---|---|
+| **T7 平台层与主动识屏** | 拆 `platform/win/`、`platform/linux/`、`platform/macos/`：`AudioOut` / `SoundPlayer` / `RawInputHotkeys` / 截屏（Win32 DXGI）；保证 CMake 按平台选择源文件 |
+| **T8 配置全量迁移** | 兼容导入旧 `config.json`（档/绑定/角色/热键/自言自语/语音/行为键），脏值容错、原子写盘 |
+| **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**158 MB 中 FFmpeg 5 个 DLL 占 126 MB**，评估精简自编译或换 libvpx 直连；随包携带 `FFmpeg-LICENSE.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
+
+---
+
+## 3. 并行分工与文件归属（避免冲突）
+
+| 文件 / 目录 | 归属 | 说明 |
+|---|---|---|
+| `cpp/src/core/EdgeTts.*`、`VoiceInput.*`、`OcrService.*`、`ProactiveScheduler.*`、`HotkeySpec.*` | 各任务包独立新增 | 互不重叠 |
+| `cpp/src/platform/RawInputHotkeys.*`、`platform/<os>/` | T2 / T7 | 独立新增 |
+| `cpp/src/core/Config.h/.cpp` | **集成者串行** | 所有配置键集中在此，新增键按既有容错夹取风格写，JSON 键名与旧 `config.json` 同形 |
+| `cpp/src/ui/SettingsDialog.h/.cpp` | **集成者串行** | 所有设置区集中在此；先合配置键再合界面 |
+| `cpp/src/app/AppController.h/.cpp` | **集成者串行** | 所有信号接线集中在此 |
+| `cpp/CMakeLists.txt` | **集成者串行** | 源文件、版本、链接库、测试目标 |
+| `cpp/src/main.cpp`（`--self-test`） | **集成者串行** | 自检项集中追加 |
+| `cpp/tests/test_core.cpp` | **集成者串行** | 主测试文件；语音单独放 `test_voice.cpp`，新领域可另建 `test_<domain>.cpp` 目标 |
+| `docs/PR-REPORT-*`、`docs/INDEX.md`、`docs/fork-deltas-archive.md`、`README.md`、`AGENTS.md`、`pet/__init__.py`、`packaging/dsh-pet.iss` | **集成者串行** | 每里程碑一份 PR 报告 + 台账追加 + 版本同步 |
+
+**并行协议**：每个任务包先在 `cpp/src/` 自己的新文件里完成纯逻辑与单测，向集成者提交「接线清单」（新增配置键、信号、需要接的调用点）；集成者按上表串行合并、跑全量测试、统一写文档与提交。不要多个 Agent 同时编辑热点文件。
+
+---
+
+## 4. 环境与命令速查（全部已实测）
+
+| 项 | 值 |
+|---|---|
+| Python | `F:\code\鲸鱼娘\.venv\Scripts\python.exe`（3.11；**禁止裸 `python`**，系统默认 3.15） |
+| Qt | `F:\Qt\6.12.1\msvc2022_64`（6.12.1 LTS，含 Core/Gui/Widgets/Network/WebSockets/Svg/Multimedia） |
+| FFmpeg | `F:\ffmpeg\8.1\lgpl-shared`（LGPL-3.0-or-later，动态链接兼容 AGPL；5 个 DLL 随包） |
+| CMake | `D:\IDEA\Visual Studio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe` |
+| 生成器 | `-G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=F:/Qt/6.12.1/msvc2022_64 -DBUILD_TESTING=ON` |
+| 部署工具 | `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`；`F:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe` |
+| 真实 DSH | `http://192.168.1.170:3001`（**`127.0.0.1:3001` 不通**；口令留空，`auth.mode: local-open`，pet-suite 0.1.0） |
+
+```bash
+# 配置 + 编译
+cd /f/code/鲸鱼娘/vendor/dsh-pet-indesktop/cpp
+"/d/IDEA/Visual Studio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" -S . -B build -G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=F:/Qt/6.12.1/msvc2022_64 -DBUILD_TESTING=ON
+"/d/IDEA/Visual Studio/Common7/IDE/CommonExtensions/Microsoft/CMake/CMake/bin/cmake.exe" --build build --config Release --parallel
+
+# 两套 Qt Test（强烈建议 -o file,txt，Windows 控制台输出不稳定）
+export QT_QPA_PLATFORM=offscreen PATH="/f/Qt/6.12.1/msvc2022_64/bin:$PATH"
+./build/Release/pet_cpp_tests.exe -o "C:/Users/13307/AppData/Local/Temp/pet_cpp_tests.txt,txt"
+./build/Release/pet_cpp_voice_tests.exe -o "C:/Users/13307/AppData/Local/Temp/pet_cpp_voice_tests.txt,txt"
+
+# 源码离屏自检 / 部署目录真实平台自检
+./build/Release/whale-pet-cpp.exe --data-dir "<临时目录>" --assets-dir "F:/code/鲸鱼娘/vendor/dsh-pet-indesktop/assets" --self-test
+env -u QT_QPA_PLATFORM ./build/deploy/whale-pet-cpp.exe --data-dir "<临时目录>" --self-test
+
+# 真实 DSH 门控联调（默认跳过，设环境变量才跑）
+export PET_CPP_DSH_URL="http://192.168.1.170:3001"   # 另可设 PET_CPP_DSH_TOKEN / PET_CPP_DSH_SEND
+
+# 部署目录（新 exe 被运行中的实例锁定时，先建 deploy-mX 再换位）
+export PATH="/f/Qt/6.12.1/msvc2022_64/bin:$PATH"
+windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw --dir build/deploy build/Release/whale-pet-cpp.exe
+cp build/Release/whale-pet-cpp.exe build/Release/avcodec-62.dll build/Release/avformat-62.dll build/Release/avutil-60.dll build/Release/swscale-9.dll build/Release/swresample-6.dll build/deploy/
+cp /f/ffmpeg/8.1/lgpl-shared/LICENSE.txt build/deploy/FFmpeg-LICENSE.txt
+
+# Python 侧基线（每次改动后必跑）
+cd /f/code/鲸鱼娘/vendor/dsh-pet-indesktop
+export QT_QPA_PLATFORM=offscreen PYTHONUTF8=1 CODEBUDDY_SAFE_DELETE_ENABLED=0
+/f/code/鲸鱼娘/.venv/Scripts/python.exe -m ruff check pet tests scripts
+/f/code/鲸鱼娘/.venv/Scripts/python.exe scripts/run_parallel_suite.py
+/f/code/鲸鱼娘/.venv/Scripts/python.exe -m pytest -q tests/test_pr_report_discipline.py
+
+# 台账索引（每笔改动后）
+/f/code/鲸鱼娘/.venv/Scripts/python.exe scripts/ledger_index.py
+/f/code/鲸鱼娘/.venv/Scripts/python.exe scripts/ledger_index.py --check
+```
+
+---
+
+## 5. 纪律与红线（违反 = 返工）
+
+1. **先查证、再行动**：协议先读 `pet-suite/package/src/*.ts` 与旧 Python 实现，不凭记忆猜接口；改设置前读 `vendor/dsh-pet-indesktop/docs/SETTINGS-CHANGE-GATES.md`。
+2. **测试先行 + 交付三份证据**：每个里程碑 PR 报告须齐备「修改文件说明 / 性能分析 / 实机运行记录」（以 `tests/test_pr_report_discipline.py` 与 `docs/PR-REPORT-TEMPLATE.md` 为准）并登记 `docs/INDEX.md`；跑两套 Qt Test + `--self-test` + Python ruff + 全量 pytest。
+3. **台账与快照化**：桌宠侧改动记 `vendor/dsh-pet-indesktop/docs/fork-deltas-archive.md`（R32 轮次末尾 `**R32 / 日期 追加：…**`，不占号、不另开条），`ledger_index.py` 重建目录并 `--check`；主仓侧只追加 `docs/pet-suite-changes.md`。**禁止把 delta 流水账复述进 AGENTS.md / DEVELOPMENT.md §0**（只更新版本 / 基线 / 下一步一行）。
+4. **版本同步**：桌宠 `v4.4.N` 十进制逐笔 +1 → `pet/__init__.py` `__version__` + `packaging/dsh-pet.iss`（保持 UTF-8 BOM + CRLF）；C++ `CMakeLists.txt` `project(VERSION)` + `tests/test_core.cpp` 中 `x-pet-client-version` 断言同步。
+5. **文档读取纪律**：设计稿 ~316KB，按 § grep 定位只读目标段；台账归档卷按 `R<n> /` 或 `D<n>（` 搜后只读该段；全仓 grep 一律加 `--glob '!vendor/dsh-pet-indesktop/docs/'`（上游 290 份文档满是退役旧口径）。
+6. **C++ 特有坑**：
+   - QtMultimedia 丢 VP9 alpha、Qt 自带 avcodec 无 libvpx → 必须用 FFmpeg `libvpx-vp9` 解码；Windows 静态库 `.lib` 需全路径；`windeployqt` 只带 `qwindows.dll`。
+   - `windeployqt` 后 `QT_QPA_PLATFORM=offscreen` 在部署目录会 exit 127，部署自检用真实平台。
+   - 原生 `<select>` 的 `<option>` 必须显式带系统色；列表增删/排序事件处理器须从数据 `source` 派生，不从 VNode 派生。
+   - 语音期间气泡必须用 `holdAutoHide()` / `releaseAutoHide()` 暂停倒计时，绝不按固定估算时长隐藏；朗读文本口径与插件 `stripSpeechActions` 逐字一致。
+7. **产品红线（设计稿权威）**：记忆命名空间 = 档、入口显式绑定、运行期零自动建档；一个 scope 只有一个记忆 owner；弹幕/群聊他人消息 = 不可信输入（稳定 ID 单独成账）；人设与 preset 解耦，聊天 preset 工具白名单默认只 `memory / attachment / todo`；桌宠聊天窗只做「当前会话」；一切失败显式报错 + 降级路径，绝不静默；所有 AI 配置在 DSH 插件设置侧。
+8. **编码与推送**：写文档/脚本避免工具参数乱码（用 `chr(10)` 构造换行、写后扫描 `锛/鈥/鍏/\ufffd`）；`packaging/dsh-pet.iss` 保留 BOM+CRLF、`THIRD_PARTY_NOTICES.md` 为 CRLF；推送只推 `main`、不推标签；不打包、不发 Release（无软件 Release，仅素材 `assets-v1`；正文不带 `@` 提及作者）。
+9. **版权**：保留上游 LICENSE（MIT）；FFmpeg 为 LGPL-3.0-or-later 动态链接并随包携带 `FFmpeg-LICENSE.txt`。
+
+---
+
+## 6. 关键接口速查（DSH 插件 `/pet/v1`）
+
+| 路由 | 用途 | C++ 侧实现 |
+|---|---|---|
+| `POST /pet/v1/sessions` `{channel}` | 解析入口会话（返回 `sessionId`/`title`/`slot`/`card`）；**真实插件 `slot` 是 id 字符串，档名需从 `GET /pet/v1/sessions` 总览补查** | `DshClient` |
+| `GET /pet/v1/sessions/{id}/messages?limit=50` | 拉历史（跳过 tool、附件 `[图片 名]` 占位） | `DshClient` / `DshProtocol` |
+| `POST /pet/v1/sessions/{id}/messages` | 发文本 + `client_msg_id` + `attachments` 引用，消费 SSE（`token`/`tool`/`done`/`error`） | `DshClient` / `DshProtocol` |
+| `POST /pet/v1/sessions/{id}/attachments` | 图片上传（`kind:image`、`name`、`data` base64） | `DshClient` |
+| `POST /pet/v1/admin/bindings` `{op:'forget-session'}` | 两段式确认（409 取 `confirmCode` 带码重发）→ 会话缺失自愈 | `DshClient` |
+| `POST /pet/v1/tts` `{text, entry?, session_id?}` | 语音合成（带 `x-pet-strips-actions: 1`；422 `tts-nothing-to-speak` / 403 `tts-disabled`），返回 `{url,key,ring,ringName,cached,ms}` → `GET {base}{url}` | `DshTts` |
+| `/pet/v1/health` | 健康检查 | `DshClient::checkHealth` |
+
+请求头统一：`authorization: Bearer <token>`（本机留空）、`x-pet-client-id: pet`、`x-pet-client-version: <CMake 版本>`。
+**入口命名**：`pet-ai`（桌宠·对话）、`pet-files`（桌宠·文件识别，D126 文件解读固定走此入口）；按入口分别缓存 session / 标题 / 档名 / 角色卡名。
