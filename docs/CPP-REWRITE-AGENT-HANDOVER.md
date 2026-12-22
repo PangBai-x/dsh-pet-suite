@@ -1,6 +1,6 @@
 # 桌宠 C++ 重构 · 多 Agent 协作交接文档
 
-> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.93 / C++ 工程 0.9.0（M3c-1 已完成并推送；下一里程碑 M3c-2 OCR）**
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.94 / C++ 工程 0.9.1（M3c-2 已完成并推送；M3c 全部完成；下一里程碑 M4）**
 >
 > 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
 > 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
@@ -35,6 +35,7 @@
 | M3b-1（已完成） | 全局热键（Raw Input 主通道 + 旧通道回退）、语音输入（/pet/v1/stt + 截图并发送）、手动朗读/停止与朗读音量 | 4.4.91 |
 | **M3b-2（已完成）** | **本地 edge TTS 兜底（`EdgeTts`：Qt WebSockets 直连 + Sec-MS-GEC v2 + SSML + 重试/回落默认音色/缓存、`AppController` 注入 `VoiceChannel::setFallbackSynth`、设置页兜底音色/语速/音调）** | **4.4.92** |
 | **M3c-1（已完成）** | **主动播报与唤醒：`Chime` 报时 / `Festival` + `FestivalCalendar` 节日提醒 / `Divination` 每日一签 / `ProactiveScheduler` 调度 / `DshClient::claimProactive` 主动唤醒取件、配置旧平铺键 + 设置页「主动播报」分组 + 右键/托盘手动入口** | **4.4.93** |
+| **M3c-2（已完成）** | **本地 OCR（`OcrService`：进程内 ONNXRuntime C++ 1.32.0 + PP-OCRv6 det/cls/rec 模型、RapidOCR 前/后处理与 CTC 复刻）+「看看屏幕（`pet-screen`）/ 截图提问（`pet-shot`）」热键/右键/托盘全链（截主屏 → OCR → 附截图与 OCR 文本发 DSH → 气泡 + 朗读）** | **4.4.94** |
 
 ### 1.2 M3a 已落地内容（代码/测试/部署均已完成）
 
@@ -57,7 +58,15 @@
 ### 1.4 M3a 收尾待办（已完成并提交推送）
 
 > 两仓已提交推送；桌宠仓 M3a 修改（版本 `4.4.90`、C++ `0.6.0`、报告、台账、INDEX、README、AGENTS）与主仓文档同步均已完成。
-> 下一里程碑见 §2 的 M3c-2（M3b-1 / M3b-2 见 §1.5，M3c-1 见 §1.6）。
+> 下一里程碑见 §2 的 M4（M3b-1 / M3b-2 见 §1.5，M3c-1 见 §1.6，M3c-2 见 §1.7）。
+
+### 1.7 M3c-2 已落地内容（4.4.94，2026-12-23 提交并推送）
+
+- `cpp/src/core/OcrService.*`：进程内 ONNXRuntime C++ 1.32.0（NuGet `microsoft.ml.onnxruntime.1.32.0.nupkg`，CPU-only；本机解压 `F:/onnxruntime/1.32.0/{include,lib,bin}`）+ `resources/rapidocr_models` 三模型（`PP-OCRv6_det_small.onnx` / `ch_ppocr_mobile_v2.0_cls_mobile.onnx` / `PP-OCRv6_rec_small.onnx`）；纯 C++ 复刻 RapidOCR 0.x 预处理/DB 后处理/CTC 贪心解码（字符表 18710 项内嵌 rec 元数据），不引入 OpenCV/NumPy/Python；`readingLines`/`readingOrder`/`joinInline`/`renderText` 与提示词对齐旧 Python；模型目录解析（`DSH_PET_OCR_MODEL_DIR` / exe 旁 `resources/rapidocr_models` / 向上 8 级）与缺件人话文案；`recognize` 同步 / `recognizeAsync` 单线程池 / `probe` / `shutdown`，每次识别栈上构造并析构 `OcrEngine`（`DisableCpuMemArena` + 1–2 线程 + 关自旋）。
+- 「看看屏幕（`pet-screen`）/ 截图提问（`pet-shot`）」：热键 `look_screen`/`screen_capture`（替换 M3b-1 占位气泡）、右键菜单与托盘「看看屏幕」「截图提问」→ 截主屏 `grabWindow(0)` → 气泡「让我看看…」/「让我看看这张图…」6000 ms → 本地 OCR → 附 `screenshot.png` 图片附件 + OCR 文本发 DSH → 成功气泡 `max(4000, min(12000, 字数×150))` + 投喂 `ReplySpeechReader`（不进对话窗，红线 6）；DSH 未启用 / 忙 / 4s 限流 / 截屏或 OCR 失败 / 空回复 / 非 completed / 流失败全部显式气泡；Win32 取前台应用「进程名 | 标题」。
+- 构建/许可/自检：CMake `0.9.0`→`0.9.1` + `PET_ONNXRUNTIME_ROOT`（默认 `F:/onnxruntime/1.32.0`）+ POST_BUILD 拷 `onnxruntime.dll`（20.6 MB）/ `onnxruntime_providers_shared.dll`；`THIRD_PARTY_NOTICES.md` 新增第 10 节 ONNXRuntime（MIT）+ 部署目录 `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt`；`--self-test` **91 PASS**（新增 5 项 OCR 检查）。
+- 测试与部署：新 `pet_cpp_m3c2_tests` 11 passed；其余五套 Qt Test 35/8/12/11/13 passed（前四套各 1 skipped）；部署直接更新 `cpp/build/deploy` 为 0.9.1（**178 MB**，+ONNXRuntime 约 20.6 MB）；旧 Python 同一合成图基准 2.71 s，C++ 识别出同样文字。
+- 待真机确认：真实桌面截屏 OCR 中文并发 DSH 视觉提问（看看屏幕 / 截图提问）、物理热键与右键/托盘点击；M4 打包须把 `resources/rapidocr_models` 随包携带并加 sha256 校验。
 
 - [x] **T0-1 补齐 PR 报告纪律**：`docs/PR-REPORT-CPP-REWRITE-M3A-4.4.90-2026-12-23.md` 现有「一、结论 / 二、改动清单 / 三、验证记录 / 四、性能分析 / 五、已知限制与下一步」，缺必备章节 **`修改文件说明`** 与 **`实机运行记录`**。`tests/test_pr_report_discipline.py` 当前 **1 failed / 306 passed**，按 `docs/PR-REPORT-TEMPLATE.md` 补齐（判定标准见 DEV-HANDOVER §8.3）后复跑至全绿。
 - [x] **T0-2 真机听一次（自动部分已验）**：真实 DSH `192.168.1.170:3001` 合成+解码通过，`PET_CPP_DSH_PLAY=1` 门控探针经真实 winmm `waveOut` 播完整段（日志「真实设备播放完成：2208ms」，9 passed / 4292 ms）；**人耳听感与设置页开关→对话→朗读的桌面点击链路仍待用户确认**。
@@ -92,14 +101,14 @@
 
 > T1–T4 均已落地并推送（详见 §1.1 / §1.5 与桌宠仓 `docs/fork-deltas-archive.md` R32 追加块、`cpp/README.md`）。M3b-2 实际实现走 `QWebSocket::open(QNetworkRequest)` 带自定义原始头（无需自写握手）+ `NoProxy` 直连，协议细节与测试见 `docs/PR-REPORT-CPP-REWRITE-M3B-2-4.4.92-2026-12-23.md`。
 
-### M3c（M3c-1 已完成 4.4.93；**下一步从这里开始：M3c-2（T5 OCR）**）
+### M3c（全部完成：M3c-1 4.4.93、M3c-2 4.4.94）
 
-> T6（报时 / 节日 / 每日一签 / 主动唤醒）已按 M3c-1 落地并推送（详见 §1.6 与 `docs/PR-REPORT-CPP-REWRITE-M3C-1-4.4.93-2026-12-23.md`）；下列 T5 OCR 待做。
+> T5 OCR 已按 M3c-2 落地并推送（详见 §1.7 与 `docs/PR-REPORT-CPP-REWRITE-M3C-2-4.4.94-2026-12-23.md`）；T6（报时 / 节日 / 每日一签 / 主动唤醒）见 §1.6 与 M3c-1 报告。M3c 全部完成，下一里程碑 M4。
 
 
 | 任务包 | 目标与边界 | 关键依据 | 验收标准 |
 |---|---|---|---|
-| **T5 OCR（M3c-2，待做）** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++ + `resources/rapidocr_models`；截图提问热键链路 = 截图 → OCR → 附文本/图片发 DSH。**先决条件：本机只有 Python 版 `onnxruntime`（无 C++ 头文件/lib），需先解决 onnxruntime C++ 开发包来源与随包许可** | 旧 Python `pet/` 的 OCR 实现与模型目录；注意第三方许可随包 | 真机截屏识别中文并通过 `/pet/v1/sessions/{id}/attachments` 发图提问 |
+| **T5 OCR（M3c-2，已完成 4.4.94）** | 新增 `cpp/src/core/OcrService.*`，onnxruntime C++（NuGet 1.32.0 CPU-only，`F:/onnxruntime/1.32.0`）+ `resources/rapidocr_models`；「看看屏幕 / 截图提问」热键/右键/托盘链路 = 截主屏 → OCR → 附文本/图片发 DSH（`pet-screen` / `pet-shot`）。随包许可：`THIRD_PARTY_NOTICES.md` §10 + `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` | 旧 Python `pet/screen_capture/ocr.py`、`pet/vision.py`；第三方许可随包 | 单测假服务器端到端 + 真实整图 OCR 中文（已验）；真机截屏识别中文并发图提问待用户确认 |
 
 ### M4（收口与三端）
 
@@ -107,7 +116,7 @@
 |---|---|
 | **T7 平台层与主动识屏** | 拆 `platform/win/`、`platform/linux/`、`platform/macos/`：`AudioOut` / `SoundPlayer` / `RawInputHotkeys` / 截屏（Win32 DXGI）；保证 CMake 按平台选择源文件 |
 | **T8 配置全量迁移** | 兼容导入旧 `config.json`（档/绑定/角色/热键/自言自语/语音/行为键），脏值容错、原子写盘 |
-| **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**158 MB 中 FFmpeg 5 个 DLL 占 126 MB**，评估精简自编译或换 libvpx 直连；随包携带 `FFmpeg-LICENSE.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
+| **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**178 MB 中 FFmpeg 5 个 DLL 占 126 MB、ONNXRuntime 约 20.6 MB**，评估精简自编译或换 libvpx 直连；随包携带 `resources/rapidocr_models`（含 sha256 校验）、`FFmpeg-LICENSE.txt`、`ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
 
 ---
 
@@ -136,6 +145,7 @@
 | Python | `F:\code\鲸鱼娘\.venv\Scripts\python.exe`（3.11；**禁止裸 `python`**，系统默认 3.15） |
 | Qt | `F:\Qt\6.12.1\msvc2022_64`（6.12.1 LTS，含 Core/Gui/Widgets/Network/WebSockets/Svg/Multimedia） |
 | FFmpeg | `F:\ffmpeg\8.1\lgpl-shared`（LGPL-3.0-or-later，动态链接兼容 AGPL；5 个 DLL 随包） |
+| ONNXRuntime | `F:\onnxruntime\1.32.0`（MIT，CPU-only C++ 开发包，NuGet 包解压；`include/` `lib/onnxruntime.lib` `bin/`；原始包 `F:\onnxruntime\extract\` 留 `LICENSE` / `ThirdPartyNotices.txt`） |
 | CMake | `D:\IDEA\Visual Studio\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe` |
 | 生成器 | `-G "Visual Studio 18 2026" -A x64 -DCMAKE_PREFIX_PATH=F:/Qt/6.12.1/msvc2022_64 -DBUILD_TESTING=ON` |
 | 部署工具 | `%LOCALAPPDATA%\Programs\Inno Setup 6\ISCC.exe`；`F:\Qt\6.12.1\msvc2022_64\bin\windeployqt.exe` |
@@ -151,6 +161,7 @@ cd /f/code/鲸鱼娘/vendor/dsh-pet-indesktop/cpp
 export QT_QPA_PLATFORM=offscreen PATH="/f/Qt/6.12.1/msvc2022_64/bin:$PATH"
 ./build/Release/pet_cpp_tests.exe -o "C:/Users/13307/AppData/Local/Temp/pet_cpp_tests.txt,txt"
 ./build/Release/pet_cpp_voice_tests.exe -o "C:/Users/13307/AppData/Local/Temp/pet_cpp_voice_tests.txt,txt"
+./build/Release/pet_cpp_m3c2_tests.exe -o "C:/Users/13307/AppData/Local/Temp/pet_cpp_m3c2_tests.txt,txt"
 
 # 源码离屏自检 / 部署目录真实平台自检
 ./build/Release/whale-pet-cpp.exe --data-dir "<临时目录>" --assets-dir "F:/code/鲸鱼娘/vendor/dsh-pet-indesktop/assets" --self-test
@@ -159,11 +170,13 @@ env -u QT_QPA_PLATFORM ./build/deploy/whale-pet-cpp.exe --data-dir "<临时目�
 # 真实 DSH 门控联调（默认跳过，设环境变量才跑）
 export PET_CPP_DSH_URL="http://192.168.1.170:3001"   # 另可设 PET_CPP_DSH_TOKEN / PET_CPP_DSH_SEND
 
-# 部署目录（新 exe 被运行中的实例锁定时，先建 deploy-mX 再换位）
+# 部署目录（直接更新 build/deploy；exe 被运行中的实例锁定时先退出桌宠）
 export PATH="/f/Qt/6.12.1/msvc2022_64/bin:$PATH"
 windeployqt --release --no-translations --no-system-d3d-compiler --no-opengl-sw --dir build/deploy build/Release/whale-pet-cpp.exe
-cp build/Release/whale-pet-cpp.exe build/Release/avcodec-62.dll build/Release/avformat-62.dll build/Release/avutil-60.dll build/Release/swscale-9.dll build/Release/swresample-6.dll build/deploy/
+cp build/Release/whale-pet-cpp.exe build/Release/avcodec-62.dll build/Release/avformat-62.dll build/Release/avutil-60.dll build/Release/swscale-9.dll build/Release/swresample-6.dll build/Release/onnxruntime.dll build/Release/onnxruntime_providers_shared.dll build/deploy/
 cp /f/ffmpeg/8.1/lgpl-shared/LICENSE.txt build/deploy/FFmpeg-LICENSE.txt
+cp /f/onnxruntime/extract/LICENSE build/deploy/ONNXRuntime-LICENSE.txt
+cp /f/onnxruntime/extract/ThirdPartyNotices.txt build/deploy/ONNXRuntime-ThirdPartyNotices.txt
 
 # Python 侧基线（每次改动后必跑）
 cd /f/code/鲸鱼娘/vendor/dsh-pet-indesktop
@@ -193,7 +206,7 @@ export QT_QPA_PLATFORM=offscreen PYTHONUTF8=1 CODEBUDDY_SAFE_DELETE_ENABLED=0
    - 语音期间气泡必须用 `holdAutoHide()` / `releaseAutoHide()` 暂停倒计时，绝不按固定估算时长隐藏；朗读文本口径与插件 `stripSpeechActions` 逐字一致。
 7. **产品红线（设计稿权威）**：记忆命名空间 = 档、入口显式绑定、运行期零自动建档；一个 scope 只有一个记忆 owner；弹幕/群聊他人消息 = 不可信输入（稳定 ID 单独成账）；人设与 preset 解耦，聊天 preset 工具白名单默认只 `memory / attachment / todo`；桌宠聊天窗只做「当前会话」；一切失败显式报错 + 降级路径，绝不静默；所有 AI 配置在 DSH 插件设置侧。
 8. **编码与推送**：写文档/脚本避免工具参数乱码（用 `chr(10)` 构造换行、写后扫描 `锛/鈥/鍏/\ufffd`）；`packaging/dsh-pet.iss` 保留 BOM+CRLF、`THIRD_PARTY_NOTICES.md` 为 CRLF；推送只推 `main`、不推标签；不打包、不发 Release（无软件 Release，仅素材 `assets-v1`；正文不带 `@` 提及作者）。
-9. **版权**：保留上游 LICENSE（MIT）；FFmpeg 为 LGPL-3.0-or-later 动态链接并随包携带 `FFmpeg-LICENSE.txt`。
+9. **版权**：保留上游 LICENSE（MIT）；FFmpeg 为 LGPL-3.0-or-later 动态链接并随包携带 `FFmpeg-LICENSE.txt`；ONNXRuntime 为 MIT（M3c-2 起）并随包携带 `ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt`。
 
 ---
 
