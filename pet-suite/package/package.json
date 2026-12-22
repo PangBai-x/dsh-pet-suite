@@ -1,0 +1,88 @@
+{
+  "name": "dsh-pet-suite",
+  "version": "0.2.6",
+  "type": "module",
+  "license": "AGPL-3.0-or-later",
+  "description": "鲸鱼娘 × DSH 多通道组合包（设计稿 v1.0 §3）：core/qq/bilibili/pet 四 row（tts 自 D74 归并进 core 常驻）。M1 交付 core row：人格档（D22）/ 会话映射（D24）/ 档级模型绑定（D20）/ 记忆分区 / 管理员骨架 / /pet/v1 API。",
+  "homepage": "https://github.com/PangBai-x/dsh-pet-suite#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/PangBai-x/dsh-pet-suite.git",
+    "directory": "pet-suite/package"
+  },
+  "bugs": {
+    "url": "https://github.com/PangBai-x/dsh-pet-suite/issues"
+  },
+  "main": "dist/core.js",
+  "exports": {
+    ".": "./dist/core.js",
+    "./pet": "./dist/pet.js",
+    "./tts": "./dist/tts.js",
+    "./qq": "./dist/qq.js",
+    "./bilibili": "./dist/live.js",
+    "./live": "./dist/live.js",
+    "./douyin": "./dist/douyin-live.js",
+    "./client": {
+      "default": "./client/voice.mjs"
+    }
+  },
+  "files": [
+    "dist",
+    "client",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE",
+    "NOTICE"
+  ],
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh-pet"
+  ],
+  "scripts": {
+    "build": "tsc -p .",
+    "test": "node --test \"../test/*.test.mjs\"",
+    "prepack": "npm run build && npm test",
+    "release": "node scripts/publish.mjs"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "compatibility": {
+      "dshReleases": {
+        "0.3.0-rc.4": "compatible",
+        "0.3.0-rc.3": "compatible",
+        "0.3.0-rc.2": "compatible",
+        "0.3.0-rc.1": "compatible",
+        "0.2.2-rc.5": "compatible"
+      }
+    },
+    "client": {
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-slots",
+        "@deepseek-ai/dsh-client-ui-conversation",
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-ui-chat"
+      ],
+      "platform": "web"
+    }
+  },
+  "engines": {
+    "node": ">=24.9.0",
+    "dsh": ">=0.2.0-0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "typescript": "^7.0.2"
+  },
+  "dependencies": {
+    "@deepseek-ai/schemastery": "^3.19.0",
+    "@elysionjs/dylive-ws": "^0.1.1",
+    "@tencent-connect/qqbot-connector": "^1.2.0",
+    "qrcode-generator": "^2.0.4",
+    "sherpa-onnx-node": "^1.13.8",
+    "silk-wasm": "^3.7.1"
+  }
+}

@@ -1,0 +1,128 @@
+# 插件发版流水线：校验版本 → 构建/测试（prepack）→ npm pack → 创建 GitHub Release 并上传 .tgz + sha256。
+#
+# 触发：
+#   ① push tag v*        —— 例如 v0.1.0；tag 必须与 pet-suite/package/package.json 的 version 完全一致
+#   ② workflow_dispatch  —— 手动输入已存在的 tag，重跑打包并重挂资产
+#
+# 资产：
+#   dsh-pet-suite-<version>.tgz          可离线安装的插件包（dsh plugin --profile web add <路径或 URL>）
+#   dsh-pet-suite-<version>.tgz.sha256   校验和
+# npm 正式发布仍由本机 `npm run release` 执行（需要 npm 登录，不在 CI 里代持 token）。
+name: release-plugin
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "要发布的 tag（例如 v0.1.0）"
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-plugin-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+env:
+  TAG: ${{ github.event.inputs.tag || github.ref_name }}
+
+jobs:
+  # 先在 Node 24（回退线）与 Node 26（推荐 LTS 线）上跑构建 + 全量单测，再进入打包发布。
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["24", "26"]
+    defaults:
+      run:
+        working-directory: pet-suite/package
+
+    steps:
+      - name: 检出目标 tag 的代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: 安装 Node ${{ matrix.node }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+          cache-dependency-path: pet-suite/package/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 构建 + 全量测试
+        run: npm run build && npm test
+
+  release:
+    needs: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: pet-suite/package
+
+    steps:
+      - name: 检出目标 tag 的代码
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.inputs.tag || github.ref }}
+          fetch-depth: 0
+
+      - name: 安装 Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: pet-suite/package/package-lock.json
+
+      - name: 安装依赖
+        run: npm ci --no-audit --no-fund
+
+      - name: 校验 tag 与 package.json 版本一致
+        run: |
+          if [[ "$TAG" != v* ]]; then
+            echo "tag 必须以 v 开头，收到：$TAG" >&2
+            exit 1
+          fi
+          version=$(node -p "require('./package.json').version")
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "tag $TAG 与 package.json 的 version（$version）不一致：先对齐版本号再打 tag。" >&2
+            exit 1
+          fi
+          echo "版本一致：$TAG"
+
+      - name: 打包（prepack 自动 build + test）
+        run: |
+          mkdir -p "$GITHUB_WORKSPACE/release"
+          npm pack --pack-destination "$GITHUB_WORKSPACE/release"
+
+      - name: 校验 tarball 内容并生成 sha256
+        run: |
+          version=$(node -p "require('./package.json').version")
+          tarball="$GITHUB_WORKSPACE/release/dsh-pet-suite-${version}.tgz"
+          test -f "$tarball" || { echo "找不到 tarball：$tarball" >&2; exit 1; }
+          for required in package/dist/core.js package/client/voice.mjs package/cordis.patch.yml package/package.json; do
+            tar -tzf "$tarball" | grep -qx "$required" || { echo "tarball 缺少 $required" >&2; exit 1; }
+          done
+          (cd "$GITHUB_WORKSPACE/release" && sha256sum "$(basename "$tarball")" > "$(basename "$tarball").sha256")
+          ls -lh "$GITHUB_WORKSPACE/release"
+
+      - name: 创建/复用 Release 并上传资产
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: .
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "dsh-pet-suite $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release/*.tgz release/*.sha256 --clobber

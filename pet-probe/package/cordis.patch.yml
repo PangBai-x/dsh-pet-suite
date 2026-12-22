@@ -1,0 +1,10 @@
+# dsh-pet-probe：M0 只读探针（鲸鱼娘 × DSH 多通道，DEVELOPMENT.md §8）。
+# 默认 authMode=connection：每个 /pet/v1 请求过 ctx.connection.requestRejection
+# （与 dsh-duet 同款）；/pet/v1/health 除外（非敏感存活探测，供跨机连通性区分
+# 「网络不可达」与「认证拒绝」）。跨机组网（公网域名 + HTTPS 反代，设计稿 D14/D177）实测
+# 时可由用户层 patch 临时改为 open——仅限可信内网，禁止裸 HTTP 公网（红线）。
+- insert:
+    - id: dsh-pet-probe
+      name: dsh-pet-probe
+      config:
+        authMode: connection

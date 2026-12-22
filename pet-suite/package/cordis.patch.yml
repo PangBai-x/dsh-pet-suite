@@ -1,0 +1,52 @@
+# dsh-pet-suite 组合包（设计稿 v1.0 §3 / D44）。core = 硬要求，始终启用；
+# 其余为可选组件，出厂 disabled:true —— 用户在 Plugins → dsh-pet-suite 的
+# 「包含的组件」逐个启用/停用（状态写 profile patch，重启保留）。
+# 组件 ≠ 档：组件是能力面，档/入口是数据面；组件开关不闸门任何入口。
+#
+# config 键 = 各 row 的 Config schema（键必须精确对齐，多键会导致装载失败）；
+# 此处只放出厂默认，用户层（profile cordis.patch.yml）按行 id 覆盖。
+# 入口绑定/档/卡不进 config —— 唯一真源是 store（$DSH_HOME/pet-suite/pet-data.json）。
+- insert:
+    - id: pet-suite-core
+      name: dsh-pet-suite
+      config:
+        workspacePath: ""
+        agentPreset: ""
+        toolWhitelist:
+          - memory
+          - attachment
+          - todo
+        # D108/D110：模型上下文最小限制，0 = 不启用；如 400000
+        # 低于该值的模型仅在当前会话上下文已达其 80% 压缩阈值时跳过（新对话放行）
+        minContextWindow: 0
+        conversationWindow: 100
+        chatChain:
+          # D20 链首默认：档未绑模型时回退到这里（部署方按可用供应商改写）
+          # D49：环级不再设推理等级（按通道配，见 channelDefaults）
+          - { provider: apiling, model: glm-5.3-flash }
+        sttChain: []
+        # D74：ttsChain 归并进 core config（tts row 退役，服务随 core 常驻）
+        ttsChain: []
+        channelDefaults:
+          pet: { search: auto, reasoning: default }
+          web: { search: auto, reasoning: default }
+          # D129：官方 Bot 与 OneBot 共用一份；老 qq-official / qq-onebot 键只读兼容
+          qq: { search: "off", reasoning: low }
+          live: { search: "off", reasoning: low }
+    # 桌宠服务端组件（D44）：连接/配对/在线状态；无浏览器半，不闸门 pet 入口
+    - id: pet-suite-pet
+      name: dsh-pet-suite/pet
+      disabled: true
+      config:
+        clientToken: ""
+        presenceTtlSec: 60
+    - id: pet-suite-qq
+      name: dsh-pet-suite/qq
+      disabled: true
+    - id: pet-suite-bilibili
+      name: dsh-pet-suite/bilibili
+      disabled: true
+    # 抖音直播组件（2026-12-22）：与 bilibili 同构的三窗管线（live:dy-<直播间号>:pN）
+    - id: pet-suite-douyin
+      name: dsh-pet-suite/douyin
+      disabled: true

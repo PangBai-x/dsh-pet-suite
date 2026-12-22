@@ -1,0 +1,34 @@
+{
+  "name": "dsh-pet-probe",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "main": "index.js",
+  "exports": {
+    ".": "./index.js",
+    "./shared": "./shared.js"
+  },
+  "files": [
+    "index.js",
+    "shared.js",
+    "cordis.patch.yml",
+    "README.md"
+  ],
+  "description": "M0 read-only probe for the dsh-pet-suite plan: registers /pet/v1 routes on ctx.webServer and reads real session history via ctx.sessionQuery, without writing anything. Verifies design-doc items SS17-1 (plugin route registration), SS17-3 (session history entry) and SS17-18 (LAN binding + token distribution).",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek-harness",
+    "dsh-pet",
+    "probe"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "engines": {
+    "dsh": ">=0.2.0-0"
+  }
+}
