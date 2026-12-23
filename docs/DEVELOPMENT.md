@@ -15,7 +15,7 @@
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈316KB（≈85k tokens，2026-12-14 量），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② 桌宠仓 `vendor/dsh-pet-indesktop/docs/fork-deltas.md` 是桌宠台账**目录**（一个主题一行，可整读）；完整叙事在 `vendor/dsh-pet-indesktop/docs/fork-deltas-archive.md`，按编号搜 `D<n>（`（新改动搜 `R<n> / `）定位后只读那一段，不要整读；本仓插件 / 文档侧改动在 [pet-suite-changes.md](pet-suite-changes.md)（轻量，可整读）；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **快照化纪律（2026-12-04；2026-12-17 分仓后修订）**：本仓（插件 / 文档）改动只记 [pet-suite-changes.md](pet-suite-changes.md) 一处（按日期追加一段）；桌宠侧改动与全史叙事唯一权威 = 桌宠仓 `vendor/dsh-pet-indesktop/docs/fork-deltas-archive.md`（归档卷；写进所属轮次条目末尾 `R<n> / 日期 追加`，不另开条、不占号）；快照只更新版本 / 基线 / 下一步一行，禁止把 delta 细节复述进 AGENTS / §0**——多份文档复述同一事实是「每笔同步多处」与口径漂移的根因。
 
-**当前状态快照（权威口径；本仓只留插件与项目侧快照；桌宠侧的版本 / pytest 基线 / 下一步见 `vendor/dsh-pet-indesktop/AGENTS.md`「Fork 现状快照」）**：插件 **0.2.6 · 677/677**（2026-12-21 实测；配套桌宠 4.4.96（未打包；旧 Releases 已撤回删除、历史重置为单条 AGPL 初始提交，当前无软件 Release，仅素材 Release assets-v1）；本仓插件 / 文档侧改动见 [pet-suite-changes.md](pet-suite-changes.md)（2026-12-17 前的完整历史在桌宠仓台账归档卷，可按 D/R 编号搜）。里程碑：**M0–M6 + M1.5 + M4/M5 全部完成**（M5 = QQ OneBot / silk 语音 / 命令解析 / 官方 Bot 传输，真机第一轮已通；M6 = B 站 live 三窗管线 + 桌宠表达侧），M3 收尾余带窗实机麦克风/热键点按（§17-20）。**当前下一步（插件 / 项目侧）= §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声（含 0.2.4 + 4.4.70 的「单环重试、失败退本地引擎」听感确认，以及 0.2.6 + 4.4.72「括号里的动作不念」的听感确认——需先重启宿主（插件 0.2.6）+ 桌宠升级到 v4.4.96（当前源码、未打包；旧发布包已删除）**；桌宠侧真机验证（「所有出声按所属档的 TTS 链」、主动唤醒）见 `vendor/dsh-pet-indesktop/AGENTS.md`。跑桌宠全量前的环境事实（提权 / 代理 / safe-delete 前缀 / 看门狗 / 耗时）已随全量测试跑法迁到桌宠仓 `AGENTS.md`。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
+**当前状态快照（权威口径；本仓只记插件与项目侧；桌宠侧一切以 `vendor/dsh-pet-indesktop` 为准）**：插件 **0.2.6 · 690/690**（2026-12-22 实测）；**配套桌宠 4.4.96**（未打包；旧 Releases 已撤回删除、历史重置为单条 AGPL 初始提交，当前无软件 Release，仅素材 Release assets-v1）。**桌宠侧的改动 / 历史 / 现状 / 下一步只记桌宠仓**（桌宠仓 `AGENTS.md` 与 `docs/fork-deltas-archive.md`），本仓不重复记录（2026-12-23 重申并清理；本仓只留配套说明与指路）。本仓插件 / 文档侧改动见 [pet-suite-changes.md](pet-suite-changes.md)（2026-12-17 前的完整历史在桌宠仓台账归档卷，可按 D/R 编号搜）。**当前下一步（插件 / 项目侧）= §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声（含 0.2.4 + 4.4.70 的「单环重试、失败退本地引擎」听感确认，以及 0.2.6 + 4.4.72「括号里的动作不念」的听感确认——需先重启宿主（插件 0.2.6）+ 配套桌宠升级到 v4.4.96）**。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
 
 ---
 
@@ -46,7 +46,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
 │  ├ DEVELOPMENT.md        ← 本文
 │  ├ DSH原生人格与多通道-设计稿-v1.0.md   ← 设计权威（v0.1 已删除，差异痕迹见设计稿 §18）
 │  ├ pet-suite-changes.md  ← 本仓（插件 / 主仓文档）变更记录（轻量，按日期追加）
-│  ├ CPP-REWRITE-AGENT-HANDOVER.md ← 桌宠 C++（Qt 6.12）重构多 Agent 协作交接：当前状态 / 在做 / 待做 / 并行任务包 / 纪律
+│  ├ （CPP-REWRITE-AGENT-HANDOVER.md 已迁至桌宠仓 `vendor/dsh-pet-indesktop/docs/`，2026-12-23——桌宠文档不进本仓）
 │  ├ 服务器部署教程.md      ← 索引页（v0.6：平台文档入口 + 共用结论速查；保留历史链接）
 │  ├ Linux部署教程.txt      ← Linux 自包含部署（Ubuntu 20.04/Debian 10 最低 + 公网域名/NAT + Nginx 反代 + SSL + systemd）
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
