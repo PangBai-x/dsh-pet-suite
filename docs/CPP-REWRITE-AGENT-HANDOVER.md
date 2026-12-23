@@ -1,6 +1,6 @@
 # 桌宠 C++ 重构 · 多 Agent 协作交接文档
 
-> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.95 / C++ 工程 0.10.0（M4-T7 平台层拆分已完成并推送；M3 全部完成；下一里程碑 M4-T8 配置迁移 / M4-T9 三端打包）**
+> 面向接手开发的其他 Agent｜最后核对：2026-12-23｜当前版本：**桌宠 4.4.96 / C++ 工程 0.11.0（M4-T8 旧配置导入已完成并推送；M4 余 T9 三端打包与瘦身）**
 >
 > 本文只讲「正在做的事」与「接下来要做的」+ 开工必需的路径、命令、纪律与边界。
 > 设计权威仍以 [`docs/DSH原生人格与多通道-设计稿-v1.0.md`](DSH原生人格与多通道-设计稿-v1.0.md) 为准；
@@ -117,7 +117,7 @@
 | 任务包 | 目标与边界 |
 |---|---|
 | ~~T7 平台层与主动识屏~~ | ✅ 已完成（4.4.95）。Linux/macOS 桩换真实实现（ALSA/PulseAudio、CoreAudio、X11/Wayland 热键、CGEventTap）归入 T9 前置 |
-| **T8 配置全量迁移** | 兼容导入旧 `config.json`（档/绑定/角色/热键/自言自语/语音/行为键），脏值容错、原子写盘 |
+| ~~T8 配置全量迁移~~ | ✅ 已完成（4.4.96）：首次启动按候选优先级（`whale-pet-standalone-*` → `dsh-pet-standalone` → 上游 webm-chat）发现旧 `config.json`，复用 `Config::fromJson` 同一套容错解析导入功能键（50 键清单）、原子落盘、显式日志；**档/绑定/记忆等 AI 配置不导入（红线 1/2/8）、旧文件只读**。真实旧配置端到端 35 导入 / 69 忽略 |
 | **T9 三端打包与瘦身** | Windows Inno（`packaging/dsh-pet.iss`）、Linux、macOS；**179 MB 中 FFmpeg 5 个 DLL 占 126 MB、ONNXRuntime 约 20.6 MB**，评估精简自编译或换 libvpx 直连；随包携带 `resources/rapidocr_models`（含 sha256 校验）、`FFmpeg-LICENSE.txt`、`ONNXRuntime-LICENSE.txt` / `ONNXRuntime-ThirdPartyNotices.txt` 与 `THIRD_PARTY_NOTICES.md`；CI 与部署冒烟 |
 
 ---
