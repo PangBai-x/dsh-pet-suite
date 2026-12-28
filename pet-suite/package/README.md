@@ -15,7 +15,7 @@ D79 的六页签与「可选组件」看板已随 D130 退役）——插件页�
 
 - **GitHub Releases（推荐；当前唯一可用的安装源）**：每个 `v<version>` tag 会生成 Release，资产含 `dsh-pet-suite-<version>.tgz` 与 `.sha256`。
   在 DSH 插件管理安装框直接填直链即可（不需要解压），例如：
-  `https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.2.6/dsh-pet-suite-0.2.6.tgz`；
+  `https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.3.0/dsh-pet-suite-0.3.0.tgz`；
   也可下载后用 `dsh plugin --profile web add <tgz 绝对路径或 URL>` 安装；或解压后选内层 `package` 目录（含 `package.json` 那层）。
   tarball / 本地目录安装不参与自动版本检查，升级需卸载后装新版。
 - **npm（尚未发布）**：包名计划用 `dsh-pet-suite`，但**截至 2026-12-21 还没发到 npm**（本机无 npm 登录、
