@@ -27,9 +27,9 @@ Third-party components:
   this repository, and retains the upstream MIT copyright and license text
   verbatim in its NOTICE / THIRD_PARTY_NOTICES.md section 0. Its old releases
   (v4.4.77 and earlier) were withdrawn on 2026-12-22 and its history was reset
-  to a single AGPL initial commit (no software release currently; 4.4.82 is
-  not packaged). Character animation assets and the xiaoke pack keep their
-  own non-commercial terms.
+  to a single AGPL initial commit as root (main continues from it; no software
+  release currently, only the assets-v1 asset release remains). Character
+  animation assets and the xiaoke pack keep their own non-commercial terms.
 - Dependencies keep their respective licenses (e.g. @elysionjs/dylive-ws MIT,
   qrcode-generator MIT, ws MIT, sherpa-onnx-node Apache-2.0,
   @tencent-connect/qqbot-connector UNLICENSED). See package manifests.

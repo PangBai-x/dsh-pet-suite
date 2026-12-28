@@ -26,10 +26,10 @@
 ```
 DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
 桌宠 = 壳（渲染 + 播放 + 触发）
-QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站直播 = 通道插件
+QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站 / 抖音直播 = 通道插件
 ```
 
-- 交付物是一个 DSH 组合包 **`dsh-pet-suite`**（core / tts / qq / live 四 row + web-tts 独立包），桌宠侧只做"换后端"改造。
+- 交付物是一个 DSH 组合包 **`dsh-pet-suite`**（`core`〔含常驻 tts 服务与 Web 朗读客户端半〕/ `pet` / `qq` / `bilibili` / `douyin` 五个组件 row），桌宠侧只做"换后端"改造。
 - 目标体验：桌宠、手机 QQ、DSH Web 背后是**同一个人、同一份记忆**；群聊 / 私聊 / 直播的记忆默认**完全隔离**。
 - 组件图见设计稿 §1；决策记录（为什么这样做/不做）见设计稿 §2 决策表（D 编号冻结在 D190，之后的新决策行用 `R<n> / 日期`）。
 
@@ -146,11 +146,11 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 
 | row | 必装 | 职责 |
 |---|---|---|
-| `core` | ✅ | 会话/历史、人格作用域（每轮注入）、workspace 边界、记忆、附件层、视觉路由、多模态、语音识别（STT 链 MiMo chat-audio 主 → whisper 备；可选 `dashscope-multimodal`（Qwen-Audio-3.1-ASR），duet 已实测否决出局，D17/D19/D39）、**模型链可排序 + 档级绑定（D20）**、**Web 语音输入按钮（D25）**、状态事件、`/pet/v1` API |
-| `tts` | — | 自研服务层 + 分层供应商（设计稿 D12：音色工坊桥接首选，`openai-speech` / `breeze-tts` / `mimo-chat`；2026-12-21 起单环 + 同环重试、去 Edge）、缓存、`/pet/v1/tts` |
+| `core` | ✅ | 会话/历史、人格作用域（每轮注入）、workspace 边界、记忆、附件层、视觉路由、多模态、语音识别（STT 链 MiMo chat-audio 主 → whisper 备；可选 `dashscope-multimodal`（Qwen-Audio-3.1-ASR），duet 已实测否决出局，D17/D19/D39）、**模型链可排序 + 档级绑定（D20）**、**Web 语音输入按钮（D25）**、状态事件、`/pet/v1` API；**tts 服务（D74 起随 core 常驻）**：`openai-speech` / `breeze-tts` / `mimo-chat` 三协议，2026-12-21 起单环 + 同环重试、去 Edge，缓存、`/pet/v1/tts`；Web 朗读客户端半 `client/webtts.mjs`（D59，不再独立成包） |
+| `pet`（`pet-suite-pet`） | — | 桌宠服务端组件（连接/配对/在线状态；无浏览器半，不闸门 pet 入口） |
 | `qq` | — | 官方 Bot + OneBot 11 双传输、闸门 + **群节流/忙线抑制（D23）**、silk 转码（出）、**QQ 语音输入转写（D21）** |
-| `live` | — | B 站弹幕 ws、谢礼/谢关注、抽样接话 |
-| `web-tts`（独立包） | — | 桌面 Web GUI 的 🔊 按钮（DSH 打包机制要求：浏览器半只能挂根 row 裸包名） |
+| `bilibili`（D74 起名，原 `live`） | — | B 站弹幕 ws、谢礼/谢关注、抽样接话 |
+| `douyin`（`pet-suite-douyin`） | — | 抖音直播三窗管线（`live:dy-<web_rid>:p0/p1/p2`）：弹幕 / 礼物 / 粉丝团 / 关注归一、在线人数与点赞状态卡、设置 → 鲸鱼娘 → 直播 → 抖音；与 B 站共用 live 通道旋钮 |
 
 规则：缺 `core` 时其余 row 拒绝挂载；每 row 异常自行捕获，互不拖垮。
 

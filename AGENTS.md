@@ -11,7 +11,7 @@
 ```
 DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
 桌宠 = 壳（渲染 + 播放 + 触发）
-QQ 官方 Bot + OneBot(NotRainMeow) + B 站直播 = DSH 通道插件（组合包 dsh-pet-suite）
+QQ 官方 Bot + OneBot(NotRainMeow) + B 站 / 抖音直播 = DSH 通道插件（组合包 dsh-pet-suite）
 ```
 
 目标体验：桌宠、手机 QQ、DSH Web 背后是同一个人、同一份记忆；群聊/私聊/直播的记忆默认完全隔离。
@@ -25,7 +25,7 @@ QQ 官方 Bot + OneBot(NotRainMeow) + B 站直播 = DSH 通道插件（组合包
 5. [HANDOFF.md](HANDOFF.md) —— 交接快照（历史；当前状态以 DEVELOPMENT.md §0 为准）
 6. （v0.1 设计稿已于 2026-11-21 删除；差异痕迹见设计稿 §18，禁止考古复活）
 
-## 当前状态（2026-12-21）
+## 当前状态（2026-12-29）
 
 - 上游源码已 clone（remote 名 `upstream`：只 fetch，永不 merge/push）；素材已定位（`%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`）
 - **本项目宿主 = DSH 0.4.0-rc.1**（2026-12-28 切换，start-whale 脚本钉死，pet-suite 已适配；不再兼容旧版宿主）；另有桌面侧 DSH 0.2.2-rc.5 已装但**不纳入本项目**（桌面 profile 不装 pet-suite、不作为宿主；连接侧不探测——仅 agent 联动对桌面端做只读探测，范围修正见 D58）；`dsh` CLI 不在 PATH，用 `npx -y @deepseek-ai/dsh`（宿主脚本已自带版本号）
