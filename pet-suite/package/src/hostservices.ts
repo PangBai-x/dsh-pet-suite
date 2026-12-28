@@ -31,7 +31,9 @@ export interface WorkspaceControllerLike {
  *  删档要注销登记得先按目录找到 workspaceId。服务缺席 / 方法缺失 = 调用方跳过注销
  *  （侧栏留一个空项目，不影响功能）。`list()` 是同步投影，不触磁盘。 */
 export interface WorkspaceRegistryLike {
-  list?(): readonly { id: string; path: string; sessionIds?: readonly string[] }[]
+  /** 0.4：Workspace 以 defaultEnvironmentId 指向 environments；主目录从 environments.mainDirectory 取。 */
+  list?(): readonly { id: string; defaultEnvironmentId?: string; sessionIds?: readonly string[] }[]
+  environments?: { mainDirectory?(id: string): string }
   resolveByPath?(path: string): Promise<{ id: string; sessionIds?: readonly string[] } | undefined>
   delete?(id: string): Promise<boolean>
   /** 已归档会话 id（D127：登记里只剩已归档会话时才允许摘登记）。 */
@@ -49,7 +51,8 @@ export interface SessionControllerLike {
     model: string
     reasoningEffort?: string
   }): Promise<unknown>
-  resolveAgent?(request: { sessionId: string }): Promise<unknown>
+  /** DSH 0.4：resolveAgent(sessionId) 返回 { agent } 或 { error }（不是裸 Agent）。 */
+  resolveAgent?(sessionId: string): Promise<{ agent?: PetAgentLike; error?: unknown }>
   /** 入队一条用户消息（duet 实测形状）：requestId 持久化在 inbox 输入上，
    *  以 source.rpcId 出现在 user/message 事件；返回入队回执（非回合结果）。
    *  M3.1：content 放宽为 llm ContentBlockMap 的 user 可用子集（text/image/file

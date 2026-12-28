@@ -4,8 +4,8 @@
  *
  * 服务提供：petCore（cordis Service）—— tts/qq/live 子行 inject 它，缺失即
  * PENDING（缺 core 拒绝挂载并给出明确原因，D8）。
- * inject：sessionController / workspaceController / commands / agents / webServer /
- *         connection / sessionQuery —— 0.2.2-rc.5 全部实证存在（M0 + duet + bridge）。
+ * inject：sessionController / workspaceController / workspaceRegistry / commands / agents / webServer /
+ *         connection / sessionQuery —— DSH 0.4.0-rc.1 全部实证存在（M0 + duet + bridge）。
  */
 
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
@@ -133,7 +133,7 @@ export interface Config extends CoreConfig {}
 
 
 export const name = 'dsh-pet-suite'
-export const inject = ['sessionController', 'workspaceController', 'commands', 'agents', 'webServer', 'connection', 'sessionQuery']
+export const inject = ['sessionController', 'workspaceController', 'workspaceRegistry', 'commands', 'agents', 'webServer', 'connection', 'sessionQuery']
 
 export function apply(ctx: HostContext, rawConfig: unknown): void {
   const cfg = normalizeConfig(rawConfig)

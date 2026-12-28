@@ -60,7 +60,7 @@ export function sameWorkspacePath(a: string, b: string): boolean {
  * 目录已被删掉时 realpath 会抛 ENOENT，回退到 `list()` 的字面比较。找不到 = undefined。
  */
 export async function findWorkspaceByPath(
-  registry: Pick<WorkspaceRegistryLike, 'list' | 'resolveByPath'> | undefined,
+  registry: Pick<WorkspaceRegistryLike, 'list' | 'resolveByPath' | 'environments'> | undefined,
   cwd: string,
 ): Promise<{ id: string; sessionIds?: readonly string[] } | undefined> {
   if (!registry || !cwd) return undefined
@@ -72,7 +72,17 @@ export async function findWorkspaceByPath(
       /* 目录不存在 / 未登记：回退字面比较 */
     }
   }
-  return registry.list?.().find((workspace) => sameWorkspacePath(workspace.path, cwd))
+  // DSH 0.4：Workspace 不再带 path，主目录由 defaultEnvironmentId -> environments.mainDirectory 取
+  const mainDirectoryOf = (workspace: { defaultEnvironmentId?: string }): string => {
+    const id = workspace.defaultEnvironmentId
+    if (!id || typeof registry.environments?.mainDirectory !== 'function') return ''
+    try {
+      return registry.environments.mainDirectory(id) ?? ''
+    } catch {
+      return ''
+    }
+  }
+  return registry.list?.().find((workspace) => sameWorkspacePath(mainDirectoryOf(workspace), cwd))
 }
 
 export class SessionMapError extends Error {

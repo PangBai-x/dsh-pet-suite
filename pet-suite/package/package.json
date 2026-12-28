@@ -52,11 +52,7 @@
     },
     "compatibility": {
       "dshReleases": {
-        "0.3.0-rc.4": "compatible",
-        "0.3.0-rc.3": "compatible",
-        "0.3.0-rc.2": "compatible",
-        "0.3.0-rc.1": "compatible",
-        "0.2.2-rc.5": "compatible"
+        "0.4.0-rc.1": "compatible"
       }
     },
     "client": {
@@ -70,8 +66,8 @@
     }
   },
   "engines": {
-    "node": ">=24.9.0",
-    "dsh": ">=0.2.0-0"
+    "node": "^24.22.3 || >=26.13.1",
+    "dsh": ">=0.4.0-0"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

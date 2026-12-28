@@ -713,3 +713,31 @@ test('D116 runSlot：全天只有主人的行时，模型漏写 owner 仍记成�
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('DSH 0.4：findAgent 以 sessionId 调 resolveAgent 并解包 { agent }；error 时回落 agents.list', async () => {
+  const dir = tmpDir('pet-distill-agent-')
+  try {
+    const store = makeStore(dir)
+    const memory = new MemoryStore(dir)
+    const { deps } = makeDeps(store, memory, {})
+    const fakeAgent = {
+      id: 'agent-x',
+      session: { id: 'sess-x' },
+      model: { select: () => {} },
+      status: 'idle',
+      ctx: {},
+      inject: () => {},
+    }
+    const calls = []
+    deps.sessionController.resolveAgent = async (arg) => { calls.push(arg); return { agent: fakeAgent } }
+    const svc = new DistillService(deps)
+    assert.equal(await svc.findAgent('sess-x'), fakeAgent, 'unwraps { agent }')
+    assert.deepEqual(calls, ['sess-x'], 'passes sessionId string, not { sessionId }')
+
+    deps.sessionController.resolveAgent = async () => ({ error: { code: 'session/not-found' } })
+    deps.agents = { list: () => [fakeAgent] }
+    assert.equal(await svc.findAgent('sess-x'), fakeAgent, 'error result falls back to agents.list')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

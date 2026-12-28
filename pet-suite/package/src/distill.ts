@@ -582,7 +582,9 @@ export class DistillService {
     const resolve = this.deps.sessionController.resolveAgent
     if (typeof resolve === 'function') {
       try {
-        const agent = await resolve.call(this.deps.sessionController, { sessionId })
+        // DSH 0.4：resolveAgent(sessionId) 返回 { agent } | { error }
+        const result = await resolve.call(this.deps.sessionController, sessionId)
+        const agent = result && typeof result === 'object' && 'agent' in result ? result.agent : undefined
         if (agent) return agent as PetAgentLike
       } catch {
         /* fallthrough：改走 agents.list 有界轮询 */
