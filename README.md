@@ -9,7 +9,7 @@
 | 仓库 | 内容 | 本地位置 |
 |---|---|---|
 | [`PangBai-x/dsh-pet-suite`](https://github.com/PangBai-x/dsh-pet-suite)（本仓库） | 组合包 `pet-suite/`、探针与参考包、设计稿、开发文档、部署教程、插件变更记录 | 工作区根 |
-| [`PangBai-x/dsh-pet-indesktop`](https://github.com/PangBai-x/dsh-pet-indesktop) | 桌宠源码 + 桌宠文档（`AGENTS.md`、`UPSTREAM.md`、`docs/fork-deltas*.md` 台账、`docs/PR-REPORT-*`），fork 自 [`MerZlin/dsh-pet-indesktop`](https://github.com/MerZlin/dsh-pet-indesktop) v4.4.0（MIT），分叉自养 | `vendor/dsh-pet-indesktop/` |
+| [`PangBai-x/dsh-pet-indesktop`](https://github.com/PangBai-x/dsh-pet-indesktop) | 桌宠源码 + 桌宠文档（`AGENTS.md`、`UPSTREAM.md`、`docs/fork-deltas*.md` 台账、`docs/PR-REPORT-*`），基于 [`MerZlin/dsh-pet-indesktop`](https://github.com/MerZlin/dsh-pet-indesktop) 原作作品用 C++ 重构（上游 MIT 版权与许可保留在其 `NOTICE`），分叉自养 | `vendor/dsh-pet-indesktop/` |
 
 桌宠仓库不嵌在本仓库里（`.gitignore` 排除了 `vendor/`），要单独 clone 到 `vendor/` 下：
 
@@ -59,5 +59,5 @@ git -C vendor/dsh-pet-indesktop remote add upstream https://github.com/MerZlin/d
 - 修改/分发（包括作为网络服务运行修改版）必须按 AGPL-3.0 开源对应源码；
 - 必须保留原版权声明与仓库署名（`PangBai-x/dsh-pet-suite`），见 [NOTICE](NOTICE)。
 
-桌宠仓库（`vendor/dsh-pet-indesktop`）自 **v4.4.82** 起与主仓同为 **AGPL-3.0-or-later**（见其 `LICENSE` / `NOTICE`），上游 `MerZlin/dsh-pet-indesktop` 的 MIT 版权与许可原文原样保留在其 `NOTICE` 与 `THIRD_PARTY_NOTICES.md` 第 0 节；旧 Release（v4.4.77 及更早）已于 2026-12-22 撤回删除、其历史重置为单条 AGPL 初始提交（当前无软件 Release，4.4.82 未打包；素材 Release `assets-v1` 保留）；fork 的来源与对齐政策见 [桌宠仓 UPSTREAM.md](https://github.com/PangBai-x/dsh-pet-indesktop/blob/main/UPSTREAM.md)。
+桌宠仓库（`vendor/dsh-pet-indesktop`）自 **v4.4.82** 起与主仓同为 **AGPL-3.0-or-later**（见其 `LICENSE` / `NOTICE`），上游 `MerZlin/dsh-pet-indesktop` 的 MIT 版权与许可原文原样保留在其 `NOTICE` 与 `THIRD_PARTY_NOTICES.md` 第 0 节；旧 Release（v4.4.77 及更早）已于 2026-12-22 撤回删除、其历史重置为以单条 AGPL 初始提交为根（当前无软件 Release，仅素材 Release `assets-v1` 保留）；fork 的来源与对齐政策见 [桌宠仓 UPSTREAM.md](https://github.com/PangBai-x/dsh-pet-indesktop/blob/main/UPSTREAM.md)。
 第三方依赖各自遵循其许可（其中 `@tencent-connect/qqbot-connector` 为 `UNLICENSED`，详见插件 README）。
