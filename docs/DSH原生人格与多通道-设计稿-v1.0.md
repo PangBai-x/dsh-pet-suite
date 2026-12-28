@@ -32,7 +32,7 @@
 
 ## 2. 决策记录（本稿的依据）
 
-> **行号约定（2026-12-12 起；2026-12-17 文档分仓后修订）**：D 编号冻结在 D190，不再发放。新加的决策行用「`R<n>` / 日期」或「日期 · 标题」作行号——`R<n>` 是[桌宠仓台账](https://github.com/PangBai-x/dsh-pet-indesktop/blob/main/docs/fork-deltas.md)的轮次号（桌宠侧改动记那边；2026-12-17 前的插件段也还完整保留在那里，可按 D/R 编号搜），插件 / 本仓侧改动记本仓 [pet-suite-changes.md](pet-suite-changes.md)。已有的 D 行照旧有效，不改号。
+> **行号约定（2026-12-12 起；2026-12-17 文档分仓后修订）**：D 编号冻结在 D190，不再发放。新加的决策行用「`R<n>` / 日期」或「日期 · 标题」作行号——`R<n>` 是[桌宠仓台账](https://github.com/PangBai-x/dsh-pet-desktop-cpp/blob/main/docs/fork-deltas.md)的轮次号（桌宠侧改动记那边；2026-12-17 前的插件段也还完整保留在那里，可按 D/R 编号搜），插件 / 本仓侧改动记本仓 [pet-suite-changes.md](pet-suite-changes.md)。已有的 D 行照旧有效，不改号。
 
 | # | 决策 | 说明 |
 |---|---|---|

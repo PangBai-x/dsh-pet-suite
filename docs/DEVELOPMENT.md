@@ -51,7 +51,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站 / 抖音直播 = 通道插件
 │  ├ Linux部署教程.txt      ← Linux 自包含部署（Ubuntu 20.04/Debian 10 最低 + 公网域名/NAT + Nginx 反代 + SSL + systemd）
 │  ├ WindowsServer部署教程.md ← WinServer 自包含部署（Server 2016 最低 + 公网域名/NAT + Nginx 反代 + SSL + NSSM）
 │  └ cards/小鲸鱼proplus+.md ← 现成角色卡（按卡库五字段分块，可直接复制粘贴；不是设计文档）
-├ vendor/dsh-pet-indesktop/ ← 桌宠源码 + 桌宠文档（独立仓库 `PangBai-x/dsh-pet-indesktop`；fork 自上游 v4.4.0，分叉自养）
+├ vendor/dsh-pet-indesktop/ ← 桌宠源码 + 桌宠文档（独立仓库 `PangBai-x/dsh-pet-desktop-cpp`（2026-12-29 改名，本地目录仍 `vendor/dsh-pet-indesktop`）；fork 自上游 v4.4.0，分叉自养）
 │                            同仓自带：AGENTS.md（工程规范 + fork 现状快照 + 全量测试跑法）、UPSTREAM.md（fork 对齐政策）、
 │                            docs/fork-deltas.md（台账目录）/ docs/fork-deltas-archive.md（台账归档卷）、
 │                            scripts/ledger_index.py（台账生成器 / --check）、docs/PR-REPORT-* 与 INDEX.md；
