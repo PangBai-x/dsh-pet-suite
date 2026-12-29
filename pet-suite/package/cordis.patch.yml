@@ -20,10 +20,8 @@
         # 低于该值的模型仅在当前会话上下文已达其 80% 压缩阈值时跳过（新对话放行）
         minContextWindow: 0
         conversationWindow: 100
-        chatChain:
-          # D20 链首默认：档未绑模型时回退到这里（部署方按可用供应商改写）
-          # D49：环级不再设推理等级（按通道配，见 channelDefaults）
-          - { provider: apiling, model: glm-5.3-flash }
+        # 出厂为空：不预置任何本机测试供应商/模型；由部署方在设置页从 DSH 模型目录选配
+        chatChain: []
         sttChain: []
         # D74：ttsChain 归并进 core config（tts row 退役，服务随 core 常驻）
         ttsChain: []

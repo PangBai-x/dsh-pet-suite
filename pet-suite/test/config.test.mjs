@@ -3,7 +3,12 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs, { readFileSync, readdirSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { normalizeConfig } from '../package/dist/config.js'
+
+const pkgDir = join(dirname(fileURLToPath(import.meta.url)), '../package')
 
 test('D130：chatChain / visionModel / sttChain / ttsChain 的 name 都能读回', () => {
   const cfg = normalizeConfig({
@@ -49,4 +54,24 @@ test('D141：ownerTitle 默认空（不注入称呼段，由角色卡判断）�
   assert.equal(normalizeConfig({ ownerTitle: '  小主人  ' }).ownerTitle, '小主人')
   assert.equal(normalizeConfig({ ownerTitle: '   ' }).ownerTitle, '')
   assert.equal(normalizeConfig({ ownerTitle: 'x'.repeat(100) }).ownerTitle.length, 32)
+})
+
+test('2026-12-29：出厂 patch 与打包产物不含本机测试供应商/路径/凭据', () => {
+  const patch = readFileSync(join(pkgDir, 'cordis.patch.yml'), 'utf8')
+  assert.ok(patch.includes('chatChain: []'), '出厂 chatChain 为空，不预置任何测试供应商')
+  assert.ok(patch.includes('sttChain: []'))
+  assert.ok(patch.includes('ttsChain: []'))
+  const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true })
+    .flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])
+  const files = ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'NOTICE',
+    ...pkg.files.filter((f) => !['README.md', 'LICENSE', 'NOTICE'].includes(f))
+      .flatMap((f) => fs.statSync(join(pkgDir, f)).isDirectory() ? walk(join(pkgDir, f)) : [join(pkgDir, f)])]
+  const forbidden = [/apiling/i, /glm-5\.3-flash/i, /13307/i, /whale-workspace/i, /\.dsh-whale/i]
+  for (const f of files) {
+    const text = readFileSync(f, 'utf8')
+    for (const p of forbidden) {
+      assert.doesNotMatch(text, p, `打包文件 ${f} 命中本机测试残留 ${p}`)
+    }
+  }
 })

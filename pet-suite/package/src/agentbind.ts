@@ -313,7 +313,7 @@ function replyLengthSectionFor(sessionId: string, deps: AgentBindDeps): string {
  *  上限 = 档级 `slot.replyCharLimit`（档卡设置，本档所有入口——桌宠 / QQ / 直播——同一个
  *  数）；未设 = 不限制、返回空串（`resolveReplyLimit`）。D121 起不再有通道默认兜底。
  *
- *  写法是活宿主实测逼出来的（2026-12-05）：同一模型（deepseek-v4.1-flash-free）面对
+ *  写法是活宿主实测逼出来的（2026-12-05）：同一模型面对
  *  「请详细介绍……内容尽量丰富」——persona 里软措辞（「请控制在 30 字以内，用一两句话
  *  说完」）回 3817 字；写成硬性限制、声明优先级、禁用 Markdown，但放在角色卡里（随
  *  persona 进「会话背景信息」快照）仍回 4877 字。所以这里三件事缺一不可：① 进真正的

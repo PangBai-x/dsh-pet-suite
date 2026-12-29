@@ -15,7 +15,7 @@ D79 的六页签与「可选组件」看板已随 D130 退役）——插件页�
 
 - **GitHub Releases（推荐；当前唯一可用的安装源）**：每个 `v<version>` tag 会生成 Release，资产含 `dsh-pet-suite-<version>.tgz` 与 `.sha256`。
   在 DSH 插件管理安装框直接填直链即可（不需要解压），例如：
-  `https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.3.0/dsh-pet-suite-0.3.0.tgz`；
+  `https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.3.1/dsh-pet-suite-0.3.1.tgz`；
   也可下载后用 `dsh plugin --profile web add <tgz 绝对路径或 URL>` 安装；或解压后选内层 `package` 目录（含 `package.json` 那层）。
   tarball / 本地目录安装不参与自动版本检查，升级需卸载后装新版。
 - **npm（尚未发布）**：包名计划用 `dsh-pet-suite`，但**截至 2026-12-28 还没发到 npm**（`npm view` 仍 404；本机无 npm 登录、
@@ -198,7 +198,7 @@ R26 增（主动唤醒）：`POST /pet/v1/proactive/claim`（桌宠取走待发�
 - 同会话并发多条在途 SSE（桌宠单窗口常态不会发生）：turn/start 仲裁判给最老 landed 订阅，
   第二条会等不到自己的轮 → 看门狗显式 error（D24 四窗 = 四会话互不相干，不受影响）
 - 模型绑定切换下一轮生效（宿主语义：本轮 header 在 pre-step 前已定）
-- provider 侧模型不存在时上游 404（如 apiling key 组无 deepseek-v4.1-flash-1017），显式报错卡
+- provider 侧模型不存在时上游 404（如某供应商的 key 组不含指定模型 id），显式报错卡
 
 ## 许可证
 

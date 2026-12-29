@@ -2485,7 +2485,7 @@ window.__ModuleLoader__.load({
         return h('div', { style: { display: 'flex', flexDirection: 'column', gap: 12 } },
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
             h('div', { style: { flex: 1, minWidth: 260 } }, field('workspace 路径（会话归属 + 沙箱边界）',
-              textInput(base.workspacePath, (v) => patch({ workspacePath: v }), { placeholder: '如 C:/Users/you/Documents/whale-workspace', disabled: !writable }))),
+              textInput(base.workspacePath, (v) => patch({ workspacePath: v }), { placeholder: '如 D:/dsh-workspace（须绝对路径）', disabled: !writable }))),
             h('div', { style: { flex: 1, minWidth: 180 } }, field('agent preset（空 = 部署默认）',
               textInput(base.agentPreset, (v) => patch({ agentPreset: v }), { placeholder: 'pet-chat', disabled: !writable })))),
           field('工具白名单（逗号分隔；出厂 memory, attachment, todo）',
@@ -2989,7 +2989,7 @@ window.__ModuleLoader__.load({
               ])
               : textInput(item.provider, (v) => {
                 const next = source.slice(); next[index] = { ...item, provider: v }; patch({ chatChain: next })
-              }, { placeholder: 'provider（如 apiling）', disabled: !writable })),
+              }, { placeholder: 'provider（DSH 模型目录里的供应商 id）', disabled: !writable })),
           // 模型：该供应商的目录里有就下拉；没有/读取失败就手填。
           h('label', { style: fieldStyle },
             h('span', { style: labelStyle }, '模型'),
@@ -3007,7 +3007,7 @@ window.__ModuleLoader__.load({
               ])
               : textInput(item.model, (v) => {
                 const next = source.slice(); next[index] = { ...item, model: v }; patch({ chatChain: next })
-              }, { placeholder: 'model（如 glm-5.3-flash）', disabled: !writable })),
+              }, { placeholder: 'model（该供应商下的模型 id）', disabled: !writable })),
           note ? h('span', { style: { fontSize: 11.5, opacity: 0.7 } }, note) : null)
         })
 
