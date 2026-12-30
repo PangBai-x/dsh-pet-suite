@@ -53,7 +53,7 @@ NAT服务器：npx -y @deepseek-ai/dsh@0.4.0-rc.1 web --host 内网ip  --trusted
    宝塔-网站-Node项目-添加：项目目录 /www/wwwroot/dsh-host，启动选项 start，
    Node 版本 v26.15.1，包管理器 npm/pnpm 均可，项目端口 3080，
    勾"不安装 node_module"（走 npx 无需本地依赖），运行用户按实际（root 亦可，权衡见 §6）。
-6、装插件：dsh plugin --profile web add https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.3.0/dsh-pet-suite-0.3.0.tgz + 用户插件集（dsh-pet-suite 还没发到 npm，直接写包名会 404）；
+6、装插件：dsh plugin --profile web add https://github.com/PangBai-x/dsh-pet-suite/releases/download/v0.3.1/dsh-pet-suite-0.3.1.tgz + 用户插件集（dsh-pet-suite 还没发到 npm，直接写包名会 404）；
    凭据写 <home>/.credentials.yaml（refs 段）；
    cordis.patch.yml 填 workspacePath / chatChain / sttChain。
 7、Nginx 反代（见 §3.4）：proxy_pass http://127.0.0.1:3080，
