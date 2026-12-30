@@ -64,9 +64,10 @@ test('2026-12-29：出厂 patch 与打包产物不含本机测试供应商/路�
   const pkg = JSON.parse(readFileSync(join(pkgDir, 'package.json'), 'utf8'))
   const walk = (dir) => readdirSync(dir, { withFileTypes: true })
     .flatMap((e) => e.isDirectory() ? walk(join(dir, e.name)) : [join(dir, e.name)])
-  const files = ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'NOTICE',
-    ...pkg.files.filter((f) => !['README.md', 'LICENSE', 'NOTICE'].includes(f))
-      .flatMap((f) => fs.statSync(join(pkgDir, f)).isDirectory() ? walk(join(pkgDir, f)) : [join(pkgDir, f)])]
+  const files = ['package.json', 'cordis.patch.yml', 'README.md', 'LICENSE', 'NOTICE']
+    .map((f) => join(pkgDir, f))
+    .concat(pkg.files.filter((f) => !['README.md', 'LICENSE', 'NOTICE'].includes(f))
+      .flatMap((f) => fs.statSync(join(pkgDir, f)).isDirectory() ? walk(join(pkgDir, f)) : [join(pkgDir, f)]))
   const forbidden = [/apiling/i, /glm-5\.3-flash/i, /13307/i, /whale-workspace/i, /\.dsh-whale/i]
   for (const f of files) {
     const text = readFileSync(f, 'utf8')

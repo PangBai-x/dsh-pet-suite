@@ -15,7 +15,7 @@
 
 **文档读取纪律（省 token，2026-11-24 立）**：① 设计稿 ≈316KB（≈85k tokens，2026-12-14 量），**不要整读**——按 § 号 `grep -n` 定位后只读目标段（`Read offset/limit`）；② 桌宠仓 `vendor/dsh-pet-indesktop/docs/fork-deltas.md` 是桌宠台账**目录**（一个主题一行，可整读）；完整叙事在 `vendor/dsh-pet-indesktop/docs/fork-deltas-archive.md`，按编号搜 `D<n>（`（新改动搜 `R<n> / `）定位后只读那一段，不要整读；本仓插件 / 文档侧改动在 [pet-suite-changes.md](pet-suite-changes.md)（轻量，可整读）；③ 本文 §9 的 ✅ 条目已消解，只在需要追溯时读；④ 临时诊断产物在 `.tmp-*/`（未入库），不要当文档读；⑤ 结论性状态优先看本节 §0 快照与 §8 里程碑表，细节再下钻；⑥ **快照化纪律（2026-12-04；2026-12-17 分仓后修订）**：本仓（插件 / 文档）改动只记 [pet-suite-changes.md](pet-suite-changes.md) 一处（按日期追加一段）；桌宠侧改动与全史叙事唯一权威 = 桌宠仓 `vendor/dsh-pet-indesktop/docs/fork-deltas-archive.md`（归档卷；写进所属轮次条目末尾 `R<n> / 日期 追加`，不另开条、不占号）；快照只更新版本 / 基线 / 下一步一行，禁止把 delta 细节复述进 AGENTS / §0**——多份文档复述同一事实是「每笔同步多处」与口径漂移的根因。
 
-**当前状态快照（权威口径；本仓只记插件与项目侧；桌宠侧一切以 `vendor/dsh-pet-indesktop` 为准）**：插件 **0.3.0 · 691/691**（2026-12-29 实测）；**配套桌宠 4.4.99**（未打包；旧 Releases 已撤回删除、历史自 2026-12-22 以单条 AGPL 初始提交为根继续演进，当前无软件 Release，仅素材 Release assets-v1）。**桌宠侧的改动 / 历史 / 现状 / 下一步只记桌宠仓**（桌宠仓 `AGENTS.md` 与 `docs/fork-deltas-archive.md`），本仓不重复记录（2026-12-23 重申并清理）。**配套版本号不随桌宠发版更新（2026-12-23 用户裁定：桌宠发版彻底不碰主仓）**——「配套桌宠 4.4.99」为静态指路字样，桌宠当前版本一律以桌宠仓为准。本仓插件 / 文档侧改动见 [pet-suite-changes.md](pet-suite-changes.md)（2026-12-17 前的完整历史在桌宠仓台账归档卷，可按 D/R 编号搜）。**当前下一步（插件 / 项目侧）= §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声（含 0.2.4 + 4.4.70 的「单环重试、失败退本地引擎」听感确认，以及 0.2.6 + 4.4.72「括号里的动作不念」的听感确认——需先重启宿主（插件 0.3.0）+ 配套桌宠升级到 v4.4.99（静态指路，当前版本以桌宠仓为准））**。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
+**当前状态快照（权威口径；本仓只记插件与项目侧；桌宠侧一切以 `vendor/dsh-pet-indesktop` 为准）**：插件 **0.3.1 · 692/692**（2026-12-30 实测）；**配套桌宠 4.4.99**（未打包；旧 Releases 已撤回删除、历史自 2026-12-22 以单条 AGPL 初始提交为根继续演进，当前无软件 Release，仅素材 Release assets-v1）。**桌宠侧的改动 / 历史 / 现状 / 下一步只记桌宠仓**（桌宠仓 `AGENTS.md` 与 `docs/fork-deltas-archive.md`），本仓不重复记录（2026-12-23 重申并清理）。**配套版本号不随桌宠发版更新（2026-12-23 用户裁定：桌宠发版彻底不碰主仓）**——「配套桌宠 4.4.99」为静态指路字样，桌宠当前版本一律以桌宠仓为准。本仓插件 / 文档侧改动见 [pet-suite-changes.md](pet-suite-changes.md)（2026-12-17 前的完整历史在桌宠仓台账归档卷，可按 D/R 编号搜）。**当前下一步（插件 / 项目侧）= §17-37 官方 Bot 真机联调余项（额度恢复后成功回复落 QQ + 群 @ 全链）/ B 站真机贴脚本端到端（§17-36）/ TTS 供应商配置后真机出声（含 0.2.4 + 4.4.70 的「单环重试、失败退本地引擎」听感确认，以及 0.2.6 + 4.4.72「括号里的动作不念」的听感确认——需先重启宿主（插件 0.3.1）+ 配套桌宠升级到 v4.4.99（静态指路，当前版本以桌宠仓为准））**。部署/双 home/凭据等环境事实见 §2 地图及其后「宿主」段；红线与纪律见 §7；平台事实见 §8/§9。
 
 ---
 
@@ -63,7 +63,7 @@ QQ 官方 Bot + QQ OneBot(NotRainMeow) + B 站 / 抖音直播 = 通道插件
 │                            link-probe.cjs=Windows junction 兜底工具；实测记录在其 README）
 ├ pet-suite/               ← M1 core row dsh-pet-suite（package/=插件本体：src/*.ts + dist/，
 │                            client/*.mjs=浏览器半（语音按钮 + STT 配置 + 朗读文本处理），
-│                            test/=691 条纯函数单测（2026-12-28 实测）；cordis.patch.yml=出厂 insert 层；
+│                            test/=692 条纯函数单测（2026-12-30 实测）；cordis.patch.yml=出厂 insert 层；
 │                            package/ 可发布 npm（npm 尚未发布，当前只走 GitHub Release；prepack=build+test，scripts/publish.mjs；tag v* 触发
 │                            .github/workflows/release-plugin.yml 打 tgz + sha256 挂 GitHub Release）；
 │                            数据面 = $DSH_HOME/pet-suite/pet-data.json + memory/）
@@ -116,7 +116,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 
 | 缺口 | 影响 | 补法 |
 |---|---|---|
-| ~~Python 3.11 未安装~~ → **已装（2026-11-21）**：venv 在 **`F:\code\鲸鱼娘\.venv`**（3.11.9，依赖 `pip install -r vendor/dsh-pet-indesktop/requirements.txt` 装入其中） | — | **调用纪律**：本机另装有 Python 3.15 且它是 `py` 启动器与裸 `python`/`python3` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**。为什么钉 3.11：上游 CI 全平台钉 3.11（`.github/workflows/build-*.yml`）、安装包内嵌 python311.dll——fork 纪律 = 运行环境与上游完全一致；不追最新 CPython（编译型依赖与 PyInstaller 的 wheel 支持滞后数周~数月，且现有改造零新语法需求） |
+| ~~Python 3.11 未安装~~ → **已装（2026-11-21）**：venv 在 **`F:\code\鲸鱼娘\.venv`**（3.11.9，依赖 `pip install -r vendor/dsh-pet-indesktop/python/requirements.txt` 装入其中；旧版 Python 代码已移出桌宠仓 git，仅本地 `python/` 保留） | — | **调用纪律**：本机另装有 Python 3.15 且它是 `py` 启动器与裸 `python`/`python3` 的默认值——**开发一律走 `.venv\Scripts\python` 或 `py -3.11`，禁止裸 `python`**。为什么钉 3.11：上游 CI 全平台钉 3.11（`.github/workflows/build-*.yml`）、安装包内嵌 python311.dll——fork 纪律 = 运行环境与上游完全一致；不追最新 CPython（编译型依赖与 PyInstaller 的 wheel 支持滞后数周~数月，且现有改造零新语法需求） |
 | ffmpeg 不在 PATH | 桌宠开发用 `imageio-ffmpeg` wheel 即可自足（安装版内嵌 0.6.0 实证）；TTS silk 转码才需要系统 ffmpeg | 可 `winget install Gyan.FFmpeg`（M4/M5 前补） |
 | `dsh` CLI 不在 PATH | 插件安装/管理命令 | 用 `npx -y @deepseek-ai/dsh <cmd>` 或 `pnpm dlx @deepseek-ai/dsh <cmd>` |
 | ~~profile 是 `desktop` 不是设计稿示例的 `web`~~ | **已作废（D41）** | 历史：本机曾一律 `--profile desktop`。**现行**：鲸鱼娘 = `DSH_HOME=%USERPROFILE%\.dsh-whale` + `scripts/start-whale.*`（`web` profile）；桌宠默认连 `127.0.0.1:3001`（D78），脚本端口同为 3001；Windows 脚本是局域网模式、不监听回环——本机桌宠要连得上须改 DSH 地址，或用 `WHALE_HOST=127.0.0.1` 启动（§2 宿主段） |
@@ -324,7 +324,7 @@ M0–M1 不需要桌宠源码与 Python；M2 起需要（补齐 §3.2 缺口）�
 - 改动集中在少数模块（`pet/chat/`、`features.py`、设置页、菜单），避免大改目录结构；
 - **每改一处桌宠 → 记一笔**（写进桌宠仓 `docs/fork-deltas-archive.md` 里所属的轮次条目末尾，写成 `**R<n> / <日期> 追加：标题**`、不占号，再在桌宠仓跑 `python scripts/ledger_index.py` 刷新目录）；保留原作 MIT 版权与许可声明（原样保留在 `NOTICE` 与 `THIRD_PARTY_NOTICES.md` §0）；版本号 `v4.5.N`（2026-12-28 起产品与 C++ 共用同号、新线自 `4.5.0` 开始；历史为 `v4.4.N`，2026-12-14 前写作 `v4.4.0-whale.N`；N = 变更序号，十进制逐笔 +1、不进位）。**这些全部在桌宠仓内完成与提交，本仓不跟。**
 
-**改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`。**全量 pytest 的标准跑法与 fork 现状快照（版本 / 基线 / 下一步 / 环境事实 / 耗时 / safe-delete 前缀 / 并发器）已随文档分仓迁到桌宠仓 `AGENTS.md`**，本仓不再重复；单进程经 `scripts/run_full_suite.py`（带看门狗），本地提速走 `scripts/run_parallel_suite.py`（并发随核数、上限 8 下限 2，本机 8 并发实测全量 ≈3–5 分钟（随负载）），三个全量脚本均已内置 `CODEBUDDY_SAFE_DELETE_ENABLED=0`。
+**改桌宠源码（vendor/）时**：遵守 `vendor/dsh-pet-indesktop/AGENTS.md` 全部纪律 —— 新模块挂 `feature_activation`、改设置前读其 `docs/SETTINGS-CHANGE-GATES.md`、测试先行、交付三份证据（逐文件说明 / 实测性能 / 真机记录）、推送前 ruff + 全量 pytest、`QT_QPA_PLATFORM=offscreen`。**全量 pytest 的标准跑法与 fork 现状快照（版本 / 基线 / 下一步 / 环境事实 / 耗时 / safe-delete 前缀 / 并发器）已随文档分仓迁到桌宠仓 `AGENTS.md`**，本仓不再重复；旧版 Python 代码在本地 `vendor/dsh-pet-indesktop/python/`（不进 git，参考用；全量脚本 `python/scripts/run_*.py` 随迁，但共享 `assets/`、`packaging/`、`docs/`、`integrations/` 仍在仓库根，直接跑会缺文件，7517 为迁出前历史基线）；当前 C++ 主线验证走桌宠仓 `cpp/scripts/verify_all.py`（构建 + 12 套 QtTest + 自检）。
 
 **改插件（pet-suite/）时**：TypeScript + cordis；测试优先；长任务走 job；每 row 异常自行捕获。
 

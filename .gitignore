@@ -31,3 +31,6 @@ logs/
 # 系统杂项
 Thumbs.db
 .DS_Store
+
+# 本机桌面宠物配置（仅本地文件，不入库）
+桌宠.miora
