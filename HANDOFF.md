@@ -11,11 +11,10 @@
 >
 > 2026-11-25 起：鲸鱼娘已切**独立 DSH_HOME**（`%USERPROFILE%\.dsh-whale`）+ `web` profile + `scripts/start-whale.cmd/.sh`；本文所有 `~/.dsh` / `--profile desktop` / pet-probe 宿主命令均已失效（`pet-probe` 仅留桌面侧）。
 >
-> 2026-12-17 起文档分仓：`UPSTREAM.md`、`docs/fork-deltas*.md`、台账生成器已迁入桌宠仓 `vendor/dsh-pet-indesktop/`（本文中这些路径均为历史引用）；本仓插件 / 文档侧变更记 [docs/pet-suite-changes.md](docs/pet-suite-changes.md)。
 
 ## 一、这个项目要做什么
 
-把现有的「蓝色大肥鱼」桌面宠物（`MerZlin/dsh-pet-indesktop`，v4.4.0，MIT）改造成 **DSH 原生**的形态：
+把桌宠改造成 **DSH 原生**的形态：
 
 ```
 DSH = 唯一大脑（会话 / 人格 / 记忆 / 模型 / 工具）
@@ -28,7 +27,6 @@ QQ 官方 Bot + QQ OneBot + 直播 = 通道插件
 ## 二、当前状态（2026-11-21 实测，最新状态以 DEVELOPMENT.md §0 为准）
 
 - 仍然**没有一行产品代码**；插件（`dsh-pet-suite`）尚未创建。
-- ✅ 桌宠源码已 clone 到 `vendor/dsh-pet-indesktop/`（main = v4.4.0 + 1 个元数据提交；remote 已按 fork 政策改名 `upstream`）。
 - ✅ 素材包已定位：`%APPDATA%\dsh-pet-standalone-webm-chat\characters\shenshen`（1.5 GB，完整可用）；桌宠安装版在 `E:\Program Files\dsh-pet-standalone-webm-chat`。
 - ✅ DSH 0.2.2-rc.5 桌面版在用（profile=`desktop`；与设计目标版本一致）。
 - ⚠️ 本机缺 Python 3.11（M2 前补齐即可）。
@@ -40,7 +38,6 @@ QQ 官方 Bot + QQ OneBot + 直播 = 通道插件
 |---|---|
 | `docs/DEVELOPMENT.md` | **规范开发文档（日常入口）**：本机环境实测、工作区地图、里程碑、接口摘要、红线、待验证清单对照 |
 | `docs/DSH原生人格与多通道-设计稿-v1.0.md` | **唯一权威设计稿**。所有决策、接口、数据模型、里程碑、风险、待验证清单都在里面 |
-| `UPSTREAM.md` | fork 来源与对齐政策（动 `vendor/` 前必读） |
 | ~~docs/云端人格与双通道-设计稿-v0.1.md~~ | 已于 2026-11-21 删除；与 v1.0 的差异痕迹见设计稿 §18 |
 
 ## 四、下一件事：M0（只读验证，不改桌宠源码）
@@ -63,9 +60,8 @@ GET /pet/v1/sessions/{id}/messages
 
 - ✅ DSH `0.2.2-rc.5` 桌面版已装且在用（pending 安装包 `deepseek-harness-0.2.2-rc.5-win-x64.exe` 坐实版本）；profile 是 **`desktop`**（不是设计稿示例的 `web`，命令一律 `--profile desktop`）
 - ✅ Node `v26.13.0` + npm 11.20 + pnpm（`D:\environment\nodejs`）；`dsh` CLI 不在 PATH，用 `npx -y @deepseek-ai/dsh`
-- ⚠️ **Python 3.11 未安装**（`python`/`py` 均无）：M2 前执行 `winget install Python.Python.3.11`，再 `pip install -r vendor/dsh-pet-indesktop/requirements.txt`
+- ⚠️ **Python 3.11 未安装**（`python`/`py` 均无）：M2 前执行 `winget install Python.Python.3.11`，再 `pip install -r requirements.txt`
 - ✅ 素材包在 `%APPDATA%\dsh-pet-standalone-webm-chat\characters\`（已下载好，shenshen 1.5 GB）
-- ℹ️ 桌宠安装版内嵌 Python 3.11 + imageio-ffmpeg 0.6.0（开发期 ffmpeg 可用 wheel 替代，系统 PATH 无 ffmpeg）
 
 ## 六、硬性约束（别踩）
 
@@ -75,7 +71,6 @@ GET /pet/v1/sessions/{id}/messages
 4. **直播弹幕、群里的他人消息 = 不可信输入**：不进 L2/L3 长期记忆，工具白名单里不给危险工具。
 5. **桌宠聊天窗只做"当前会话"**，会话管理交给 DSH。
 6. 所有 AI 配置在 DSH 插件设置，桌宠设置只留非 LLM 功能。
-7. 改桌宠必须遵守其仓库 `AGENTS.md`：功能挂 `feature_activation`、测试先行、交付三份证据、ruff + pytest 门禁。
 
 ## 七、已知阻塞 / 待验证
 
@@ -95,32 +90,13 @@ GET /pet/v1/sessions/{id}/messages
 ```
 鲸鱼娘/
  ├ HANDOFF.md                    ← 本文件（交接快照）
- ├ AGENTS.md                     ← 工作区级 Agent 指南（上游规范已回 vendor/）
- ├ UPSTREAM.md                   ← ✅ fork 来源、对齐策略、许可证声明
+ ├ AGENTS.md                     ← 工作区级 Agent 指南
  ├ docs/                         ← 设计稿 + DEVELOPMENT.md（规范开发文档）
- ├ docs/fork-deltas.md           ← 待建（改桌宠后逐条记）
- ├ pet-suite/                    ← 待建：将来写插件（core / tts / qq / live）
- └ vendor/dsh-pet-indesktop/     ← ✅ 桌宠源码（已 clone，remote=upstream）
+ ├ pet-suite/                    ← 插件组合包（core / pet / qq / bilibili / douyin）
  └ mimo-pkg / mobile-pkg / prime-memory-pkg / ppy-readme.md  ← ✅ DSH 插件参考材料
 ```
-
-## 九、Fork 策略（桌宠源码）
-
-本项目**分叉自养**：不跟随上游更新，上游仅作参考。
-
-```
-origin    = 我们自己的仓库        ← 只往这里推
-upstream  = MerZlin/dsh-pet-indesktop   ← 只 fetch 做对比，永不 merge、永不 push
-```
-
-- **永不执行 `git merge upstream/main`**；上游有新修复时，看 `git diff upstream/main -- <我们动过的路径>`，手动摘取。
-- 改动尽量集中在少数模块（`pet/chat/`、`features.py`、设置页、菜单），避免重命名与大改目录结构——这是将来能手动对齐的前提。
-- **每改一处就记一条**到 `docs/fork-deltas.md`（按模块一句话：改了什么、为什么）。半年后 `git diff` 全是噪音，只有这份清单还能用。
-- 保留上游 `LICENSE` 与版权声明（MIT 硬要求），并注明修改来源。
-- 版本号建议 `v4.4.0-whale.N`，与上游区分。
 
 ## 十、协作约定
 
 - 任何新功能都先对齐设计稿 §3 的组件划分（`core` / `tts` / `qq` / `live`），不要临时加 row。
-- 桌宠侧改动遵守其仓库 `AGENTS.md`（feature_activation、测试先行、三份证据、ruff + pytest）。
 - 遇到「设计稿没覆盖」的新需求，先改设计稿再写代码，避免代码与文档分叉。
