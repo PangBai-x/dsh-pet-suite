@@ -44,7 +44,7 @@ git -C vendor/dsh-pet-indesktop remote add upstream https://github.com/MerZlin/d
 
 ## 开发环境
 
-- **Python 3.11**（桌宠）：虚拟环境放在工作区的 `.venv/`；调用一律走 `.venv\Scripts\python` 或 `py -3.11`。
+- **Python 3.11**（桌宠仓脚本 / 契约探针 / 本地保留的旧版 Python 桌宠；桌宠主线是 C++，工具链见桌宠仓 `cpp/README.md`）：虚拟环境放在工作区的 `.venv/`；调用一律走 `.venv\Scripts\python` 或 `py -3.11`。
 - **Node.js 与 pnpm**（插件）：`dsh` 命令行用 `npx -y @deepseek-ai/dsh`。
 - 版本、路径与实测记录见 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md) §3。
 

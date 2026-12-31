@@ -8,6 +8,10 @@
  *     → HTTP 回环 → 插件 dist/api.js 的 POST /pet/v1/tts（真实路由 + 真实 TTS 服务 + 真实 fetch）
  *                     → HTTP 回环 → 假上游（卡死 / 第二次恢复 / 秒失败）
  *
+ * 桌宠侧走的是旧版 Python 实现——R87（2026-12-30）起它只保留在本地
+ * vendor/dsh-pet-indesktop/python/（不进 git），--pet-root 缺省即指向那里；
+ * 当前 C++ 主线的同口径实现在桌宠仓 cpp/src/core/SpeechText.* 与 DshTts.*。
+ *
  * 要回答的是两仓之间那两条约定（改任一侧的超时常量后必须重跑）：
  *   1. 插件一句话的总预算（首次 12 秒 + 重试 3 次各 6 秒 = 30 秒）必须小于桌宠的
  *      REQUEST_TIMEOUT_S（35 秒）——上游卡死时桌宠等到的是插件的**结论**，不是自己先超时；
@@ -15,7 +19,7 @@
  *      只有 403 tts-disabled 才是 TtsRefused（停链、只出文字）。
  *
  * 用法（工作区根目录；先用 .venv，禁裸 python）：
- *   node tools/probe-tts-fallback-contract.mjs [--venv-python <path>] [--pet-root <vendor 路径>]
+ *   node tools/probe-tts-fallback-contract.mjs [--venv-python <path>] [--pet-root <旧版 Python 桌宠根>]
  * 退出码 0 = 两条约定都成立。
  */
 import { spawn } from 'node:child_process'
@@ -32,7 +36,7 @@ const argOf = (flag, fallback) => {
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback
 }
 const PYTHON = argOf('--venv-python', join(ROOT, '.venv', 'Scripts', 'python.exe'))
-const PET_ROOT = resolve(argOf('--pet-root', join(ROOT, 'vendor', 'dsh-pet-indesktop')))
+const PET_ROOT = resolve(argOf('--pet-root', join(ROOT, 'vendor', 'dsh-pet-indesktop', 'python')))
 
 // 缓存目录必须落在临时目录：不写真实的 DSH home（默认 ~/.dsh/pet-suite/tts-cache）。
 const home = mkdtempSync(join(tmpdir(), 'tts-fallback-probe-'))

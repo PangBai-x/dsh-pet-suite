@@ -9,6 +9,10 @@
  *       → HTTP 回环 → 插件 dist/api.js 的 POST /pet/v1/tts（真实路由 + 真实 TTS 服务 + 真实 fetch）
  *                     → HTTP 回环 → 假上游（记下每次收到的文本）
  *
+ * 桌宠侧走的是旧版 Python 实现——R87（2026-12-30）起它只保留在本地
+ * vendor/dsh-pet-indesktop/python/（不进 git），--pet-root 缺省即指向那里；
+ * 当前 C++ 主线的同口径实现在桌宠仓 cpp/src/core/SpeechText.* 与 DshTts.*。
+ *
  * 要回答的是两仓之间的约定（改任一侧的清洗规则或请求头后必须重跑）：
  *   1. 桌宠切段后不再有「整段都是括号动作」的段，送去的每一段都不含括号动作；
  *   2. 整条回复都是动作 → 桌宠零段，上游零请求（不白跑合成）；
@@ -18,7 +22,7 @@
  *   4. 带动作的整句与剥完的净句命中同一份缓存（同一个 key，上游只合成一次）。
  *
  * 用法（工作区根目录；先用 .venv，禁裸 python）：
- *   node tools/probe-speech-actions-contract.mjs [--venv-python <path>] [--pet-root <vendor 路径>]
+ *   node tools/probe-speech-actions-contract.mjs [--venv-python <path>] [--pet-root <旧版 Python 桌宠根>]
  * 退出码 0 = 全部约定成立。
  */
 import { spawn } from 'node:child_process'
@@ -35,7 +39,7 @@ const argOf = (flag, fallback) => {
   return index >= 0 && args[index + 1] ? args[index + 1] : fallback
 }
 const PYTHON = argOf('--venv-python', join(ROOT, '.venv', 'Scripts', 'python.exe'))
-const PET_ROOT = resolve(argOf('--pet-root', join(ROOT, 'vendor', 'dsh-pet-indesktop')))
+const PET_ROOT = resolve(argOf('--pet-root', join(ROOT, 'vendor', 'dsh-pet-indesktop', 'python')))
 
 // 缓存目录必须落在临时目录：不写真实的 DSH home（默认 ~/.dsh/pet-suite/tts-cache）。
 const home = mkdtempSync(join(tmpdir(), 'speech-actions-probe-'))

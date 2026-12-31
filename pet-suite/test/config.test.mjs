@@ -3,6 +3,7 @@
  */
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { userInfo } from 'node:os'
 import fs, { readFileSync, readdirSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -68,10 +69,17 @@ test('2026-12-29：出厂 patch 与打包产物不含本机测试供应商/路�
     .map((f) => join(pkgDir, f))
     .concat(pkg.files.filter((f) => !['README.md', 'LICENSE', 'NOTICE'].includes(f))
       .flatMap((f) => fs.statSync(join(pkgDir, f)).isDirectory() ? walk(join(pkgDir, f)) : [join(pkgDir, f)]))
-  const forbidden = [/apiling/i, /glm-5\.3-flash/i, /13307/i, /whale-workspace/i, /\.dsh-whale/i]
+  const forbidden = [/apiling/i, /glm-5\.3-flash/i, /whale-workspace/i, /\.dsh-whale/i]
+  // 本机用户名运行期取，不把字面量写进仓库：用户名含数字时直接查子串（不会撞通用词），
+  // 否则只查路径上下文（C:\Users\<name> / /home/<name>），避免 "runner" 这类通用词误报。
+  const user = userInfo().username || ''
+  const escaped = user.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const userPatterns = !user ? []
+    : /\d/.test(user) ? [new RegExp(escaped)]
+      : [new RegExp(`(?:Users|home)[\\\\/]${escaped}(?![^\\\\/])`, 'i')]
   for (const f of files) {
     const text = readFileSync(f, 'utf8')
-    for (const p of forbidden) {
+    for (const p of [...forbidden, ...userPatterns]) {
       assert.doesNotMatch(text, p, `打包文件 ${f} 命中本机测试残留 ${p}`)
     }
   }
