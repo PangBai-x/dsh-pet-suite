@@ -1,4 +1,4 @@
-# pet-suite-changes · 插件 / 主仓变更记录
+# pet-suite-changes · 本仓（插件 / 文档）变更记录
 
 > 本仓（[`PangBai-x/dsh-pet-suite`](https://github.com/PangBai-x/dsh-pet-suite)）的改动记录：组合包 `pet-suite/`、`pet-probe/`、`mimo-pkg/`、`scripts/`、`tools/`，以及本仓文档（设计稿 / [DEVELOPMENT.md](DEVELOPMENT.md) / 部署教程 / 角色卡等）。**轻量**：按日期追加，不设编号、不设生成器。
 
@@ -28,7 +28,7 @@
 
 **2026-12-18 · 本机 Node 升级 26.15.1 兼容核实（插件不需功能性迭代）**：用系统 Node v26.15.1 / npm 11.21.3（`D:/environment/nodejs`）复跑插件：`tsc -p .` 净、`node --test` **644/644**（加 `--throw-deprecation` 亦全过，无弃用告警）、四个运行依赖（schemastery / msedge-tts / silk-wasm / sherpa-onnx-node）在 26 下均可加载；已发布的 v0.2.0 Release tarball 在 26 下 `npm install` + `import('dsh-pet-suite')` 正常。DSH 0.3.0-rc.3 engines = `^24.22.3 || >=26.13.1`，26.15.1 在支持范围。改动仅工程面：`package.json` / lock 的 `engines` 补 `"node": ">=24.9.0"`（插件兼容矩阵横跨 0.2.2-rc.5 → 0.3.0-rc.3，取下限最低的 0.2.2-rc.5 的 engines 线；插件代码本身 Node 22 亦可跑，本机 22.23.4 复跑同为 644/644）；`release-plugin.yml` 拆出 `test` job 跑 Node 24 + 26 矩阵，`release` 依赖它；DEVELOPMENT 环境快照与三份部署教程的 Node 版本 / DSH engines 口径同步（原教程写的 `>=24.9.0` 是 DSH 0.2.2 的旧值，已改为 0.3.0-rc.3 的 `^24.22.3 || >=26.13.1`；三份教程状态头补 2026-12-18 同步注记）。不改版本号、不发新版（0.2.0 产物在 26 下已验证可用）。
 
-**2026-12-18 · Node 26 引擎与 CI 矩阵口径核对**：主仓 Node/engines 口径对齐（三份教程状态头、变更记录笔误修正），`release-plugin.yml` 语法与 matrix 校验通过（test 24/26 + release needs test）；`D://environment//nodejs` 实测 v26.15.1 / npm 11.21.3；插件在系统 Node 22.23.4 下 `node --test` 仍 644/644；主仓 Markdown 相对链接 0 失效。
+**2026-12-18 · Node 26 引擎与 CI 矩阵口径核对**：主仓 Node/engines 口径对齐（三份教程状态头、变更记录笔误修正），`release-plugin.yml` 语法与 matrix 校验通过（test 24/26 + release needs test）；`D:\environment\nodejs` 实测 v26.15.1 / npm 11.21.3；插件在系统 Node 22.23.4 下 `node --test` 仍 644/644；主仓 Markdown 相对链接 0 失效。
 
 **2026-12-18 · 官方 Bot「扫码连接」**：QQ 官方 Bot 设置页新增「生成二维码（扫码连接）」——接 QQ 开放平台第三方 Agent 扫码 SDK（`@tencent-connect/qqbot-connector` 1.2.0）在服务端起一轮绑定任务，手机 QQ 扫码并选择机器人后平台下发 AppID / AppSecret；客户端轮询 `/pet/v1/admin/qq/qr/{start,status,cancel}`，成功后自动填入 AppID / AppSecret 并勾选启用，仍需点底部「保存」生效。二维码在本地用 `qrcode-generator` 渲染成白底 SVG data URL（不走外部图床）；会话 5 分钟超时、二维码过期由 SDK 自动换新码、取消 / 重新生成即停旧轮询、AppSecret 只在内存活到本轮会话结束且不写日志。两个新依赖均为缓存动态 `import()`（沿用动态 import 护栏：不顶层静态 import，缺依赖只让扫码这一步显式报错，不拖垮 core row / 0.3.0 加载器）；三个路由走原管理面鉴权。插件 `tsc` 净、单测 **651/651**（新增 `test/qq-qr.test.mjs` 7 条：会话生命周期 / 失败显式报错 / 取消·重开·超时 / 默认二维码渲染 / 路由鉴权 / 源码与 hooks 护栏）；真实 SDK 冒烟（未扫码，生成真实二维码链接后取消）通过。版本号不动（0.2.0，未发新版）。
 
@@ -66,3 +66,4 @@
 **2026-12-30 · 插件 0.3.1 后修复与清理**：① `pet-suite/test/config.test.mjs` 的 0.3.1 出厂残留断言把 `package.json` / `cordis.patch.yml` 等按当前工作目录读取，从 `pet-suite/` 跑必 `ENOENT`；改为全部用 `pkgDir` 绝对路径。修复后 `node --test test/*.test.mjs` **692/692**（Node 26）、`tsc --noEmit` 净、`client/*.mjs` `node --check` 净。② 误纳入索引的 `桌宠.miora` 已从索引移除并加入 `.gitignore`（本地文件保留）。
 
 **2027-01-01 · 本仓文档清理——只留一行外部项目指向**：按用户口径，插件仓不保留任何外部项目的工程文档与同步记录。AGENTS / README / DEVELOPMENT / 设计稿 / 插件 README 与变更记录里的外部项目引用（仓库说明、克隆步骤、上游/fork 政策、改动纪律、环境路径、版本与状态快照、同步排查记录、与旧版实现的对照）整体移除，README 顶部只保留一行指向外部桌宠项目的说明；产品代码零改动。
+**2027-01-01 · 排查——文档清理后的残留校准**：上一步把外部项目引用整体移出后复查本仓。① `NOTICE` 两份不一致：随包的 `pet-suite/package/NOTICE` 仍是 12-22 的旧句（「4.4.82 is not packaged」），仓根那份是 12-29 改过的口径，且两份都还在用外部项目的旧仓名——统一改成一句准确说明（配套桌宠是独立项目、不在本包内），两份逐字节一致；② 清理时批量替换路径留下两处坏写法（`F://code//鲸鱼娘//.venv`、`D://environment//nodejs`）改回反斜杠；③ 「主仓 / 两仓」在本仓已无对应物，现行文档 6 处改为「本仓 / 插件与桌宠」，变更记录标题同步；④ 两支契约探针的头注释去掉外部项目的台账轮次与源码路径，只留运行所需的一条说明（桌宠侧代码不在本仓，`--pet-root` 缺省值仅在特定本地布局下可用）；⑤ 顺手修 DEVELOPMENT §2 自 12-22 起的错字「起骨架参考」。验证：`npm run build && npm test` 692/692；两支探针 `node --check` 通过；当前文档相对链接 0 失效；跟踪文件敏感值扫描 0 命中。产品代码零改动。
