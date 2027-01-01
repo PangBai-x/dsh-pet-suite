@@ -29,8 +29,9 @@ rem   (or reserve this machine's address in the router).
 rem   Windows firewall must allow inbound TCP 3001.
 rem Diagnostics only (no host started):  start-whale.cmd --check
 rem   prints the address that would be used and verifies it; exit code 1 on error.
-rem Version pinned to 0.4.0-rc.1 (switched from 0.3.0-rc.4 on 2026-12-28; pet-suite compatible,
-rem   see DEVELOPMENT.md section 9 row 76). Node baseline >= 26.13.1 (DSH engines: ^24.22.3 || >=26.13.1).
+rem Version pinned to 0.4.0-rc.2 (switched from 0.4.0-rc.1 on 2027-01-02; plugin code unchanged:
+rem   every host package the plugin calls on the server side is byte-identical apart from its version string,
+rem   see DEVELOPMENT.md section 9 rows 76-77). Node baseline >= 26.13.1 (DSH engines: ^24.22.3 || >=26.13.1).
 rem   Sync DEVELOPMENT.md section 3 on upgrade.
 rem NOTE: keep this file ASCII-only + CRLF; non-ASCII comments break cmd parsing.
 rem ============================================================
@@ -60,7 +61,7 @@ exit /b 1
 :host_verified
 if /i "%~1"=="--check" goto host_check_only
 echo [start-whale] DSH_HOME=%DSH_HOME%  HOST=%WHALE_HOST%  PORT=3001
-npx -y @deepseek-ai/dsh@0.4.0-rc.1 web --host %WHALE_HOST% --trusted-host %WHALE_HOST% --port 3001 --no-open
+npx -y @deepseek-ai/dsh@0.4.0-rc.2 web --host %WHALE_HOST% --trusted-host %WHALE_HOST% --port 3001 --no-open
 endlocal
 goto :eof
 :host_check_only

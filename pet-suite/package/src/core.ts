@@ -5,7 +5,8 @@
  * 服务提供：petCore（cordis Service）—— tts/qq/live 子行 inject 它，缺失即
  * PENDING（缺 core 拒绝挂载并给出明确原因，D8）。
  * inject：sessionController / workspaceController / workspaceRegistry / commands / agents / webServer /
- *         connection / sessionQuery —— DSH 0.4.0-rc.1 全部实证存在（M0 + duet + bridge）。
+ *         connection / sessionQuery —— DSH 0.4.0-rc.1 全部实证存在（M0 + duet + bridge），
+ *         2027-01-02 在 0.4.0-rc.2 复验：这些宿主服务端包在 rc.1 → rc.2 之间除版本号外逐字节一致。
  */
 
 import { ConfigSchema, normalizeConfig, type CoreConfig } from './config.js'
