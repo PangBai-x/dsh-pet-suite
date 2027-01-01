@@ -8,8 +8,8 @@ rem   fully isolated from %USERPROFILE%\.dsh (personal DSH desktop data).
 rem   If DSH_HOME is already set explicitly (WinServer custom root), keep it.
 rem Profile is always web (the default profile of dsh web); plugin config:
 rem   <DSH_HOME>\profiles\web\cordis.patch.yml
-rem Port 3001 = project default (D78) = pet default base_url/probe candidate
-rem   (vendor pet/chat/models.py, pet/agent_link/dsh_state.py), zero-config.
+rem Port 3001 = project default (D78) = the desktop pet's default DSH base_url and
+rem   probe candidate (dsh-pet-desktop-cpp), zero-config on both sides.
 rem   3080 = upstream dsh web native default; left to desktop client / other
 rem   services (a listener there is NOT our instance - never reuse it).
 rem LAN mode (2026-12-19; reworked 2026-12-21): bind to this machine's LAN IPv4
@@ -30,7 +30,7 @@ rem   Windows firewall must allow inbound TCP 3001.
 rem Diagnostics only (no host started):  start-whale.cmd --check
 rem   prints the address that would be used and verifies it; exit code 1 on error.
 rem Version pinned to 0.4.0-rc.1 (switched from 0.3.0-rc.4 on 2026-12-28; pet-suite compatible,
-rem   see ledger R24 addendum). Node baseline >= 26.13.1 (0.3.0 engines: ^24.22.3 || >=26.13.1).
+rem   see DEVELOPMENT.md section 9 row 76). Node baseline >= 26.13.1 (DSH engines: ^24.22.3 || >=26.13.1).
 rem   Sync DEVELOPMENT.md section 3 on upgrade.
 rem NOTE: keep this file ASCII-only + CRLF; non-ASCII comments break cmd parsing.
 rem ============================================================

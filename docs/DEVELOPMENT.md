@@ -89,8 +89,8 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | git | 2.56.0.windows.2 | PATH | fork 管理 |
 | Node.js | v26.15.1 | `D:\environment\nodejs` | 插件开发 |
 | npm / pnpm | 11.21.3 / 已装 shim | 同上 | 装 DSH CLI、构建插件 |
-| **DSH Host（桌面侧）** | **0.2.2-rc.5**（= npm latest，精确同版） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，个人使用（2026-11-24 起**不纳入本项目**，D41） | 仅桌面版个人数据 |
-| 鲸鱼娘宿主 | **0.4.0-rc.1**（start-whale 脚本钉死；2026-12-28 由 0.3.0-rc.4 切换，pet-suite 已兼容） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
+| **DSH Host（桌面侧）** | **0.4.0-rc.1**（桌面版 2026-12-27 已更新到该版，2027-01-02 实测 `resources\app.asar` 内版本；此前本表记 0.2.2-rc.5。npm `latest` 同日为 0.4.0-rc.2） | `D:\Program Files\DeepSeekHarness\`，profile=`desktop`，个人使用（2026-11-24 起**不纳入本项目**，D41） | 仅桌面版个人数据 |
+| 鲸鱼娘宿主 | **0.4.0-rc.1**（start-whale 脚本钉死；2026-12-28 由 0.3.0-rc.4 切换，pet-suite 已兼容；npm `latest` 已是 0.4.0-rc.2（2027-01-02 查），本项目仍钉 rc.1） | `%USERPROFILE%\.dsh-whale\profiles\web`（`dsh web`；bundles=[dsh-base, dsh-web-app, dsh-pet-suite]） | 本项目唯一宿主 |
 | winget | 可用 | PATH | 补装 Python/ffmpeg |
 
 **DSH desktop profile 已装 bundles（历史记录，2026-11-24 起不纳入本项目）**（读自 `profiles/desktop/package.json`）：
@@ -122,7 +122,7 @@ STT 凭据：MiMo = `XIAOMI_API_KEY`、Qwen 可选环 = `DASHSCOPE_API_KEY`（�
 | 鲸鱼娘 web profile（现行） | `%USERPROFILE%\.dsh-whale\profiles\web\`（`cordis.patch.yml` = pet-suite 配置：workspacePath/chatChain/sttChain） |
 | 鲸鱼娘启动脚本 | `scripts/start-whale.cmd`（Windows）/ `scripts/start-whale.sh`（Linux）——DSH_HOME 写死 `.dsh-whale`，端口 3001（D78） |
 | 桌面侧 profile（个人，历史） | `%USERPROFILE%\.dsh\profiles\desktop\`（D41 起不纳入本项目；桌面侧 `pet-probe` 亦在此 home） |
-| DSH 安装 | 桌面侧（个人、不纳入本项目）`D:\Program Files\DeepSeekHarness\`（Electron 0.2.2-rc.5；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜）；本项目 CLI 侧走 `npx -y @deepseek-ai/dsh@0.4.0-rc.1`（npx 缓存 `%LOCALAPPDATA%\npm-cache\_npx`） |
+| DSH 安装 | 桌面侧（个人、不纳入本项目）`D:\Program Files\DeepSeekHarness\`（Electron 壳，应用 0.4.0-rc.1；内部文档在 `resources\app.asar`，用 `npx @electron/asar` 提取后再搜）；本项目 CLI 侧走 `npx -y @deepseek-ai/dsh@0.4.0-rc.1`（npx 缓存 `%LOCALAPPDATA%\npm-cache\_npx`） |
 
 ---
 
